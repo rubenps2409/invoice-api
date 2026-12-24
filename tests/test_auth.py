@@ -303,9 +303,10 @@ async def test_the_documented_token_url_is_the_real_login_route(client):
     schemes = app.openapi()["components"]["securitySchemes"]
     (scheme,) = schemes.values()
 
-    assert "/" + scheme["flows"]["password"]["tokenUrl"].lstrip("/") == app.url_path_for(
-        "login"
-    )
+    token_url = "/" + scheme["flows"]["password"]["tokenUrl"].lstrip("/")
+    operation = app.openapi()["paths"][token_url]["post"]
+
+    assert operation["operationId"].startswith("login_")
 
 
 async def test_login_requires_form_data_not_json(client):

@@ -10,8 +10,10 @@ import asyncio
 import io
 import time
 from dataclasses import dataclass
+from typing import cast
 
 from pypdf import PdfReader
+from pypdf.generic import DictionaryObject
 
 from invoice_api.config import settings
 
@@ -46,11 +48,13 @@ def looks_like_pdf(data: bytes) -> bool:
 
 
 def _has_active_content(reader: PdfReader) -> bool:
-    root = reader.trailer["/Root"]
+    root = cast(DictionaryObject, reader.trailer["/Root"])
     if any(key in root for key in _ACTIVE_CATALOG_KEYS):
         return True
     names = root.get("/Names")
-    return names is not None and any(key in names.get_object() for key in _ACTIVE_NAME_KEYS)
+    return names is not None and any(
+        key in cast(DictionaryObject, names.get_object()) for key in _ACTIVE_NAME_KEYS
+    )
 
 
 def read_pdf(data: bytes) -> PdfContent:

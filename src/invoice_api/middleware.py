@@ -10,7 +10,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 logger = logging.getLogger("invoice_api.request")
 
 # Polled every few seconds by whatever watches the service: not worth an INFO line.
-_QUIET_PATHS = frozenset({"/api/health", "/api/health/live", "/api/health/ready"})
+_QUIET_PATHS = frozenset(
+    f"{prefix}/health{suffix}"
+    for prefix in ("/api", "/api/v1")
+    for suffix in ("", "/live", "/ready")
+)
 
 REQUEST_ID_HEADER = "X-Request-ID"
 # A caller's id is kept only if it is short and harmless to write into a log line.

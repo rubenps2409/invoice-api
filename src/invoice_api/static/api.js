@@ -71,7 +71,7 @@ function describe(body, status) {
 }
 
 export async function request(method, path, { json, form, file, query, auth = true, withTotal = false, withMeta = false } = {}) {
-  const url = new URL(`/api${path}`, window.location.origin);
+  const url = new URL(`/api/v1${path}`, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
   }
@@ -147,7 +147,7 @@ export async function request(method, path, { json, form, file, query, auth = tr
 // Fetches a file with the session's token and hands it to the browser as a download. A plain
 // link cannot do it: the token travels in a header, not in the address.
 export async function download(path, { query, filename }) {
-  const url = new URL(`/api${path}`, window.location.origin);
+  const url = new URL(`/api/v1${path}`, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
   }

@@ -216,7 +216,9 @@ async def test_the_same_invoice_in_another_file_is_a_409(client, headers_a, use_
 async def test_the_openapi_describes_the_upload(client):
     schema = (await client.get("/openapi.json")).json()
 
-    body = schema["paths"][URL]["post"]["requestBody"]["content"]["multipart/form-data"]
+    body = schema["paths"][URL.replace("/api/", "/api/v1/", 1)]["post"]["requestBody"][
+        "content"
+    ]["multipart/form-data"]
     assert body["schema"]["properties"]["file"]["format"] == "binary"
 
 

@@ -7,15 +7,15 @@ from invoice_api.main import create_app
 
 # Routes that are public on purpose. Anything else must declare a security requirement.
 PUBLIC = {
-    ("POST", "/api/auth/register"),
-    ("POST", "/api/auth/login"),
-    ("POST", "/api/auth/forgot-password"),
-    ("POST", "/api/auth/reset-password"),
-    ("POST", "/api/auth/verify-email"),
-    ("GET", "/api/health"),
-    ("GET", "/api/health/live"),
-    ("GET", "/api/health/ready"),
-    ("GET", "/api/features"),
+    ("POST", "/api/v1/auth/register"),
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/forgot-password"),
+    ("POST", "/api/v1/auth/reset-password"),
+    ("POST", "/api/v1/auth/verify-email"),
+    ("GET", "/api/v1/health"),
+    ("GET", "/api/v1/health/live"),
+    ("GET", "/api/v1/health/ready"),
+    ("GET", "/api/v1/features"),
 }
 METHODS = {"get", "post", "put", "patch", "delete"}
 
@@ -40,6 +40,18 @@ def test_every_route_but_the_public_ones_requires_a_token(schema):
     }
 
     assert open_routes == PUBLIC
+
+
+async def test_the_unversioned_path_answers_like_v1(client):
+    old = await client.get("/api/features")
+    new = await client.get("/api/v1/features")
+
+    assert old.status_code == new.status_code == 200
+    assert old.json() == new.json()
+
+
+def test_only_v1_is_documented(schema):
+    assert all(path.startswith("/api/v1/") for path in schema["paths"])
 
 
 def test_every_operation_has_a_tag_and_a_unique_id(schema):
@@ -87,3 +99,42 @@ async def test_an_unexpected_error_is_a_json_500_without_details():
     assert body["request_id"] == "trace-0123456789"
     assert "secret" not in response.text
     assert response.headers["x-request-id"] == "trace-0123456789"
+
+
+# --- RFC 9457 problem details, only when asked for --------------------------------------
+
+
+async def test_errors_keep_the_detail_shape_by_default(client):
+    response = await client.get("/api/invoices/1")
+
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/json"
+    assert "detail" in response.json()
+    assert "type" not in response.json()
+
+
+async def test_a_client_can_ask_for_problem_details(client):
+    response = await client.get(
+        "/api/invoices/1", headers={"Accept": "application/problem+json"}
+    )
+
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/problem+json"
+    body = response.json()
+    assert body["status"] == 401
+    assert body["title"] == "Unauthorized"
+    assert body["instance"] == "/api/invoices/1"
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+async def test_validation_problems_list_the_fields_without_echoing_input(client):
+    response = await client.post(
+        "/api/auth/login",
+        data={"username": "someone@example.com"},
+        headers={"Accept": "application/problem+json"},
+    )
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["errors"][0]["loc"]
+    assert all("input" not in error for error in response.json()["errors"])

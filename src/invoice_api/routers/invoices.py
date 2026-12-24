@@ -1,15 +1,19 @@
+import base64
 import csv
 import io
+import json
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, tuple_
 
 from invoice_api.constants import DEFAULT_PAGE_SIZE, INVOICE_DUPLICATE_DETAIL
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
 from invoice_api.models import Category, Invoice, InvoiceCorrection, InvoiceStatus, Supplier
+from invoice_api.models.invoice import STATUS_TRANSITIONS
 from invoice_api.schemas.common import DbId
 from invoice_api.schemas.invoice import (
     InvoiceCreate,
@@ -86,6 +90,7 @@ _SORT_COLUMNS = {
 }
 _SEARCH_MAX_LENGTH = 100
 _EXPORT_MAX_ROWS = 10_000
+_CURSOR_MAX_LENGTH = 200
 _TOTAL_COUNT_HEADER = "X-Total-Count"
 
 
@@ -154,10 +159,44 @@ class _Filters:
 Filters = Annotated[_Filters, Depends()]
 
 
+_NEXT_CURSOR_HEADER = "X-Next-Cursor"
+_CURSOR_PARSERS = {
+    "issue_date": date.fromisoformat,
+    "created_at": datetime.fromisoformat,
+    "total_amount": Decimal,
+    "number": str,
+}
+
+
+def _encode_cursor(sort: str, order: str, invoice: Invoice) -> str:
+    value = getattr(invoice, sort)
+    raw = json.dumps([sort, order, str(value) if sort != "number" else value, invoice.id])
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str, sort: str, order: str):
+    """(value, id) of the last row of the previous page, or 422 if it is not ours."""
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        got_sort, got_order, value, last_id = json.loads(base64.urlsafe_b64decode(padded))
+        if (got_sort, got_order) != (sort, order) or not isinstance(last_id, int):
+            raise ValueError
+        return _CURSOR_PARSERS[sort](value), last_id
+    except (ValueError, TypeError, KeyError, ArithmeticError):
+        raise HTTPException(_UNPROCESSABLE, "Invalid cursor for this sort and order") from None
+
+
 @router.get(
     "",
     response_model=list[InvoiceRead],
-    responses={200: {"headers": {_TOTAL_COUNT_HEADER: {"schema": {"type": "integer"}}}}},
+    responses={
+        200: {
+            "headers": {
+                _TOTAL_COUNT_HEADER: {"schema": {"type": "integer"}},
+                _NEXT_CURSOR_HEADER: {"schema": {"type": "string"}},
+            }
+        }
+    },
 )
 async def list_invoices(
     response: Response,
@@ -170,8 +209,20 @@ async def list_invoices(
     order: Annotated[Literal["asc", "desc"], Query()] = "desc",
     skip: Skip = 0,
     limit: Limit = DEFAULT_PAGE_SIZE,
+    after: Annotated[
+        str | None,
+        Query(
+            max_length=_CURSOR_MAX_LENGTH,
+            description="`X-Next-Cursor` of the previous page; use instead of `skip`",
+        ),
+    ] = None,
 ):
-    """The user's invoices. `X-Total-Count` holds how many match, whatever the page."""
+    """The user's invoices. `X-Total-Count` holds how many match, whatever the page.
+
+    Two ways to page: `skip` (any page, but a row inserted meanwhile shifts the rest) or
+    `after` (keyset: follows the `X-Next-Cursor` header, stable while rows are added)."""
+    if after is not None and skip:
+        raise HTTPException(_UNPROCESSABLE, "Use either skip or after, not both")
     matching = filters.apply(select(Invoice), user_id)
     response.headers[_TOTAL_COUNT_HEADER] = str(
         await db.scalar(select(func.count()).select_from(matching.subquery()))
@@ -180,8 +231,17 @@ async def list_invoices(
     direction = column.asc() if order == "asc" else column.desc()
     # id as tie-breaker keeps the order deterministic, so pagination is stable.
     tie_breaker = Invoice.id.asc() if order == "asc" else Invoice.id.desc()
-    stmt = matching.order_by(direction, tie_breaker)
-    return (await db.scalars(stmt.offset(skip).limit(limit))).all()
+    stmt = matching
+    if after is not None:
+        value, last_id = _decode_cursor(after, sort, order)
+        pair, anchor = tuple_(column, Invoice.id), tuple_(value, last_id)
+        stmt = stmt.where(pair > anchor if order == "asc" else pair < anchor)
+    rows = (
+        await db.scalars(stmt.order_by(direction, tie_breaker).offset(skip).limit(limit))
+    ).all()
+    if len(rows) == limit:
+        response.headers[_NEXT_CURSOR_HEADER] = _encode_cursor(sort, order, rows[-1])
+    return rows
 
 
 @router.get("/summary", response_model=InvoiceSummary)
@@ -331,6 +391,17 @@ async def update_invoice(
 ):
     invoice = await _get_owned_invoice(db, invoice_id, user_id)
     changes = data.model_dump(exclude_unset=True)
+
+    new_status = changes.get("status")
+    if (
+        new_status is not None
+        and new_status != invoice.status
+        and new_status not in STATUS_TRANSITIONS[invoice.status]
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"An invoice cannot go from {invoice.status.value} to {new_status.value}",
+        )
 
     await _ensure_references(
         db,

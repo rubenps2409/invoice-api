@@ -304,8 +304,9 @@ def _few_shot_messages(mode: OutputMode) -> list[MessageParam]:
                 ),
             }
         )
+        assistant: MessageParam
         if mode == "tool":
-            assistant: MessageParam = {
+            assistant = {
                 "role": "assistant",
                 "content": [
                     {

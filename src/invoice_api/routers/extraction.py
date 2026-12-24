@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
@@ -58,7 +58,7 @@ _ERROR_STATUS: dict[type[ExtractionError], int] = {
 }
 
 
-_EXTRACT_RESPONSES = {
+_EXTRACT_RESPONSES: dict[int | str, dict[str, Any]] = {
     409: {"description": "The invoice already exists for that supplier"},
     422: {"description": "Invalid input, or no valid invoice could be extracted"},
     429: {"description": "The user's daily extraction budget is spent (see Retry-After)"},

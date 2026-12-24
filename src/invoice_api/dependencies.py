@@ -15,7 +15,7 @@ from invoice_api.services.request_limiter import limiter
 
 _MAX_PAGE_SIZE = 100
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login")
 
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 

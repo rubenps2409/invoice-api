@@ -7,7 +7,7 @@ the client learns to come back later and the server's memory stays bounded.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
@@ -23,7 +23,7 @@ class InFlightLimit:
         self._slots = asyncio.Semaphore(limit)
 
     @asynccontextmanager
-    async def slot(self) -> AsyncIterator[None]:
+    async def slot(self) -> AsyncGenerator[None]:
         # No await between this check and the acquire below, so no other task can
         # take the last slot in between.
         if self._slots.locked():

@@ -1,12 +1,22 @@
 import importlib.metadata
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from http import HTTPStatus
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, Request, status
+from fastapi import APIRouter, FastAPI, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import (
+    http_exception_handler as default_http_exception_handler,
+)
+from fastapi.exception_handlers import (
+    request_validation_exception_handler as default_validation_handler,
+)
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from invoice_api.config import Environment, settings
 from invoice_api.database import engine
@@ -29,7 +39,14 @@ from invoice_api.routers import (
 )
 from invoice_api.services.extraction import ExtractionNotConfigured, close_client
 
-UPLOAD_PATH = "/api/invoices/extract-file"
+API_PREFIX = "/api/v1"
+# The same routes also answer under /api (the unversioned name used before v1 existed). Kept so
+# existing clients keep working; only /api/v1 is in the OpenAPI schema.
+LEGACY_API_PREFIX = "/api"
+UPLOAD_PATHS = (
+    f"{API_PREFIX}/invoices/extract-file",
+    f"{LEGACY_API_PREFIX}/invoices/extract-file",
+)
 UPLOAD_OVERHEAD_BYTES = 64 * 1024
 
 # The web page lives inside the package, so it is installed with it.
@@ -60,7 +77,7 @@ class _StaticFiles(StaticFiles):
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     yield
     await close_client()
     await engine.dispose()
@@ -138,6 +155,48 @@ _TAGS = [
 ]
 
 
+_PROBLEM = "application/problem+json"
+
+
+def _wants_problem(request: Request) -> bool:
+    return _PROBLEM in request.headers.get("accept", "")
+
+
+def _problem(
+    request: Request, status_code: int, detail, headers=None, **extra
+) -> JSONResponse:
+    title = HTTPStatus(status_code).phrase
+    body = {
+        "type": "about:blank",
+        "title": title,
+        "status": status_code,
+        "detail": detail,
+        "instance": request.url.path,
+        **extra,
+    }
+    return JSONResponse(body, status_code=status_code, headers=headers, media_type=_PROBLEM)
+
+
+async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
+    """The API's errors are `{"detail": ...}`; a client that asks for
+    `Accept: application/problem+json` gets the same error as RFC 9457 instead."""
+    if not _wants_problem(request):
+        return await default_http_exception_handler(request, exc)
+    return _problem(request, exc.status_code, exc.detail, headers=exc.headers)
+
+
+async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
+    if not _wants_problem(request):
+        return await default_validation_handler(request, exc)
+    errors = jsonable_encoder(exc.errors(), exclude={"input", "ctx"})
+    return _problem(
+        request,
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "The request is not valid",
+        errors=errors,
+    )
+
+
 async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
     """A bug must not leak a traceback or an internal message; the id finds it in the log."""
     request_id = request.scope.get("request_id", "")
@@ -157,9 +216,6 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
     if enable_docs is None:
         enable_docs = environment is not Environment.PRODUCTION
     # /docs is served below (with integrity checks) and ReDoc is not offered at all.
-    docs = {"docs_url": None, "redoc_url": None}
-    if not enable_docs:
-        docs["openapi_url"] = None
     app = FastAPI(
         title="Invoice API",
         summary="Structured data from invoice text or PDF, validated before it is stored.",
@@ -168,7 +224,9 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         license_info={"name": "MIT", "identifier": "MIT"},
         openapi_tags=_TAGS,
         lifespan=lifespan,
-        **docs,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if enable_docs else None,
     )
     if enable_docs:
 
@@ -182,24 +240,30 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         BodySizeLimitMiddleware,
         default_limit=settings.MAX_REQUEST_BODY_BYTES,
         # Room for the multipart framing around a file of the largest allowed size.
-        limits={UPLOAD_PATH: settings.MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES},
+        limits=dict.fromkeys(UPLOAD_PATHS, settings.MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES),
     )
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts=environment is Environment.PRODUCTION)
-    app.add_exception_handler(ExtractionNotConfigured, extraction_not_configured)
+    app.add_exception_handler(ExtractionNotConfigured, extraction_not_configured)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(Exception, unexpected_error)
+    app.add_exception_handler(StarletteHTTPException, http_error)  # ty: ignore[invalid-argument-type]
+    app.add_exception_handler(RequestValidationError, invalid_request)  # ty: ignore[invalid-argument-type]
 
-    api_router = APIRouter(prefix="/api")
-    api_router.include_router(categories.router)
-    api_router.include_router(suppliers.router)
-    api_router.include_router(extraction.router)
-    api_router.include_router(invoices.router)
-    api_router.include_router(auth.router)
-    api_router.include_router(users.router)
-    api_router.include_router(usage.router)
-    api_router.include_router(features.router)
-    api_router.include_router(health.router)
-    app.include_router(api_router)
+    api_router = APIRouter()
+    for router in (
+        categories.router,
+        suppliers.router,
+        extraction.router,
+        invoices.router,
+        auth.router,
+        users.router,
+        usage.router,
+        features.router,
+        health.router,
+    ):
+        api_router.include_router(router)
+    app.include_router(api_router, prefix=API_PREFIX)
+    app.include_router(api_router, prefix=LEGACY_API_PREFIX, include_in_schema=False)
 
     # Only these two routes are added, so an unknown /api path still answers with the
     # API's own JSON 404 (a catch-all mount at / would shadow it).

@@ -659,3 +659,51 @@ async def test_supplier_can_be_deleted_once_its_invoices_are_gone(
 
     assert blocked.status_code == 409
     assert allowed.status_code == 204
+
+
+# --- status transitions ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "allowed"),
+    [
+        ("pending", "paid", True),
+        ("pending", "partially_paid", True),
+        ("pending", "cancelled", True),
+        ("partially_paid", "pending", True),
+        ("partially_paid", "paid", True),
+        ("paid", "partially_paid", True),
+        ("paid", "cancelled", True),
+        ("paid", "pending", False),
+        ("cancelled", "pending", False),
+        ("cancelled", "paid", False),
+        ("cancelled", "partially_paid", False),
+    ],
+)
+async def test_status_follows_the_allowed_transitions(
+    client, headers_a, supplier, make_invoice, start, target, allowed
+):
+    created = await make_invoice(headers_a, supplier["id"], status=start)
+
+    response = await client.patch(
+        f"{URL}/{created['id']}", json={"status": target}, headers=headers_a
+    )
+
+    assert response.status_code == (200 if allowed else 409)
+    if not allowed:
+        assert start in response.json()["detail"]
+        assert target in response.json()["detail"]
+
+
+async def test_sending_the_same_status_is_not_a_transition(
+    client, headers_a, supplier, make_invoice
+):
+    created = await make_invoice(headers_a, supplier["id"], status="cancelled")
+
+    response = await client.patch(
+        f"{URL}/{created['id']}",
+        json={"status": "cancelled", "number": "FIXED"},
+        headers=headers_a,
+    )
+
+    assert response.status_code == 200

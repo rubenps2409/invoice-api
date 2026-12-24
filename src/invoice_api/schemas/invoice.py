@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Self
+from typing import Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -87,7 +87,7 @@ class InvoiceUpdate(BaseModel):
         )
         # With a partial payload, the router checks against the stored values.
         if None not in amounts:
-            check_amounts(*amounts)  # type: ignore
+            check_amounts(*cast(tuple[Decimal, Decimal, Decimal, Decimal], amounts))
         return self
 
 

@@ -69,6 +69,9 @@ jobs:
       - name: Ruff (format)
         run: uv run --no-sync ruff format --check .
 
+      - name: Types (ty)
+        run: uv run --no-sync ty check src
+
       - name: The page's scripts parse
         run: for f in src/invoice_api/static/*.js scripts/*.mjs; do node --check "$f"; done
 

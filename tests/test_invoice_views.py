@@ -263,3 +263,86 @@ async def test_commas_and_quotes_in_a_name_are_escaped(
 
 async def test_the_export_needs_a_session(client):
     assert (await client.get("/api/invoices/export.csv")).status_code == 401
+
+
+# --- keyset pagination -------------------------------------------------------------------
+
+
+async def walk(client, headers, query):
+    """Follow X-Next-Cursor until it stops; the numbers in the order they came."""
+    seen, cursor = [], None
+    for _ in range(10):
+        suffix = f"&after={cursor}" if cursor else ""
+        response = await client.get(f"/api/invoices?limit=1{query}{suffix}", headers=headers)
+        assert response.status_code == 200, response.text
+        seen += [i["number"] for i in response.json()]
+        cursor = response.headers.get("x-next-cursor")
+        if not cursor or not response.json():
+            return seen
+    raise AssertionError("the cursor never ended")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        "&order=asc",
+        "&sort=number",
+        "&sort=number&order=asc",
+        "&sort=total_amount",
+        "&sort=created_at&order=asc",
+    ],
+)
+async def test_following_the_cursor_gives_the_same_rows_as_one_big_page(
+    client, headers_a, seeded, query
+):
+    assert await walk(client, headers_a, query) == await numbers(
+        client, headers_a, f"?limit=50{query}"
+    )
+
+
+async def test_a_cursor_survives_a_new_invoice_added_meanwhile(
+    client, headers_a, seeded, make_invoice
+):
+    first = await client.get("/api/invoices?limit=1", headers=headers_a)
+    cursor = first.headers["x-next-cursor"]
+    await make_invoice(
+        headers_a, seeded["acme"]["id"], number="NEWEST", issue_date="2026-12-01"
+    )
+
+    rest = await client.get(f"/api/invoices?limit=50&after={cursor}", headers=headers_a)
+
+    assert [i["number"] for i in rest.json()] == ["A-200", "A-100"]
+
+
+async def test_no_cursor_on_a_short_page(client, headers_a, seeded):
+    response = await client.get("/api/invoices?limit=50", headers=headers_a)
+
+    assert "x-next-cursor" not in response.headers
+
+
+@pytest.mark.parametrize("after", ["garbage", "e30", "WyJudW1iZXIiLCJkZXNjIiwieCIsMV0"])
+async def test_a_bad_cursor_is_422(client, headers_a, seeded, after):
+    response = await client.get(f"/api/invoices?after={after}", headers=headers_a)
+
+    assert response.status_code == 422
+
+
+async def test_a_cursor_cannot_change_sort_or_order(client, headers_a, seeded):
+    cursor = (await client.get("/api/invoices?limit=1", headers=headers_a)).headers[
+        "x-next-cursor"
+    ]
+
+    response = await client.get(f"/api/invoices?sort=number&after={cursor}", headers=headers_a)
+
+    assert response.status_code == 422
+
+
+async def test_skip_and_after_cannot_be_mixed(client, headers_a, seeded):
+    cursor = (await client.get("/api/invoices?limit=1", headers=headers_a)).headers[
+        "x-next-cursor"
+    ]
+
+    response = await client.get(f"/api/invoices?skip=1&after={cursor}", headers=headers_a)
+
+    assert response.status_code == 422

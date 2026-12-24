@@ -49,6 +49,20 @@ class InvoiceStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Which status an invoice may move to from each one. Same status is always a no-op.
+# A cancelled invoice is final: a mistaken cancellation is fixed by entering a new invoice.
+STATUS_TRANSITIONS: dict[InvoiceStatus, frozenset[InvoiceStatus]] = {
+    InvoiceStatus.PENDING: frozenset(
+        {InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.PAID, InvoiceStatus.CANCELLED}
+    ),
+    InvoiceStatus.PARTIALLY_PAID: frozenset(
+        {InvoiceStatus.PENDING, InvoiceStatus.PAID, InvoiceStatus.CANCELLED}
+    ),
+    InvoiceStatus.PAID: frozenset({InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.CANCELLED}),
+    InvoiceStatus.CANCELLED: frozenset(),
+}
+
+
 class Invoice(Base):
     __tablename__ = "invoices"
     # updated_at is written by the database on UPDATE: read it back with RETURNING, because
