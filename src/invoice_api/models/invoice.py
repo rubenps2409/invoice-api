@@ -4,15 +4,19 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Numeric,
     String,
     UniqueConstraint,
     func,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from invoice_api.models.base import Base
@@ -25,6 +29,9 @@ INVOICE_NUMBER_UNIQUE = "uq_invoice_user_supplier_number"
 INVOICE_NUMBER_MAX_LENGTH = 100
 INVOICE_STATUS_MAX_LENGTH = 20
 INVOICE_CURRENCY_LENGTH = 3
+INVOICE_SOURCE_HASH_LENGTH = 64  # a hex SHA-256
+INVOICE_SOURCE_HASH_INDEX = "ix_invoices_user_id_source_hash"
+INVOICE_CORRECTION_FIELD_MAX_LENGTH = 30
 # Amounts: up to 99,999,999.99
 INVOICE_AMOUNT_PRECISION = 10
 INVOICE_AMOUNT_SCALE = 2
@@ -78,9 +85,38 @@ class Invoice(Base):
         default=InvoiceStatus.PENDING,
     )
 
+    # What extraction left behind. The text itself is never kept: only a hash of it, so the
+    # same text sent twice is answered from the stored invoice without calling the model.
+    source_hash: Mapped[str | None] = mapped_column(String(INVOICE_SOURCE_HASH_LENGTH))
+    extracted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # Extractions with something odd (see services/review.py) wait for a person to confirm
+    # them, or to correct them; either one clears the flag.
+    needs_review: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    review_reasons: Mapped[list[str]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     supplier: Mapped["Supplier"] = relationship(back_populates="invoices", lazy="raise")
     category: Mapped["Category | None"] = relationship(back_populates="invoices", lazy="raise")
 
     __table_args__ = (
         UniqueConstraint("user_id", "supplier_id", "number", name=INVOICE_NUMBER_UNIQUE),
+        Index(INVOICE_SOURCE_HASH_INDEX, "user_id", "source_hash"),
+    )
+
+
+class InvoiceCorrection(Base):
+    """A field of an extracted invoice that its owner changed afterwards: the signal of
+    where the model gets it wrong. Only the field name is kept, not either value."""
+
+    __tablename__ = "invoice_corrections"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invoice_id: Mapped[int] = mapped_column(
+        ForeignKey("invoices.id", ondelete="CASCADE"), index=True
+    )
+    field: Mapped[str] = mapped_column(String(INVOICE_CORRECTION_FIELD_MAX_LENGTH))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
     )

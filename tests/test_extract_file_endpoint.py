@@ -203,12 +203,12 @@ async def test_a_failed_extraction_is_recorded_and_mapped(
     assert len((await db.scalars(select(LlmCall))).all()) == 1
 
 
-async def test_the_same_invoice_twice_is_a_409(client, headers_a, use_extractor):
+async def test_the_same_invoice_in_another_file_is_a_409(client, headers_a, use_extractor):
     use_extractor(succeed())
-    pdf = make_pdf([INVOICE_LINES])
-    await post(client, headers_a, pdf)
+    await post(client, headers_a, make_pdf([INVOICE_LINES]))
 
-    again = await post(client, headers_a, pdf)
+    # The same invoice in a different file: the model is asked again, and it is a duplicate.
+    again = await post(client, headers_a, make_pdf([INVOICE_LINES], compress=True))
 
     assert again.status_code == 409
 
@@ -240,3 +240,24 @@ async def test_the_json_endpoints_keep_the_small_limit(client, headers_a):
     )
 
     assert response.status_code == 413
+
+
+async def test_the_same_file_twice_is_answered_from_the_stored_invoice(
+    client, headers_a, use_extractor
+):
+    extractor = use_extractor(succeed())
+    pdf = make_pdf([INVOICE_LINES])
+    first = await post(client, headers_a, pdf)
+
+    second = await post(client, headers_a, pdf)
+
+    assert (first.status_code, second.status_code) == (201, 200)
+    assert second.headers["Idempotent-Replay"] == "true"
+    assert second.json() == first.json()
+    assert len(extractor.calls) == 1
+
+
+async def test_a_text_and_a_file_never_share_a_hash(client, headers_a, use_extractor):
+    from invoice_api.services.idempotency import file_hash, text_hash
+
+    assert file_hash(b"abc") != text_hash("abc")

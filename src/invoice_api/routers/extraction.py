@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
@@ -9,7 +9,7 @@ from starlette.datastructures import UploadFile
 from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, ExtractionUserId
 from invoice_api.http_helpers import retry_later
-from invoice_api.models import Category
+from invoice_api.models import Category, Invoice
 from invoice_api.schemas.extraction import ExtractionRequest
 from invoice_api.schemas.invoice import InvoiceRead
 from invoice_api.services.concurrency import (
@@ -26,6 +26,7 @@ from invoice_api.services.extraction import (
     InvoiceExtractor,
     get_extractor,
 )
+from invoice_api.services.idempotency import file_hash, find_previous, text_hash
 from invoice_api.services.invoice_creation import (
     DuplicateInvoiceError,
     create_invoice_from_extraction,
@@ -47,6 +48,8 @@ _TEMPORARILY_UNAVAILABLE = "Invoice extraction is temporarily unavailable"
 _BUSY_RETRY_AFTER_SECONDS = 5
 
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
+# Set on the answer to an input that was already extracted (200 instead of 201).
+_REPLAY_HEADER = "Idempotent-Replay"
 
 _ERROR_STATUS: dict[type[ExtractionError], int] = {
     ExtractionInvalidOutput: status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -68,6 +71,17 @@ _EXTRACT_RESPONSES = {
 }
 # The category names are read inside the transaction that stores the invoice.
 ExtractCall = Callable[[Sequence[str]], Awaitable[ExtractionResult]]
+
+
+async def _replay(
+    db: AsyncSession, user_id: int, source_hash: str, response: Response
+) -> Invoice | None:
+    """The invoice this same input already produced, if any: no model call, no cost."""
+    previous = await find_previous(db, user_id, source_hash)
+    if previous is not None:
+        response.status_code = status.HTTP_200_OK
+        response.headers[_REPLAY_HEADER] = "true"
+    return previous
 
 
 async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
@@ -92,6 +106,7 @@ async def _extract_and_store(
     extractor: InvoiceExtractor,
     in_flight: InFlightLimit,
     call: ExtractCall,
+    source_hash: str,
 ):
     """The part that text and files share: the user's categories, the model call inside
     a slot, the usage record, and the stored invoice."""
@@ -121,7 +136,13 @@ async def _extract_and_store(
     await record_attempts(db, user_id, result.attempts, model=extractor.model)
 
     try:
-        return await create_invoice_from_extraction(db, user_id, result.invoice)
+        return await create_invoice_from_extraction(
+            db,
+            user_id,
+            result.invoice,
+            source_hash=source_hash,
+            review_reasons=result.review_reasons,
+        )
     except DuplicateInvoiceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
@@ -134,12 +155,20 @@ async def _extract_and_store(
 )
 async def extract_invoice(
     data: ExtractionRequest,
+    response: Response,
     db: DbSession,
     user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
 ):
-    """Extract an invoice from raw text and store it as a pending invoice."""
+    """Extract an invoice from raw text and store it as a pending invoice.
+
+    Sending the same text again returns the invoice it already produced (200, with the
+    `Idempotent-Replay` header) instead of calling the model again.
+    """
+    source_hash = text_hash(data.text)
+    if (previous := await _replay(db, user_id, source_hash, response)) is not None:
+        return previous
     await _enforce_budget(db, user_id)
     return await _extract_and_store(
         db,
@@ -147,6 +176,7 @@ async def extract_invoice(
         extractor,
         in_flight,
         lambda categories: extractor.extract(data.text, categories),
+        source_hash,
     )
 
 
@@ -200,6 +230,7 @@ async def _read_upload(request: Request) -> bytes:
 )
 async def extract_invoice_from_file(
     request: Request,
+    response: Response,
     db: DbSession,
     user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
@@ -209,12 +240,16 @@ async def extract_invoice_from_file(
 
     The file is read in memory and discarded. A PDF with a text layer is read as text
     and goes through every check of the text endpoint; a scan is sent whole to the model.
+    Sending the same file again returns its invoice (200, `Idempotent-Replay`).
     """
+    data = await _read_upload(request)
+    source_hash = file_hash(data)
+    if (previous := await _replay(db, user_id, source_hash, response)) is not None:
+        return previous
     await _enforce_budget(db, user_id)
     # Parsing a file is slow CPU work: do not hold a database connection meanwhile.
     await db.rollback()
 
-    data = await _read_upload(request)
     try:
         content = await read_pdf_async(data)
     except NotAPdf as exc:
@@ -237,4 +272,4 @@ async def extract_invoice_from_file(
         def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
             return extractor.extract(text, categories)
 
-    return await _extract_and_store(db, user_id, extractor, in_flight, call)
+    return await _extract_and_store(db, user_id, extractor, in_flight, call, source_hash)

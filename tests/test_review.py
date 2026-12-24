@@ -1,0 +1,318 @@
+"""What flags an extraction for review, confirming and correcting, and the quality figures."""
+
+from datetime import date
+
+import pytest
+from sqlalchemy import select
+
+from invoice_api.main import app
+from invoice_api.models import InvoiceCorrection
+from invoice_api.schemas.extraction import ExtractedInvoice
+from invoice_api.services.extraction import get_extractor
+from invoice_api.services.review import ReviewReason, review_reasons
+from tests.test_extract_endpoint import EXTRACTED, FakeExtractor, succeed
+
+TODAY = date(2026, 6, 1)
+TEXT = (
+    "Factura A-1 de Acme S.L., NIF B12345678, 15/03/2026. Base 100,00 IVA 21,00 Total 121,00"
+)
+
+
+def extracted(**overrides) -> ExtractedInvoice:
+    return ExtractedInvoice.model_validate(
+        {**EXTRACTED, "supplier_tax_id": "B12345678", **overrides}
+    )
+
+
+def reasons(invoice=None, *, text=TEXT, retried=False, today=TODAY):
+    return review_reasons(invoice or extracted(), text=text, retried=retried, today=today)
+
+
+# --- the checks -------------------------------------------------------------------------
+
+
+def test_a_grounded_invoice_has_no_reason_for_review():
+    assert reasons() == []
+
+
+def test_a_retry_is_a_reason():
+    assert reasons(retried=True) == [ReviewReason.RETRIED]
+
+
+def test_a_scan_is_always_a_reason_because_nothing_can_be_checked():
+    assert ReviewReason.SCANNED in reasons(text=None)
+    assert ReviewReason.NUMBER_NOT_PRINTED not in reasons(text=None)
+
+
+def test_a_number_that_is_not_in_the_text_is_flagged():
+    assert reasons(extracted(invoice_number="Z-99")) == [ReviewReason.NUMBER_NOT_PRINTED]
+
+
+@pytest.mark.parametrize("printed", ["A 1", "a-1", "Nº A/1", "A.1"])
+def test_punctuation_and_case_do_not_hide_a_printed_number(printed):
+    assert reasons(text=f"Factura {printed} total 121,00 B12345678") == []
+
+
+def test_a_tax_id_that_is_not_in_the_text_is_flagged():
+    assert reasons(extracted(supplier_tax_id="B87654321")) == [ReviewReason.TAX_ID_NOT_PRINTED]
+
+
+def test_a_tax_id_printed_with_separators_still_matches():
+    assert reasons(text="Factura A-1 CIF B-123.456.78 Total 121,00") == []
+
+
+def test_no_tax_id_is_not_a_reason():
+    assert reasons(extracted(supplier_tax_id=None)) == []
+
+
+@pytest.mark.parametrize("issued", ["1999-12-31", "2027-01-01"])
+def test_an_implausible_date_is_flagged(issued):
+    assert ReviewReason.DATE_IMPLAUSIBLE in reasons(extracted(issue_date=issued))
+
+
+def test_a_date_a_day_ahead_is_tolerated():
+    assert reasons(extracted(issue_date="2026-06-02")) == []
+
+
+def test_several_reasons_come_together():
+    found = reasons(extracted(invoice_number="Z-9", issue_date="1990-01-01"), retried=True)
+
+    assert found == ["retried", "number_not_printed", "date_implausible"]
+
+
+# --- through the API ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def use_flagged(client):
+    def _use(reason_list=("number_not_printed",), **overrides):
+        result = succeed(**overrides)
+        extractor = FakeExtractor(
+            type(result)(result.invoice, result.attempts, tuple(reason_list))
+        )
+        app.dependency_overrides[get_extractor] = lambda: extractor
+
+    return _use
+
+
+async def extract(client, headers, text="Invoice text 1"):
+    return await client.post("/api/invoices/extract", json={"text": text}, headers=headers)
+
+
+async def test_a_flagged_extraction_is_stored_as_needing_review(
+    client, headers_a, use_flagged
+):
+    use_flagged(("retried", "scanned"))
+
+    invoice = (await extract(client, headers_a)).json()
+
+    assert invoice["extracted"] is True
+    assert invoice["needs_review"] is True
+    assert invoice["review_reasons"] == ["retried", "scanned"]
+    assert invoice["reviewed_at"] is None
+
+
+async def test_a_clean_extraction_needs_no_review(client, headers_a, use_flagged):
+    use_flagged(())
+
+    invoice = (await extract(client, headers_a)).json()
+
+    assert (invoice["extracted"], invoice["needs_review"], invoice["review_reasons"]) == (
+        True,
+        False,
+        [],
+    )
+
+
+async def test_a_manual_invoice_is_not_extracted(
+    client, headers_a, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a)
+
+    invoice = await make_invoice(headers_a, supplier["id"])
+
+    assert (invoice["extracted"], invoice["needs_review"]) == (False, False)
+
+
+async def test_the_list_can_show_only_what_needs_review(client, headers_a, use_flagged):
+    use_flagged(("retried",))
+    flagged = (await extract(client, headers_a, "one")).json()
+    use_flagged((), invoice_number="B-2")
+    await extract(client, headers_a, "two")
+
+    pending = await client.get("/api/invoices?needs_review=true", headers=headers_a)
+    rest = await client.get("/api/invoices?needs_review=false", headers=headers_a)
+
+    assert [i["id"] for i in pending.json()] == [flagged["id"]]
+    assert len(rest.json()) == 1
+
+
+async def test_confirming_clears_the_flag(client, headers_a, use_flagged):
+    use_flagged(("retried",))
+    invoice = (await extract(client, headers_a)).json()
+
+    response = await client.post(f"/api/invoices/{invoice['id']}/review", headers=headers_a)
+
+    body = response.json()
+    assert response.status_code == 200
+    assert body["needs_review"] is False and body["reviewed_at"] is not None
+    assert body["review_reasons"] == ["retried"]  # the history stays
+
+
+async def test_confirming_twice_changes_nothing(client, headers_a, use_flagged):
+    use_flagged(("retried",))
+    invoice = (await extract(client, headers_a)).json()
+    first = (
+        await client.post(f"/api/invoices/{invoice['id']}/review", headers=headers_a)
+    ).json()
+
+    second = (
+        await client.post(f"/api/invoices/{invoice['id']}/review", headers=headers_a)
+    ).json()
+
+    assert first["reviewed_at"] == second["reviewed_at"]
+
+
+async def test_nobody_can_confirm_another_users_invoice(
+    client, headers_a, headers_b, use_flagged
+):
+    use_flagged(("retried",))
+    invoice = (await extract(client, headers_a)).json()
+
+    response = await client.post(f"/api/invoices/{invoice['id']}/review", headers=headers_b)
+
+    assert response.status_code == 404
+    assert (await client.get(f"/api/invoices/{invoice['id']}", headers=headers_a)).json()[
+        "needs_review"
+    ] is True
+
+
+async def test_confirming_needs_a_session(client):
+    assert (await client.post("/api/invoices/1/review")).status_code == 401
+
+
+async def test_correcting_a_field_is_recorded_and_clears_the_flag(
+    client, db, headers_a, use_flagged
+):
+    use_flagged(("number_not_printed",))
+    invoice = (await extract(client, headers_a)).json()
+
+    response = await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"number": "A-1-FIXED"}, headers=headers_a
+    )
+
+    assert response.json()["needs_review"] is False
+    fields = (await db.scalars(select(InvoiceCorrection.field))).all()
+    assert fields == ["number"]
+
+
+async def test_a_patch_that_changes_nothing_records_nothing(
+    client, db, headers_a, use_flagged
+):
+    use_flagged(("retried",))
+    invoice = (await extract(client, headers_a)).json()
+
+    response = await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"number": invoice["number"]}, headers=headers_a
+    )
+
+    assert response.json()["needs_review"] is True
+    assert (await db.scalars(select(InvoiceCorrection))).all() == []
+
+
+async def test_marking_paid_is_not_a_correction_and_keeps_the_flag(
+    client, db, headers_a, use_flagged
+):
+    use_flagged(("retried",))
+    invoice = (await extract(client, headers_a)).json()
+
+    response = await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"status": "paid"}, headers=headers_a
+    )
+
+    assert response.json()["needs_review"] is True
+    assert (await db.scalars(select(InvoiceCorrection))).all() == []
+
+
+async def test_editing_a_manual_invoice_records_no_correction(
+    client, db, headers_a, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a)
+    invoice = await make_invoice(headers_a, supplier["id"])
+
+    await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"number": "OTHER"}, headers=headers_a
+    )
+
+    assert (await db.scalars(select(InvoiceCorrection))).all() == []
+
+
+async def test_deleting_an_invoice_deletes_its_corrections(client, db, headers_a, use_flagged):
+    use_flagged(("retried",))
+    invoice = (await extract(client, headers_a)).json()
+    await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"number": "X"}, headers=headers_a
+    )
+
+    await client.delete(f"/api/invoices/{invoice['id']}", headers=headers_a)
+
+    assert (await db.scalars(select(InvoiceCorrection))).all() == []
+
+
+# --- quality -------------------------------------------------------------------------------
+
+
+async def test_quality_of_a_user_without_extractions(client, headers_a):
+    body = (await client.get("/api/usage/quality", headers=headers_a)).json()
+
+    assert body == {
+        "extracted_invoices": 0,
+        "pending_review": 0,
+        "confirmed_without_changes": 0,
+        "corrected_invoices": 0,
+        "corrections_by_field": {},
+        "review_reasons": {},
+        "calls_by_outcome": {},
+        "average_latency_ms": None,
+    }
+
+
+async def test_quality_counts_reviews_corrections_and_calls(client, headers_a, use_flagged):
+    use_flagged(("retried", "scanned"), invoice_number="A-1")
+    one = (await extract(client, headers_a, "one")).json()
+    use_flagged(("retried",), invoice_number="A-2")
+    two = (await extract(client, headers_a, "two")).json()
+    use_flagged((), invoice_number="A-3")
+    await extract(client, headers_a, "three")
+    await client.post(f"/api/invoices/{one['id']}/review", headers=headers_a)
+    await client.patch(
+        f"/api/invoices/{two['id']}",
+        json={"number": "A-2b", "issue_date": "2026-03-16"},
+        headers=headers_a,
+    )
+
+    body = (await client.get("/api/usage/quality", headers=headers_a)).json()
+
+    assert body["extracted_invoices"] == 3
+    assert body["pending_review"] == 0
+    assert body["confirmed_without_changes"] == 1
+    assert body["corrected_invoices"] == 1
+    assert body["corrections_by_field"] == {"issue_date": 1, "number": 1}
+    assert body["review_reasons"] == {"retried": 2, "scanned": 1}
+    assert body["calls_by_outcome"] == {"ok": 3}
+    assert body["average_latency_ms"] == 900
+
+
+async def test_quality_never_shows_another_users_figures(
+    client, headers_a, headers_b, use_flagged
+):
+    use_flagged(("retried",))
+    await extract(client, headers_a)
+
+    body = (await client.get("/api/usage/quality", headers=headers_b)).json()
+
+    assert body["extracted_invoices"] == 0 and body["review_reasons"] == {}
+
+
+async def test_quality_needs_a_session(client):
+    assert (await client.get("/api/usage/quality")).status_code == 401

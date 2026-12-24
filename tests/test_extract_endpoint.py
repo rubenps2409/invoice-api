@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from invoice_api.config import settings
 from invoice_api.main import app
-from invoice_api.models import LlmCall
+from invoice_api.models import Invoice, LlmCall
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services.extraction import (
     Attempt,
@@ -199,7 +199,7 @@ async def test_a_name_variant_of_a_known_supplier_is_a_duplicate_invoice(
     assert (await post(client, headers_a)).status_code == 201
     use_extractor(succeed(supplier_name="ACME, S.L."))
 
-    response = await post(client, headers_a)
+    response = await post(client, headers_a, text=TEXT + " (another copy)")
 
     assert response.status_code == 409
     assert len((await client.get("/api/suppliers", headers=headers_a)).json()) == 1
@@ -443,7 +443,7 @@ async def test_duplicate_invoice_returns_409_but_the_cost_is_kept(
     use_extractor(succeed())
     first = await post(client, headers_a)
 
-    second = await post(client, headers_a)
+    second = await post(client, headers_a, text=TEXT + " (resent with a new date)")
 
     assert first.status_code == 201
     assert second.status_code == 409
@@ -536,7 +536,7 @@ async def test_the_extraction_that_crosses_the_budget_is_served_and_the_next_one
     use_extractor(succeed())
 
     first = await post(client, headers_a)
-    second = await post(client, headers_a)
+    second = await post(client, headers_a, text=TEXT + " (a different invoice)")
 
     assert (first.status_code, second.status_code) == (201, 429)
 
@@ -595,3 +595,87 @@ async def test_the_budget_does_not_replace_authentication(
     use_extractor(succeed())
 
     assert (await client.post(URL, json={"text": TEXT})).status_code == 401
+
+
+# --- the same input twice ------------------------------------------------------------------
+
+
+async def test_the_same_text_twice_returns_the_stored_invoice_without_calling_the_model(
+    client, db, headers_a, use_extractor
+):
+    extractor = use_extractor(succeed())
+    first = await post(client, headers_a)
+
+    second = await post(client, headers_a)
+
+    assert (first.status_code, second.status_code) == (201, 200)
+    assert second.headers["Idempotent-Replay"] == "true"
+    assert second.json() == first.json()
+    assert len(extractor.calls) == 1
+    assert len(await llm_calls(db)) == 1
+
+
+async def test_whitespace_does_not_make_a_text_new(client, headers_a, use_extractor):
+    extractor = use_extractor(succeed())
+    await post(client, headers_a)
+
+    again = await post(client, headers_a, text="  " + TEXT.replace(" ", "   ") + "\n\n")
+
+    assert again.status_code == 200
+    assert len(extractor.calls) == 1
+
+
+async def test_a_replay_costs_nothing_even_when_the_budget_is_spent(
+    client, headers_a, monkeypatch, use_extractor
+):
+    monkeypatch.setattr(settings, "USER_DAILY_BUDGET_USD", Decimal("0.0001"))
+    use_extractor(succeed())
+    await post(client, headers_a)
+
+    assert (await post(client, headers_a)).status_code == 200
+
+
+async def test_another_user_sending_the_same_text_gets_their_own_extraction(
+    client, headers_a, headers_b, use_extractor
+):
+    extractor = use_extractor(succeed())
+    a = await post(client, headers_a)
+
+    b = await post(client, headers_b)
+
+    assert (a.status_code, b.status_code) == (201, 201)
+    assert a.json()["id"] != b.json()["id"]
+    assert len(extractor.calls) == 2
+
+
+async def test_after_the_invoice_is_deleted_the_same_text_is_extracted_again(
+    client, headers_a, use_extractor
+):
+    extractor = use_extractor(succeed())
+    first = (await post(client, headers_a)).json()
+    await client.delete(f"/api/invoices/{first['id']}", headers=headers_a)
+
+    again = await post(client, headers_a)
+
+    assert again.status_code == 201
+    assert len(extractor.calls) == 2
+
+
+async def test_the_text_is_never_stored_only_its_hash(client, db, headers_a, use_extractor):
+    use_extractor(succeed())
+    await post(client, headers_a)
+
+    stored = (await db.scalars(select(Invoice))).one()
+
+    assert len(stored.source_hash) == 64
+    assert TEXT not in str(stored.__dict__)
+
+
+async def test_a_failed_extraction_is_not_remembered(client, headers_a, use_extractor):
+    extractor = use_extractor(ExtractionTimeout("slow", [OK_ATTEMPT]))
+    await post(client, headers_a)
+    extractor.outcome = succeed()
+
+    again = await post(client, headers_a)
+
+    assert again.status_code == 201

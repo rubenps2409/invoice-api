@@ -1,5 +1,7 @@
 """Turn an extracted invoice into stored rows for one user."""
 
+from collections.abc import Sequence
+
 from psycopg.errors import UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -116,7 +118,12 @@ async def _find_category_id(db: AsyncSession, user_id: int, name: str | None) ->
 
 
 async def create_invoice_from_extraction(
-    db: AsyncSession, user_id: int, extracted: ExtractedInvoice
+    db: AsyncSession,
+    user_id: int,
+    extracted: ExtractedInvoice,
+    *,
+    source_hash: str | None = None,
+    review_reasons: Sequence[str] = (),
 ) -> Invoice:
     """Store the invoice (and its supplier, if new) in ONE transaction.
 
@@ -137,6 +144,10 @@ async def create_invoice_from_extraction(
         total_amount=extracted.total_amount,
         currency=extracted.currency,
         status=InvoiceStatus.PENDING,
+        source_hash=source_hash,
+        extracted=True,
+        needs_review=bool(review_reasons),
+        review_reasons=list(review_reasons),
     )
     db.add(invoice)
     try:

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -7,7 +7,7 @@ from sqlalchemy import select
 from invoice_api.constants import DEFAULT_PAGE_SIZE, INVOICE_DUPLICATE_DETAIL
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
-from invoice_api.models import Category, Invoice, InvoiceStatus, Supplier
+from invoice_api.models import Category, Invoice, InvoiceCorrection, InvoiceStatus, Supplier
 from invoice_api.schemas.common import DbId
 from invoice_api.schemas.invoice import (
     InvoiceCreate,
@@ -77,6 +77,7 @@ async def list_invoices(
     supplier_id: DbId | None = None,
     category_id: DbId | None = None,
     status_: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
+    needs_review: bool | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     skip: Skip = 0,
@@ -92,6 +93,8 @@ async def list_invoices(
         stmt = stmt.where(Invoice.category_id == category_id)
     if status_ is not None:
         stmt = stmt.where(Invoice.status == status_)
+    if needs_review is not None:
+        stmt = stmt.where(Invoice.needs_review == needs_review)
     if date_from is not None:
         stmt = stmt.where(Invoice.issue_date >= date_from)
     if date_to is not None:
@@ -131,6 +134,18 @@ async def update_invoice(
     except ValueError as exc:
         raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
 
+    if invoice.extracted:
+        # What the owner had to fix is what the model got wrong (the field names only).
+        corrected = [
+            field
+            for field, value in changes.items()
+            if field != "status" and getattr(invoice, field) != value
+        ]
+        db.add_all(InvoiceCorrection(invoice_id=invoice.id, field=f) for f in corrected)
+        if corrected and invoice.needs_review:
+            invoice.needs_review = False
+            invoice.reviewed_at = datetime.now(UTC)
+
     for field, value in changes.items():
         setattr(invoice, field, value)
     await commit_or_conflict(
@@ -138,6 +153,18 @@ async def update_invoice(
         unique_detail=INVOICE_DUPLICATE_DETAIL,
         fk_detail=_REFERENCE_REMOVED,
     )
+    return invoice
+
+
+@router.post("/{invoice_id}/review", response_model=InvoiceRead)
+async def confirm_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+    """The owner looked at an extracted invoice and it is right: it no longer needs review.
+    Editing a field (PATCH) clears the flag too."""
+    invoice = await _get_owned_invoice(db, invoice_id, user_id)
+    if invoice.needs_review:
+        invoice.needs_review = False
+        invoice.reviewed_at = datetime.now(UTC)
+        await db.commit()
     return invoice
 
 

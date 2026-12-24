@@ -609,3 +609,38 @@ async def test_a_pdf_category_is_matched_against_the_users_own():
     result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake", ["Utilities"])
 
     assert result.invoice.category_name is None
+
+
+# --- review reasons ----------------------------------------------------------
+
+
+async def test_a_grounded_extraction_carries_no_review_reasons():
+    client = FakeClient(reply(VALID))
+
+    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Total 121,00")
+
+    assert result.review_reasons == ()
+
+
+async def test_an_extraction_that_needed_a_retry_is_flagged():
+    client = FakeClient(reply("not json"), reply(VALID))
+
+    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Total 121,00")
+
+    assert result.review_reasons == ("retried",)
+
+
+async def test_a_number_the_text_does_not_contain_is_flagged():
+    client = FakeClient(reply(VALID))
+
+    result = await make_extractor(client).extract("Factura sin numero. Total 121,00")
+
+    assert result.review_reasons == ("number_not_printed",)
+
+
+async def test_a_scan_is_always_flagged():
+    client = FakeClient(reply(VALID))
+
+    result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+    assert "scanned" in result.review_reasons

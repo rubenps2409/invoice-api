@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
 
@@ -22,6 +23,7 @@ from pydantic import ValidationError
 from invoice_api.config import settings
 from invoice_api.normalization import printed_amounts
 from invoice_api.schemas.extraction import ExtractedInvoice
+from invoice_api.services.review import review_reasons
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +184,8 @@ class Attempt:
 class ExtractionResult:
     invoice: ExtractedInvoice
     attempts: list[Attempt]
+    # Why a person should confirm it (see services/review.py); empty if nothing is odd.
+    review_reasons: tuple[str, ...] = ()
 
 
 class ExtractionError(Exception):
@@ -449,7 +453,14 @@ class InvoiceExtractor:
                 )
             )
             self._log(attempts[-1])
-            return ExtractionResult(_match_category(invoice, categories), attempts)
+            invoice = _match_category(invoice, categories)
+            reasons = review_reasons(
+                invoice,
+                text=printed_text,
+                retried=len(attempts) > 1,
+                today=datetime.now(UTC).date(),
+            )
+            return ExtractionResult(invoice, attempts, tuple(reasons))
 
         raise ExtractionInvalidOutput(
             f"The model did not return a valid invoice ({last_problem})", attempts
