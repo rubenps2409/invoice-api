@@ -96,6 +96,9 @@ class Settings(BaseSettings):
 
     # Bearer token that opens GET /api/v1/metrics. Unset: the endpoint does not exist (404).
     METRICS_TOKEN: SecretStr | None = None
+
+    # Owner connection used only by Alembic (see docker/db-roles.sql). Unset: DATABASE_URL.
+    MIGRATION_DATABASE_URL: str | None = None
     # Where to report a vulnerability, published at /.well-known/security.txt when set
     # (a mailto: or https: URL).
     SECURITY_CONTACT: str | None = None

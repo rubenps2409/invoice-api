@@ -58,7 +58,7 @@ The project uses a `src` layout:
     (PostgreSQL limits). Endpoints added since the first release: `extract-file`,
     auth refresh/logout/change/reset/verify, `users/me/export`, `invoices/summary`,
     `invoices/export.csv`, `invoices/{id}/review`, `usage/quality`, `features`,
-    `health/live|ready`. Every response carries `X-Request-ID`.
+    `health/live|ready`, `metrics` (token-gated). The documented API is `/api/v1`; `/api` is a hidden alias. Errors are `{detail}` unless `Accept: application/problem+json`. Invoice status moves follow `STATUS_TRANSITIONS` (models/invoice.py), mirrored in `static/invoices.js`. Every response carries `X-Request-ID`.
 -   The page is bilingual: text lives in `strings-en.js` and `strings-es.js` (same
     shape, kept by `tests/test_frontend.py`), chosen by `strings.js`.
 -   `docs/` holds the architecture, threat model and decision notes; `SECURITY.md`

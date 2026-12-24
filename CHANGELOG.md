@@ -29,6 +29,11 @@ Dates are when the work landed on its branch. Nothing below is released under a 
   `scripts/e2e_smoke.mjs` browser smoke test run in CI; `uv lock --check` and JS syntax checks in
   CI; `.editorconfig`, pre-commit config, CONTRIBUTING, PR and issue templates, CODEOWNERS.
 
+- **Remaining roadmap**: `/api/v1` (old `/api` kept as a hidden alias), opt-in RFC 9457 errors,
+  invoice status state machine, keyset pagination (`after` / `X-Next-Cursor`), type checking with
+  `ty` in CI, prompt-caching flag, "amount not printed in the source" review flags, Prometheus
+  metrics, `security.txt`, and a DML-only database role with `MIGRATION_DATABASE_URL`.
+
 ### Changed
 - Extraction rejects a recomputed total that is not printed in the source; the prompt strips
   its own delimiter tags from the invoice text.

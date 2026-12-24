@@ -54,12 +54,19 @@ that rejects what does not add up, and the controls a public endpoint that spend
 | GET, DELETE | `/api/users/me`, `/api/users/me/export` | profile, data export, account deletion |
 | GET | `/api/usage`, `/api/usage/quality`, `/api/features` | own daily spend, extraction quality counts, public settings |
 | GET | `/api/health`, `/api/health/live`, `/api/health/ready` | probes |
+| GET | `/api/v1/metrics` | Prometheus text; only with `METRICS_TOKEN` set |
 | POST | `/api/invoices/extract`, `/api/invoices/extract-file` | extract from text or from a PDF |
 | GET | `/api/invoices`, `/api/invoices/summary`, `/api/invoices/export.csv` | search, sort, totals, CSV |
 | GET, PATCH, DELETE, POST | `/api/invoices/{id}`, `/{id}/review` | detail, edit, confirm an extraction |
 | POST, GET, PUT, DELETE | `/api/suppliers`, `/api/categories` (and `/{id}`) | |
 
 ![The interactive docs: every endpoint except the public ones needs a token](docs/swagger-overview.png)
+
+All paths above are shown without the version: the documented API is under `/api/v1/...`, and
+`/api/...` answers the same for older clients. Errors are `{"detail": ...}`, or RFC 9457 problem
+documents when the request has `Accept: application/problem+json`. Invoice lists page with `skip`
+or with a cursor (`after`, from the `X-Next-Cursor` header). Invoice statuses follow a small state
+machine (`cancelled` is final; other moves are `409`).
 
 ## Try it
 
@@ -166,7 +173,8 @@ $0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
 - Email (verification, password reset) is off until SMTP is configured; the demo runs without it.
 - The browser test of the page is a smoke test (`scripts/e2e_smoke.mjs`: sign-up, list, dialog,
   search, summary, language switch, hostile text, console errors), not a full suite.
-- The in-memory flood limiter is per process, and the app uses a single database role.
+- The in-memory flood limiter is per process, and by default the app uses a single database role
+  (a row-only role is provided in `docker/db-roles.sql`).
   See `SECURITY.md` for the accepted risks, including that registration reveals a taken email.
 - The eval set grew to 44 cases and a tool-call output mode was added, but only the first 35
   have been scored with the real model so far.

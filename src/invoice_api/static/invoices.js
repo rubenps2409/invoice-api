@@ -9,6 +9,18 @@ const PAGE_SIZE = 25;
 const SEARCH_DELAY_MS = 300;
 const AMOUNT_FIELDS = ["base_amount", "tax_amount", "withholding_amount", "total_amount"];
 
+// The same rules as the API (STATUS_TRANSITIONS in models/invoice.py); the API has the last word.
+const TRANSITIONS = {
+  pending: ["partially_paid", "paid", "cancelled"],
+  partially_paid: ["pending", "paid", "cancelled"],
+  paid: ["partially_paid", "cancelled"],
+  cancelled: [],
+};
+
+function canMoveTo(from, to) {
+  return Object.hasOwn(TRANSITIONS, from) && TRANSITIONS[from].includes(to);
+}
+
 export function invoicesView(ctx) {
   const filters = { q: "", status: "", needsReview: false, from: "", to: "" };
   const sorting = { sort: "issue_date", order: "desc" };
@@ -277,7 +289,9 @@ export function invoicesView(ctx) {
       status: h(
         "select",
         { id: "d-status" },
-        Object.entries(text.statuses).map(([value, label]) => h("option", { value, selected: value === invoice.status }, label)),
+        Object.entries(text.statuses)
+          .filter(([value]) => value === invoice.status || canMoveTo(invoice.status, value))
+          .map(([value, label]) => h("option", { value, selected: value === invoice.status }, label)),
       ),
     };
     for (const name of AMOUNT_FIELDS) {

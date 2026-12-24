@@ -40,6 +40,10 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   (Trivy), secrets scanned (gitleaks), CodeQL, Dependabot, and GitHub Actions and base images
   pinned by digest. Swagger UI is loaded from a pinned version with Subresource Integrity.
 
+- **Observability**: `GET /api/v1/metrics` (Prometheus text) exists only when `METRICS_TOKEN` is
+  set and compares the bearer token in constant time; labels are route templates, never ids.
+  `/.well-known/security.txt` is published when `SECURITY_CONTACT` is set.
+
 ## Known and accepted risks
 
 - Registration reveals whether an email is already registered (a `409`). Hiding it would need
@@ -48,8 +52,8 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   has its own count. The login, registration and budget limits live in PostgreSQL and are exact.
 - Behind a proxy the client IP is the proxy's unless `FORWARDED_ALLOW_IPS` is set correctly
   (see the README). It is never read from `X-Forwarded-For` in code.
-- The application uses one database role. A production deployment should use a runtime role
-  without DDL rights and run migrations with a separate one.
+- The default setup uses one database role. For production use `docker/db-roles.sql` and
+  `MIGRATION_DATABASE_URL` so the running app cannot change the schema.
 - Prompt-injection defense is layered (delimiters, validation, arithmetic) but a model can
   still be wrong with a passing schema. Uncertain extractions are flagged for review rather
   than trusted.

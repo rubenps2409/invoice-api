@@ -39,6 +39,6 @@ served by the API itself, same origin).
 
 ## Residual risk
 
-Registration enumeration (accepted), process-local flood limiter, single database role, the
+Registration enumeration (accepted), process-local flood limiter, single database role by default (see `docker/db-roles.sql`), the
 model being wrong with valid arithmetic (flagged, not eliminated), and the shared-IP effect
 behind the demo's proxy. Each is also listed in `SECURITY.md` or the README.

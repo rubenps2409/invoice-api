@@ -47,12 +47,41 @@ Floats cannot hold money. The tolerance exists because invoices round per line.
 No build, no dependencies, no CORS, one deploy, and a CSP that can be `default-src 'none'`. The
 trade-off is more manual code; the rules that keep it safe are enforced by tests.
 
+**How do you evolve an API without breaking clients?**
+Routes live under `/api/v1` (the documented ones). The old `/api/...` paths answer the same, hidden
+from the schema, so nothing built earlier breaks. Errors keep `{"detail": ...}` unless the client
+sends `Accept: application/problem+json`, then they are RFC 9457 documents: content negotiation
+instead of a breaking change.
+
+**Why a status state machine, and why is "cancelled" final?**
+`paid → pending` is almost always a mistake and loses information. The allowed moves are one
+dict (`STATUS_TRANSITIONS`), the API answers 409 for the others, and the page offers only the
+valid ones (a test keeps both lists equal). A wrong cancellation is fixed with a new invoice.
+
+**Why keyset pagination next to `skip`?**
+`skip` allows jumping to any page but shifts when rows are inserted. The `after` cursor (opaque,
+tied to the sort and order it was made for) continues exactly where the previous page ended.
+
+**Does prompt caching save money here?**
+Unknown, so it is off (`LLM_PROMPT_CACHING`). It only applies above a minimum prompt length and
+the saving has to be measured with real calls. When on, cached tokens are counted at their
+price (write 1.25x, read 0.1x) so the budgets stay honest.
+
+**Why "evidence" flags instead of model confidence scores?**
+Models are poorly calibrated about their own certainty; a check against the source text is
+not. Each amount and identifier is compared with the figures printed in the text, and anything
+not found is flagged. Run offline over the synthetic eval cases, it would have flagged 1 of 38
+invoices: the one whose tax is a sum of two rates, which is the right one to look at.
+
+**How would you stop a compromised app from wrecking the database?**
+`docker/db-roles.sql` creates a role with row rights only; migrations connect as the owner
+through `MIGRATION_DATABASE_URL`. Verified on a scratch database: INSERT/UPDATE work, DROP,
+ALTER and CREATE are refused.
+
 **What was deliberately not done?**
-Prompt caching (cannot be measured without paid calls), per-field confidence (models are
-poorly calibrated), per-line tax rates (a modelling decision for the product owner), RFC 9457
-error bodies and `/api/v1` (breaking changes for existing clients), a type checker in CI
-(the current checkers report many false positives on the SDK types), a state machine for invoice
-status (it would be a behaviour change), cursor pagination (offset is enough at this size).
+Per-line tax rates (a modelling decision: how to store, show and total several rates, and it
+changes the prompt, which only the paid eval can validate), a released and signed image
+(needs a registry decision), and a full browser test suite (there is a smoke test).
 
 **What would change at 100× the load?**
 A worker queue for extraction (the endpoint would return 202), Redis or a shared store for the
