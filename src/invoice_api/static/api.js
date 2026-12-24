@@ -70,7 +70,7 @@ function describe(body, status) {
   return status >= 500 ? text.errors.generic : `HTTP ${status}`;
 }
 
-export async function request(method, path, { json, form, query, auth = true } = {}) {
+export async function request(method, path, { json, form, file, query, auth = true } = {}) {
   const url = new URL(`/api${path}`, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
@@ -86,6 +86,10 @@ export async function request(method, path, { json, form, query, auth = true } =
     body = JSON.stringify(json);
   } else if (form !== undefined) {
     body = new URLSearchParams(form);
+  } else if (file !== undefined) {
+    // multipart: the browser sets the Content-Type, with its boundary
+    body = new FormData();
+    body.append("file", file, file.name);
   }
 
   const controller = new AbortController();
@@ -153,6 +157,8 @@ export function explain(error, { action } = {}) {
 
   if (error.status === 0) return error.detail;
   if (action === "extract") {
+    if (error.status === 413) return text.errors.fileTooLarge;
+    if (error.status === 415) return text.errors.notPdf;
     if (error.status === 422) return `${text.errors.extraction422} ${error.detail}`.trim();
     if (error.status === 502) return text.errors.extraction502;
     if (error.status === 504) return text.errors.extraction504;

@@ -43,6 +43,16 @@ export const text = {
     workingHint: "A few seconds. The first request after a pause takes longer.",
     clear: "Extract another",
     viewAll: "View all invoices",
+    orPdf: "Or upload a PDF",
+    pdfLead: "A PDF with selectable text is read as text. A scan is read by the model directly (up to 3 pages). The file is not stored.",
+    drop: "Drop a PDF here or choose a file",
+    choose: "Choose a PDF",
+    submitPdf: "Extract from PDF",
+    removeFile: "Remove file",
+    fileSize: (bytes) =>
+      bytes < 1024 * 1024
+        ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+        : `${(bytes / (1024 * 1024)).toFixed(1)} MB`,
     counter: (n, max) => `${n.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
     empty: "Paste some text first.",
     resultTitle: "Stored as pending",
@@ -110,6 +120,9 @@ export const text = {
   },
 
   errors: {
+    fileTooLarge: "The file is too large (5 MB at most).",
+    notPdf: "That file is not a PDF.",
+    pickPdf: "Choose a PDF file first.",
     network: "Could not reach the server. Check your connection and try again.",
     generic: "Something went wrong. Please try again.",
     credentials: "Incorrect email or password.",

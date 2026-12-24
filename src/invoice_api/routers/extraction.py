@@ -1,8 +1,12 @@
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile
 
+from invoice_api.config import settings
 from invoice_api.dependencies import CurrentUserId, DbSession
 from invoice_api.http_helpers import retry_later
 from invoice_api.models import Category
@@ -16,6 +20,7 @@ from invoice_api.services.concurrency import (
 from invoice_api.services.extraction import (
     ExtractionError,
     ExtractionInvalidOutput,
+    ExtractionResult,
     ExtractionTimeout,
     ExtractionUnavailable,
     InvoiceExtractor,
@@ -26,6 +31,11 @@ from invoice_api.services.invoice_creation import (
     create_invoice_from_extraction,
 )
 from invoice_api.services.llm_usage import record_attempts
+from invoice_api.services.pdf_text import (
+    NotAPdf,
+    PdfRejected,
+    read_pdf_async,
+)
 from invoice_api.services.usage_limits import UsageLimitExceeded, UsageScope, check_budget
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
@@ -36,6 +46,8 @@ _TEMPORARILY_UNAVAILABLE = "Invoice extraction is temporarily unavailable"
 # Too many model calls in flight: free slots appear within seconds.
 _BUSY_RETRY_AFTER_SECONDS = 5
 
+_UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
+
 _ERROR_STATUS: dict[type[ExtractionError], int] = {
     ExtractionInvalidOutput: status.HTTP_422_UNPROCESSABLE_CONTENT,
     ExtractionTimeout: status.HTTP_504_GATEWAY_TIMEOUT,
@@ -43,31 +55,23 @@ _ERROR_STATUS: dict[type[ExtractionError], int] = {
 }
 
 
-@router.post(
-    "/extract",
-    response_model=InvoiceRead,
-    status_code=status.HTTP_201_CREATED,
-    responses={
-        409: {"description": "The invoice already exists for that supplier"},
-        422: {"description": "Invalid text, or no valid invoice could be extracted"},
-        429: {"description": "The user's daily extraction budget is spent (see Retry-After)"},
-        502: {"description": "The model API failed"},
-        503: {
-            "description": "Extraction is not configured, the daily budget of the whole "
-            "service is spent, or too many extractions are running (see Retry-After)"
-        },
-        504: {"description": "The model took too long to answer"},
+_EXTRACT_RESPONSES = {
+    409: {"description": "The invoice already exists for that supplier"},
+    422: {"description": "Invalid input, or no valid invoice could be extracted"},
+    429: {"description": "The user's daily extraction budget is spent (see Retry-After)"},
+    502: {"description": "The model API failed"},
+    503: {
+        "description": "Extraction is not configured, the daily budget of the whole "
+        "service is spent, or too many extractions are running (see Retry-After)"
     },
-)
-async def extract_invoice(
-    data: ExtractionRequest,
-    db: DbSession,
-    user_id: CurrentUserId,
-    extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
-    in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
-):
-    """Extract an invoice from raw text and store it as a pending invoice."""
-    # Before anything is spent. The extraction that crosses the limit is served.
+    504: {"description": "The model took too long to answer"},
+}
+# The category names are read inside the transaction that stores the invoice.
+ExtractCall = Callable[[Sequence[str]], Awaitable[ExtractionResult]]
+
+
+async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
+    """Before anything is spent. The extraction that crosses the limit is served."""
     try:
         await check_budget(db, user_id)
     except UsageLimitExceeded as exc:
@@ -81,6 +85,16 @@ async def extract_invoice(
             status.HTTP_429_TOO_MANY_REQUESTS, _USER_BUDGET_REACHED, exc.retry_after_seconds
         ) from exc
 
+
+async def _extract_and_store(
+    db: AsyncSession,
+    user_id: int,
+    extractor: InvoiceExtractor,
+    in_flight: InFlightLimit,
+    call: ExtractCall,
+):
+    """The part that text and files share: the user's categories, the model call inside
+    a slot, the usage record, and the stored invoice."""
     names = await db.scalars(
         select(Category.name).where(Category.user_id == user_id).order_by(Category.name)
     )
@@ -92,7 +106,7 @@ async def extract_invoice(
 
     try:
         async with in_flight.slot():
-            result = await extractor.extract(data.text, categories)
+            result = await call(categories)
     except TooManyInFlight as exc:
         raise retry_later(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -110,3 +124,117 @@ async def extract_invoice(
         return await create_invoice_from_extraction(db, user_id, result.invoice)
     except DuplicateInvoiceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+
+@router.post(
+    "/extract",
+    response_model=InvoiceRead,
+    status_code=status.HTTP_201_CREATED,
+    responses=_EXTRACT_RESPONSES,
+)
+async def extract_invoice(
+    data: ExtractionRequest,
+    db: DbSession,
+    user_id: CurrentUserId,
+    extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
+    in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
+):
+    """Extract an invoice from raw text and store it as a pending invoice."""
+    await _enforce_budget(db, user_id)
+    return await _extract_and_store(
+        db,
+        user_id,
+        extractor,
+        in_flight,
+        lambda categories: extractor.extract(data.text, categories),
+    )
+
+
+_FILE_FIELD = "file"
+
+
+async def _read_upload(request: Request) -> bytes:
+    """The uploaded file's bytes. The multipart body is parsed here, after the user was
+    authenticated, so an anonymous request never makes the server parse or spool one."""
+    try:
+        form = await request.form(
+            max_files=1, max_fields=1, max_part_size=settings.MAX_UPLOAD_BYTES
+        )
+    except Exception as exc:
+        raise HTTPException(_UNPROCESSABLE, "Expected a multipart/form-data upload") from exc
+    try:
+        upload = form.get(_FILE_FIELD)
+        if not isinstance(upload, UploadFile):
+            raise HTTPException(_UNPROCESSABLE, f"Missing the '{_FILE_FIELD}' file field")
+        data = await upload.read(settings.MAX_UPLOAD_BYTES + 1)
+    finally:
+        await form.close()
+    if len(data) > settings.MAX_UPLOAD_BYTES:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "The file is too large")
+    return data
+
+
+@router.post(
+    "/extract-file",
+    response_model=InvoiceRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_EXTRACT_RESPONSES,
+        413: {"description": "The file is larger than the upload limit"},
+        415: {"description": "The file is not a PDF"},
+    },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": [_FILE_FIELD],
+                        "properties": {_FILE_FIELD: {"type": "string", "format": "binary"}},
+                    }
+                }
+            },
+        }
+    },
+)
+async def extract_invoice_from_file(
+    request: Request,
+    db: DbSession,
+    user_id: CurrentUserId,
+    extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
+    in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
+):
+    """Extract an invoice from an uploaded PDF and store it as a pending invoice.
+
+    The file is read in memory and discarded. A PDF with a text layer is read as text
+    and goes through every check of the text endpoint; a scan is sent whole to the model.
+    """
+    await _enforce_budget(db, user_id)
+    # Parsing a file is slow CPU work: do not hold a database connection meanwhile.
+    await db.rollback()
+
+    data = await _read_upload(request)
+    try:
+        content = await read_pdf_async(data)
+    except NotAPdf as exc:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
+    except PdfRejected as exc:
+        raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
+
+    text = content.text
+    if text is None:
+        if content.pages > settings.MAX_SCANNED_PDF_PAGES:
+            raise HTTPException(
+                _UNPROCESSABLE,
+                f"A scanned PDF can have at most {settings.MAX_SCANNED_PDF_PAGES} pages",
+            )
+
+        def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
+            return extractor.extract_pdf(data, categories)
+    else:
+
+        def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
+            return extractor.extract(text, categories)
+
+    return await _extract_and_store(db, user_id, extractor, in_flight, call)

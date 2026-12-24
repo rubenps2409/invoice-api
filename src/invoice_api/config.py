@@ -74,6 +74,12 @@ class Settings(BaseSettings):
     # Largest request body the server reads, checked before the JSON is parsed. 20 000
     # characters are at most 120 000 bytes once escaped, so this leaves room.
     MAX_REQUEST_BODY_BYTES: int = Field(256 * 1024, ge=1024)
+    # PDF upload. The file is read in memory and dropped: it is never stored.
+    MAX_UPLOAD_BYTES: int = Field(5 * 1024 * 1024, ge=1024)
+    MAX_PDF_PAGES: int = Field(10, ge=1)
+    # A scan has no text, so the whole file goes to the model, which charges per page.
+    MAX_SCANNED_PDF_PAGES: int = Field(3, ge=1)
+    PDF_PARSE_TIMEOUT_SECONDS: float = Field(10.0, gt=0)
     LLM_INPUT_PRICE_PER_MTOK: Decimal = Decimal("0.10")
     LLM_OUTPUT_PRICE_PER_MTOK: Decimal = Decimal("0.50")
 

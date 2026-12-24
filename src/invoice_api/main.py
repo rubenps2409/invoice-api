@@ -26,6 +26,9 @@ from invoice_api.routers import (
 )
 from invoice_api.services.extraction import ExtractionNotConfigured, close_client
 
+UPLOAD_PATH = "/api/invoices/extract-file"
+UPLOAD_OVERHEAD_BYTES = 64 * 1024
+
 # The web page lives inside the package, so it is installed with it.
 _STATIC_DIR = Path(__file__).parent / "static"
 # Only the page's own files may run or load, and it may only talk to its own server. Sent as

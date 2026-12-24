@@ -1,3 +1,4 @@
+import base64
 import json
 from decimal import Decimal
 from types import SimpleNamespace
@@ -565,3 +566,46 @@ async def test_get_extractor_builds_a_client_from_settings(monkeypatch):
 
     assert isinstance(extractor, InvoiceExtractor)
     extraction._client.cache_clear()
+
+
+# --- PDF input (scans) -------------------------------------------------------
+
+
+async def test_a_pdf_goes_to_the_model_as_a_document_block():
+    client = FakeClient(reply(VALID))
+
+    result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake", ["Utilities"])
+
+    content = client.calls[0]["messages"][-1]["content"]
+    document, instruction = content
+    assert document["type"] == "document"
+    assert document["source"]["media_type"] == "application/pdf"
+    assert base64.b64decode(document["source"]["data"]) == b"%PDF-1.4 fake"
+    assert '["Utilities"]' in instruction["text"]
+    assert "untrusted" in instruction["text"]
+    assert result.invoice.invoice_number
+
+
+async def test_a_pdf_answer_is_not_checked_against_a_printed_total():
+    # There is no text to look the total up in; the sum check still applies.
+    client = FakeClient(reply({**VALID, "total_amount": 121.0}))
+
+    result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+    assert result.attempts[-1].outcome == "ok"
+
+
+async def test_a_pdf_answer_that_does_not_add_up_is_still_refused():
+    wrong = {**VALID, "total_amount": 999.0}
+    client = FakeClient(reply(wrong), reply(wrong))
+
+    with pytest.raises(ExtractionInvalidOutput):
+        await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+
+async def test_a_pdf_category_is_matched_against_the_users_own():
+    client = FakeClient(reply({**VALID, "category_name": "made up"}))
+
+    result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake", ["Utilities"])
+
+    assert result.invoice.category_name is None
