@@ -416,3 +416,52 @@ async def test_other_commit_errors_are_not_reported_as_duplicates(db, user, monk
 
     with pytest.raises(IntegrityError):
         await create_invoice_from_extraction(db, user.id, extracted())
+
+
+async def test_the_database_refuses_a_row_whose_totals_do_not_add_up(db, user):
+    from datetime import date
+    from decimal import Decimal
+
+    from invoice_api.models.invoice import Invoice
+
+    supplier = await add_supplier(db, user, "Acme S.L.")
+    broken = Invoice(
+        number="X-1",
+        user_id=user.id,
+        supplier_id=supplier.id,
+        base_amount=Decimal("100.00"),
+        tax_amount=Decimal("21.00"),
+        withholding_amount=Decimal("0.00"),
+        total_amount=Decimal("130.00"),
+        currency="EUR",
+        issue_date=date(2026, 1, 1),
+    )
+
+    db.add(broken)
+    with pytest.raises(IntegrityError, match="totals_add_up"):
+        await db.flush()
+
+
+async def test_the_database_refuses_a_malformed_currency(db, user):
+    from datetime import date
+    from decimal import Decimal
+
+    from invoice_api.models.invoice import Invoice
+
+    supplier = await add_supplier(db, user, "Acme S.L.")
+    db.add(
+        Invoice(
+            number="X-2",
+            user_id=user.id,
+            supplier_id=supplier.id,
+            base_amount=Decimal("100.00"),
+            tax_amount=Decimal("21.00"),
+            withholding_amount=Decimal("0.00"),
+            total_amount=Decimal("121.00"),
+            currency="eur",
+            issue_date=date(2026, 1, 1),
+        )
+    )
+
+    with pytest.raises(IntegrityError, match="currency_is_iso_shaped"):
+        await db.flush()

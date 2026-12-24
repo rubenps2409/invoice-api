@@ -1,0 +1,14 @@
+# Optional: `uvx pre-commit install`. CI runs the same checks, so this only saves a round trip.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.0
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: frontend-syntax
+        name: node --check on the page's scripts
+        entry: node --check
+        language: system
+        files: ^src/invoice_api/static/.*\.js$

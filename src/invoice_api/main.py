@@ -1,3 +1,5 @@
+import importlib.metadata
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -103,6 +105,52 @@ SwaggerUIBundle({{
 _DOCS_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}
 
 
+def _version() -> str:
+    try:
+        return importlib.metadata.version("invoice-api")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.0.0"
+
+
+_API_DESCRIPTION = """
+Extracts supplier, number, date, amounts and currency from invoice text or a PDF with an LLM,
+**checks that the figures add up** and stores the result for the authenticated user.
+
+Passing validation does not make an extraction correct: uncertain ones are flagged
+`needs_review`. This is not accounting or tax advice.
+"""
+
+_TAGS = [
+    {"name": "auth", "description": "Accounts, sessions and the password / email flows."},
+    {"name": "users", "description": "The signed-in user: profile, data export, deletion."},
+    {
+        "name": "invoices",
+        "description": "Extraction, listing, search, summary and CSV export.",
+    },
+    {"name": "suppliers", "description": "The user's suppliers."},
+    {
+        "name": "categories",
+        "description": "The user's categories, which the extractor may pick.",
+    },
+    {"name": "usage", "description": "Own daily model spend and extraction quality."},
+    {"name": "features", "description": "Public settings the web page needs."},
+    {"name": "health", "description": "Liveness and readiness probes. Public."},
+]
+
+
+async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+    """A bug must not leak a traceback or an internal message; the id finds it in the log."""
+    request_id = request.scope.get("request_id", "")
+    logging.getLogger("invoice_api.error").error(
+        "Unhandled %s", type(exc).__name__, exc_info=exc, extra={"request_id": request_id}
+    )
+    return JSONResponse(
+        {"detail": "Internal server error", "request_id": request_id},
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        headers={"X-Request-ID": request_id},
+    )
+
+
 def create_app(environment: Environment, enable_docs: bool | None = None) -> FastAPI:
     # The interactive docs list every route and field. Unless forced either way,
     # they are for development only.
@@ -112,7 +160,16 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
     docs = {"docs_url": None, "redoc_url": None}
     if not enable_docs:
         docs["openapi_url"] = None
-    app = FastAPI(title="Invoice API", lifespan=lifespan, **docs)
+    app = FastAPI(
+        title="Invoice API",
+        summary="Structured data from invoice text or PDF, validated before it is stored.",
+        description=_API_DESCRIPTION,
+        version=_version(),
+        license_info={"name": "MIT", "identifier": "MIT"},
+        openapi_tags=_TAGS,
+        lifespan=lifespan,
+        **docs,
+    )
     if enable_docs:
 
         @app.get("/docs", include_in_schema=False)
@@ -130,6 +187,7 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts=environment is Environment.PRODUCTION)
     app.add_exception_handler(ExtractionNotConfigured, extraction_not_configured)
+    app.add_exception_handler(Exception, unexpected_error)
 
     api_router = APIRouter(prefix="/api")
     api_router.include_router(categories.router)

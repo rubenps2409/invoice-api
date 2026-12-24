@@ -23,6 +23,12 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 - Security hardening: body size limits, security headers, pinned CI actions and base images,
   pip-audit, Trivy, gitleaks, CodeQL, Dependabot, a coverage floor in CI.
 
+- Best practices: unexpected errors answer a JSON 500 with the request id and no details; richer
+  OpenAPI metadata; `tests/test_api_contract.py` (every non-public route needs a token, unique
+  operation ids, bounded page sizes); database CHECK constraints for totals and currency;
+  `scripts/e2e_smoke.mjs` browser smoke test run in CI; `uv lock --check` and JS syntax checks in
+  CI; `.editorconfig`, pre-commit config, CONTRIBUTING, PR and issue templates, CODEOWNERS.
+
 ### Changed
 - Extraction rejects a recomputed total that is not printed in the source; the prompt strips
   its own delimiter tags from the invoice text.

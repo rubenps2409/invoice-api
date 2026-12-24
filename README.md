@@ -164,7 +164,8 @@ $0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
 - Extraction is synchronous: a request waits for the model. A scanned PDF costs more tokens and
   cannot be checked against any text, so it is always flagged for review.
 - Email (verification, password reset) is off until SMTP is configured; the demo runs without it.
-- The page has no automated browser tests in CI (it was checked by hand with a headless browser).
+- The browser test of the page is a smoke test (`scripts/e2e_smoke.mjs`: sign-up, list, dialog,
+  search, summary, language switch, hostile text, console errors), not a full suite.
 - The in-memory flood limiter is per process, and the app uses a single database role.
   See `SECURITY.md` for the accepted risks, including that registration reveals a taken email.
 - The eval set grew to 44 cases and a tool-call output mode was added, but only the first 35
@@ -183,7 +184,7 @@ $0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
 
 `SECURITY.md` (policy and accepted risks) · `docs/THREAT_MODEL.md` (STRIDE) ·
 `docs/ARCHITECTURE.md` (diagrams) · `docs/DECISIONS.md` (why things are the way they are) ·
-`CHANGELOG.md`. Licensed under the MIT license (`LICENSE`).
+`CHANGELOG.md` · `CONTRIBUTING.md`. Licensed under the MIT license (`LICENSE`).
 
 ## Layout
 

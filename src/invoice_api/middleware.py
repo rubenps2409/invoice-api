@@ -49,6 +49,8 @@ class RequestLogMiddleware:
             supplied if supplied and _SAFE_REQUEST_ID.match(supplied) else uuid.uuid4().hex
         )
 
+        scope["request_id"] = request_id  # for the handler that answers an unexpected 500
+
         async def send_and_remember_status(message: Message) -> None:
             nonlocal status
             if message["type"] == "http.response.start":

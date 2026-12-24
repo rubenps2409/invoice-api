@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Enum,
@@ -26,6 +27,10 @@ if TYPE_CHECKING:
     from invoice_api.models.supplier import Supplier
 
 INVOICE_NUMBER_UNIQUE = "uq_invoice_user_supplier_number"
+# The API already refuses amounts that do not add up (one cent of tolerance); the database
+# repeats the rule so no other writer (a script, a future endpoint) can store a broken row.
+INVOICE_TOTALS_CHECK = "totals_add_up"
+INVOICE_CURRENCY_CHECK = "currency_is_iso_shaped"
 INVOICE_NUMBER_MAX_LENGTH = 100
 INVOICE_STATUS_MAX_LENGTH = 20
 INVOICE_CURRENCY_LENGTH = 3
@@ -110,6 +115,13 @@ class Invoice(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "supplier_id", "number", name=INVOICE_NUMBER_UNIQUE),
+        CheckConstraint(
+            "abs(base_amount + tax_amount - withholding_amount - total_amount) <= 0.01",
+            name=INVOICE_TOTALS_CHECK,
+        ),
+        CheckConstraint(
+            f"currency ~ '^[A-Z]{{{INVOICE_CURRENCY_LENGTH}}}$'", name=INVOICE_CURRENCY_CHECK
+        ),
         Index(INVOICE_SOURCE_HASH_INDEX, "user_id", "source_hash"),
     )
 

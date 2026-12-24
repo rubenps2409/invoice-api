@@ -1,0 +1,6 @@
+# Changes to security-sensitive code and to the pipeline need the owner's review.
+*                              @rps69-ua
+/.github/                      @rps69-ua
+/src/invoice_api/security.py   @rps69-ua
+/src/invoice_api/middleware.py @rps69-ua
+/migrations/                   @rps69-ua

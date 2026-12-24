@@ -49,6 +49,9 @@ jobs:
           python-version: "3.13"
           enable-cache: true
 
+      - name: The lock file matches pyproject.toml
+        run: uv lock --check
+
       - name: Install the locked dependencies
         run: uv sync --frozen
 
@@ -65,6 +68,9 @@ jobs:
 
       - name: Ruff (format)
         run: uv run --no-sync ruff format --check .
+
+      - name: The page's scripts parse
+        run: for f in src/invoice_api/static/*.js scripts/*.mjs; do node --check "$f"; done
 
       - name: Migrations apply and match the models
         run: |
@@ -98,7 +104,15 @@ jobs:
         run: docker compose up --build --detach --wait --wait-timeout 180
 
       - name: The API answers and the database is reachable
-        run: curl --fail --silent --show-error http://127.0.0.1:8000/api/health
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/api/health/live
+          curl --fail --silent --show-error http://127.0.0.1:8000/api/health/ready
+
+      - name: Browser smoke test of the web page (no model is called)
+        env:
+          BASE_URL: http://127.0.0.1:8000
+          CHROME_BIN: google-chrome
+        run: node scripts/e2e_smoke.mjs
 
       - name: Scan the image for known vulnerabilities
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0

@@ -3,6 +3,14 @@ name = "invoice-api"
 version = "0.1.0"
 description = "Invoice API"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["fastapi", "llm", "invoices", "extraction"]
+classifiers = [
+    "Framework :: FastAPI",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Financial :: Accounting",
+]
 authors = [
     { name = "Rubén Prikhodtchenko Shumilo", email = "rubenps2409@gmail.com" }
 ]
