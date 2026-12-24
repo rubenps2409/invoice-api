@@ -1,8 +1,10 @@
+import csv
+import io
 from datetime import UTC, date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import func, or_, select
 
 from invoice_api.constants import DEFAULT_PAGE_SIZE, INVOICE_DUPLICATE_DETAIL
 from invoice_api.db_helpers import commit_or_conflict
@@ -14,6 +16,12 @@ from invoice_api.schemas.invoice import (
     InvoiceRead,
     InvoiceUpdate,
     check_amounts,
+)
+from invoice_api.schemas.summary import (
+    CategoryTotal,
+    CurrencySummary,
+    InvoiceSummary,
+    MonthTotal,
 )
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
@@ -70,38 +78,246 @@ async def create_invoice(data: InvoiceCreate, db: DbSession, user_id: CurrentUse
     return invoice
 
 
-@router.get("", response_model=list[InvoiceRead])
+_SORT_COLUMNS = {
+    "issue_date": Invoice.issue_date,
+    "created_at": Invoice.created_at,
+    "total_amount": Invoice.total_amount,
+    "number": Invoice.number,
+}
+_SEARCH_MAX_LENGTH = 100
+_EXPORT_MAX_ROWS = 10_000
+_TOTAL_COUNT_HEADER = "X-Total-Count"
+
+
+def _like_pattern(term: str) -> str:
+    """A contains-search pattern in which the user's %, _ and \\ are plain characters."""
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+class _Filters:
+    """The filters the list, the summary and the CSV export have in common."""
+
+    def __init__(
+        self,
+        supplier_id: DbId | None = None,
+        category_id: DbId | None = None,
+        status_: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
+        needs_review: bool | None = None,
+        date_from: date | None = None,
+        date_to: date | None = None,
+        q: Annotated[
+            str | None,
+            Query(max_length=_SEARCH_MAX_LENGTH, description="Number or supplier name"),
+        ] = None,
+    ):
+        if date_from and date_to and date_from > date_to:
+            raise HTTPException(_UNPROCESSABLE, "date_from must be <= date_to")
+        self.supplier_id = supplier_id
+        self.category_id = category_id
+        self.status = status_
+        self.needs_review = needs_review
+        self.date_from = date_from
+        self.date_to = date_to
+        self.q = q.strip() if q else None
+
+    def apply(self, stmt, user_id: int):
+        stmt = stmt.where(Invoice.user_id == user_id)
+        if self.supplier_id is not None:
+            stmt = stmt.where(Invoice.supplier_id == self.supplier_id)
+        if self.category_id is not None:
+            stmt = stmt.where(Invoice.category_id == self.category_id)
+        if self.status is not None:
+            stmt = stmt.where(Invoice.status == self.status)
+        if self.needs_review is not None:
+            stmt = stmt.where(Invoice.needs_review == self.needs_review)
+        if self.date_from is not None:
+            stmt = stmt.where(Invoice.issue_date >= self.date_from)
+        if self.date_to is not None:
+            stmt = stmt.where(Invoice.issue_date <= self.date_to)
+        if self.q:
+            pattern = _like_pattern(self.q)
+            stmt = stmt.where(
+                or_(
+                    Invoice.number.ilike(pattern, escape="\\"),
+                    Invoice.supplier_id.in_(
+                        select(Supplier.id).where(
+                            Supplier.user_id == user_id,
+                            Supplier.name.ilike(pattern, escape="\\"),
+                        )
+                    ),
+                )
+            )
+        return stmt
+
+
+Filters = Annotated[_Filters, Depends()]
+
+
+@router.get(
+    "",
+    response_model=list[InvoiceRead],
+    responses={200: {"headers": {_TOTAL_COUNT_HEADER: {"schema": {"type": "integer"}}}}},
+)
 async def list_invoices(
+    response: Response,
     db: DbSession,
     user_id: CurrentUserId,
-    supplier_id: DbId | None = None,
-    category_id: DbId | None = None,
-    status_: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
-    needs_review: bool | None = None,
-    date_from: date | None = None,
-    date_to: date | None = None,
+    filters: Filters,
+    sort: Annotated[Literal["issue_date", "created_at", "total_amount", "number"], Query()] = (
+        "issue_date"
+    ),
+    order: Annotated[Literal["asc", "desc"], Query()] = "desc",
     skip: Skip = 0,
     limit: Limit = DEFAULT_PAGE_SIZE,
 ):
-    if date_from and date_to and date_from > date_to:
-        raise HTTPException(_UNPROCESSABLE, "date_from must be <= date_to")
-
-    stmt = select(Invoice).where(Invoice.user_id == user_id)
-    if supplier_id is not None:
-        stmt = stmt.where(Invoice.supplier_id == supplier_id)
-    if category_id is not None:
-        stmt = stmt.where(Invoice.category_id == category_id)
-    if status_ is not None:
-        stmt = stmt.where(Invoice.status == status_)
-    if needs_review is not None:
-        stmt = stmt.where(Invoice.needs_review == needs_review)
-    if date_from is not None:
-        stmt = stmt.where(Invoice.issue_date >= date_from)
-    if date_to is not None:
-        stmt = stmt.where(Invoice.issue_date <= date_to)
+    """The user's invoices. `X-Total-Count` holds how many match, whatever the page."""
+    matching = filters.apply(select(Invoice), user_id)
+    response.headers[_TOTAL_COUNT_HEADER] = str(
+        await db.scalar(select(func.count()).select_from(matching.subquery()))
+    )
+    column = _SORT_COLUMNS[sort]
+    direction = column.asc() if order == "asc" else column.desc()
     # id as tie-breaker keeps the order deterministic, so pagination is stable.
-    stmt = stmt.order_by(Invoice.issue_date.desc(), Invoice.id.desc())
+    tie_breaker = Invoice.id.asc() if order == "asc" else Invoice.id.desc()
+    stmt = matching.order_by(direction, tie_breaker)
     return (await db.scalars(stmt.offset(skip).limit(limit))).all()
+
+
+@router.get("/summary", response_model=InvoiceSummary)
+async def summarize_invoices(db: DbSession, user_id: CurrentUserId, filters: Filters):
+    """Totals per currency (never mixed), per category and per month of issue."""
+    matching = filters.apply(select(Invoice), user_id).subquery()
+    inv = matching.c
+    totals = (
+        await db.execute(
+            select(
+                inv.currency,
+                func.count(),
+                func.sum(inv.base_amount),
+                func.sum(inv.tax_amount),
+                func.sum(inv.withholding_amount),
+                func.sum(inv.total_amount),
+            )
+            .group_by(inv.currency)
+            .order_by(inv.currency)
+        )
+    ).all()
+    by_category = (
+        await db.execute(
+            select(inv.currency, inv.category_id, func.count(), func.sum(inv.total_amount))
+            .group_by(inv.currency, inv.category_id)
+            .order_by(func.sum(inv.total_amount).desc())
+        )
+    ).all()
+    month = func.to_char(inv.issue_date, "YYYY-MM")
+    by_month = (
+        await db.execute(
+            select(inv.currency, month, func.count(), func.sum(inv.total_amount))
+            .group_by(inv.currency, month)
+            .order_by(month)
+        )
+    ).all()
+    return InvoiceSummary(
+        currencies=[
+            CurrencySummary(
+                currency=currency,
+                count=count,
+                base_amount=base,
+                tax_amount=tax,
+                withholding_amount=withholding,
+                total_amount=total,
+                by_category=[
+                    CategoryTotal(category_id=cat, count=n, total_amount=amount)
+                    for cur, cat, n, amount in by_category
+                    if cur == currency
+                ],
+                by_month=[
+                    MonthTotal(month=m, count=n, total_amount=amount)
+                    for cur, m, n, amount in by_month
+                    if cur == currency
+                ],
+            )
+            for currency, count, base, tax, withholding, total in totals
+        ]
+    )
+
+
+_FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_text(value: str | None) -> str:
+    """A text cell that a spreadsheet will not run as a formula (CSV injection): a supplier
+    called "=HYPERLINK(...)" must stay text when the file is opened."""
+    if not value:
+        return ""
+    return f"'{value}" if value.startswith(_FORMULA_STARTS) else value
+
+
+@router.get("/export.csv", response_class=Response)
+async def export_invoices_csv(
+    db: DbSession,
+    user_id: CurrentUserId,
+    filters: Filters,
+    sort: Annotated[Literal["issue_date", "created_at", "total_amount", "number"], Query()] = (
+        "issue_date"
+    ),
+    order: Annotated[Literal["asc", "desc"], Query()] = "desc",
+):
+    """The matching invoices as a CSV file (at most 10 000 rows), for a spreadsheet."""
+    column = _SORT_COLUMNS[sort]
+    direction = column.asc() if order == "asc" else column.desc()
+    stmt = (
+        filters.apply(
+            select(Invoice, Supplier.name, Supplier.tax_id, Category.name)
+            .join(Supplier, Supplier.id == Invoice.supplier_id)
+            .outerjoin(Category, Category.id == Invoice.category_id),
+            user_id,
+        )
+        .order_by(direction, Invoice.id.desc())
+        .limit(_EXPORT_MAX_ROWS)
+    )
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(
+        [
+            "number",
+            "issue_date",
+            "supplier",
+            "supplier_tax_id",
+            "category",
+            "currency",
+            "base_amount",
+            "tax_amount",
+            "withholding_amount",
+            "total_amount",
+            "status",
+            "needs_review",
+        ]
+    )
+    for invoice, supplier_name, tax_id, category_name in (await db.execute(stmt)).all():
+        writer.writerow(
+            [
+                _csv_text(invoice.number),
+                invoice.issue_date.isoformat(),
+                _csv_text(supplier_name),
+                _csv_text(tax_id),
+                _csv_text(category_name),
+                invoice.currency,
+                invoice.base_amount,
+                invoice.tax_amount,
+                invoice.withholding_amount,
+                invoice.total_amount,
+                invoice.status.value,
+                "yes" if invoice.needs_review else "no",
+            ]
+        )
+    # A byte-order mark so a spreadsheet reads the accents as UTF-8.
+    return Response(
+        "\ufeff" + out.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="invoices.csv"'},
+    )
 
 
 @router.get("/{invoice_id}", response_model=InvoiceRead)

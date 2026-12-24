@@ -1,12 +1,17 @@
 import { h, clear, focusHeading } from "./dom.js";
 import { request, session, setSlowHandler, setUnauthorizedHandler } from "./api.js";
-import { text } from "./strings.js";
+import { text, setLanguage, currentLanguage, LANGUAGES } from "./strings.js";
 import { usd } from "./format.js";
 import { store } from "./store.js";
-import { authView } from "./auth.js";
+import { features, loadFeatures } from "./features.js";
+import { languageSwitch } from "./ui.js";
+import { authView, forgotView, resetView, verifyView } from "./auth.js";
 import { extractView } from "./extract.js";
 import { invoicesView } from "./invoices.js";
+import { summaryView } from "./summary.js";
+import { suppliersView } from "./suppliers.js";
 import { categoriesView } from "./categories.js";
+import { accountView } from "./account.js";
 
 const root = document.getElementById("app");
 const notice = document.getElementById("notice");
@@ -14,12 +19,22 @@ const notice = document.getElementById("notice");
 const views = {
   extract: extractView,
   invoices: invoicesView,
+  summary: summaryView,
+  suppliers: suppliersView,
   categories: categoriesView,
+  account: accountView,
 };
 const DEFAULT_TAB = "extract";
+// A session is renewed when this share of its life has passed, while the page is in use.
+const RENEW_AT = 0.8;
+// The links in emails: /#/verify-email?token=… and /#/reset-password?token=…
+const EMAIL_LINK = /^#\/(verify-email|reset-password)\?token=([\w-]{1,200})$/;
 
 let user = null;
 let usageEls = null;
+let renewTimer = null;
+// Draws whatever screen is showing again, for a change of language.
+let redraw = () => {};
 
 // The server sleeps on a free plan: tell the person why the page is waiting.
 setSlowHandler((slow) => {
@@ -28,6 +43,16 @@ setSlowHandler((slow) => {
 });
 
 setUnauthorizedHandler(() => showAuth(text.auth.expired));
+
+function switcher() {
+  return languageSwitch(currentLanguage(), changeLanguage, LANGUAGES);
+}
+
+function changeLanguage(code) {
+  setLanguage(code);
+  document.documentElement.lang = code;
+  redraw();
+}
 
 function currentTab() {
   const tab = window.location.hash.slice(1);
@@ -65,27 +90,86 @@ function renderPanel() {
     if (link.dataset.tab === tab) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  clear(main).append(views[tab]({ go, refreshUsage }));
+  clear(main).append(views[tab](ctx));
   focusHeading(main.querySelector("h1"));
 }
 
+// --- the session ------------------------------------------------------------------------
+
+function stopRenewing() {
+  clearTimeout(renewTimer);
+  renewTimer = null;
+}
+
+function keepRenewing(expiresInSeconds) {
+  stopRenewing();
+  if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) return;
+  renewTimer = setTimeout(async () => {
+    try {
+      tokenRenewed(await request("POST", "/auth/refresh"));
+    } catch {
+      /* a 401 already sent the person to the sign-in screen */
+    }
+  }, expiresInSeconds * 1000 * RENEW_AT);
+}
+
+function tokenRenewed(token) {
+  session.save(token.access_token);
+  keepRenewing(token.expires_in);
+}
+
 function signOut(message) {
+  stopRenewing();
   session.clear();
   store.reset();
   showAuth(message);
 }
 
+const ctx = {
+  go,
+  refreshUsage,
+  signOut,
+  tokenRenewed,
+  get user() {
+    return user;
+  },
+};
+
+// --- screens ----------------------------------------------------------------------------
+
 function showAuth(message) {
   user = null;
   usageEls = null;
+  stopRenewing();
+  redraw = () => showAuth(message);
   clear(root).append(
     authView({
       message,
-      onSignedIn: () => {
-        start();
+      languageSwitch: switcher(),
+      onSignedIn: (token) => {
+        keepRenewing(token.expires_in);
+        start({ renewed: true });
       },
+      onForgot: (email) => showForgot(email),
     }),
   );
+}
+
+function showForgot(email) {
+  redraw = () => showForgot(email);
+  clear(root).append(forgotView({ email, onBack: () => showAuth() }));
+}
+
+function showReset(token) {
+  redraw = () => showReset(token);
+  clear(root).append(
+    resetView({ token, onBack: () => showAuth(), onDone: () => showAuth(text.auth.passwordReset) }),
+  );
+}
+
+function showVerify(token) {
+  redraw = () => showVerify(token);
+  clear(root).append(verifyView({ token, onDone: () => start() }));
 }
 
 function shell() {
@@ -102,9 +186,10 @@ function shell() {
   const links = Object.entries(text.shell.tabs).map(([tab, label]) =>
     h("a", { href: `#${tab}`, "data-tab": tab }, label),
   );
+  const unverified = features.email_enabled && !user.email_verified;
 
   return [
-    h("a", { class: "skip", href: "#main" }, "Skip to content"),
+    h("a", { class: "skip", href: "#main" }, text.shell.skip),
     h(
       "header",
       { class: "bar" },
@@ -113,21 +198,35 @@ function shell() {
       h(
         "div",
         { class: "who" },
+        switcher(),
         h("span", { class: "who-email" }, user.email),
         h("button", { class: "btn ghost small", type: "button", onclick: () => signOut(text.auth.signedOut) }, text.shell.signOut),
       ),
     ),
-    h("nav", { class: "tabs", "aria-label": "Sections" }, links),
+    unverified
+      ? h(
+          "p",
+          { class: "banner", role: "status" },
+          text.shell.unverified,
+          " ",
+          h("a", { href: "#account" }, text.shell.unverifiedAction),
+        )
+      : null,
+    h("nav", { class: "tabs", "aria-label": text.shell.sections }, links),
     h("div", { id: "main", class: "main" }),
   ];
 }
 
-async function start() {
+async function start({ renewed = false } = {}) {
   if (!session.token) {
     showAuth();
     return;
   }
   try {
+    if (!renewed) {
+      // Also checks the stored token, and tells when the new one expires.
+      tokenRenewed(await request("POST", "/auth/refresh"));
+    }
     user = await request("GET", "/users/me");
   } catch {
     // A 401 already sent the person to the sign-in screen; anything else is shown there too.
@@ -135,13 +234,30 @@ async function start() {
     showAuth(text.errors.network);
     return;
   }
-  clear(root).append(...shell());
-  renderPanel();
-  refreshUsage();
+  redraw = () => {
+    clear(root).append(...shell().filter(Boolean));
+    renderPanel();
+    refreshUsage();
+  };
+  redraw();
 }
 
 window.addEventListener("hashchange", () => {
   if (user) renderPanel();
 });
 
-start();
+async function boot() {
+  document.documentElement.lang = currentLanguage();
+  await loadFeatures();
+  const link = window.location.hash.match(EMAIL_LINK);
+  if (link) {
+    // The secret is in the address: take it out of the address bar and the history at once.
+    history.replaceState(null, "", window.location.pathname);
+    if (link[1] === "reset-password") showReset(link[2]);
+    else showVerify(link[2]);
+    return;
+  }
+  start();
+}
+
+boot();

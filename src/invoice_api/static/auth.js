@@ -1,12 +1,26 @@
 import { h } from "./dom.js";
 import { request, explain, session } from "./api.js";
 import { text } from "./strings.js";
+import { features } from "./features.js";
+import { alertBox, infoBox, show } from "./ui.js";
+
+function wordmark() {
+  return h("p", { class: "wordmark" }, text.brand, h("span", null, text.brandSuffix));
+}
+
+function card(...children) {
+  return h(
+    "main",
+    { class: "auth", id: "main" },
+    h("section", { class: "card auth-card", "aria-labelledby": "auth-title" }, wordmark(), ...children),
+  );
+}
 
 // The sign-in / create-account screen. `onSignedIn` runs once a token is stored.
-export function authView({ message, onSignedIn }) {
+export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
   let mode = "signin";
 
-  const error = h("p", { class: "alert", role: "alert", hidden: true });
+  const error = alertBox();
   const info = h("p", { class: "info", role: "status", hidden: !message }, message ?? "");
   const email = h("input", {
     id: "email",
@@ -28,6 +42,11 @@ export function authView({ message, onSignedIn }) {
   });
   const hint = h("p", { class: "hint", id: "password-hint", hidden: true }, text.auth.passwordHint);
   const submit = h("button", { class: "btn primary block", type: "submit" }, text.auth.signIn);
+  const forgot = h(
+    "button",
+    { class: "link", type: "button", hidden: !features.email_enabled, onclick: () => onForgot(email.value.trim()) },
+    text.auth.forgot,
+  );
 
   const tabs = {
     signin: h(
@@ -49,6 +68,7 @@ export function authView({ message, onSignedIn }) {
     submit.textContent = mode === "signin" ? text.auth.signIn : text.auth.register;
     password.autocomplete = mode === "signin" ? "current-password" : "new-password";
     hint.hidden = mode === "signin";
+    forgot.hidden = mode !== "signin" || !features.email_enabled;
     error.hidden = true;
     info.hidden = true;
   }
@@ -63,7 +83,7 @@ export function authView({ message, onSignedIn }) {
 
   async function onSubmit(event) {
     event.preventDefault();
-    error.hidden = true;
+    show(error, "");
     info.hidden = true;
     const credentials = { email: email.value.trim(), password: password.value };
     setBusy(true);
@@ -76,10 +96,9 @@ export function authView({ message, onSignedIn }) {
         auth: false,
       });
       session.save(token.access_token);
-      onSignedIn();
+      onSignedIn(token);
     } catch (failure) {
-      error.textContent = explain(failure, { action: mode === "signin" ? "login" : "register" });
-      error.hidden = false;
+      show(error, explain(failure, { action: mode === "signin" ? "login" : "register" }));
       setBusy(false);
       password.focus();
     }
@@ -91,14 +110,9 @@ export function authView({ message, onSignedIn }) {
     h(
       "section",
       { class: "card auth-card", "aria-labelledby": "auth-title" },
-      h(
-        "p",
-        { class: "wordmark" },
-        text.brand,
-        h("span", null, text.brandSuffix),
-      ),
+      h("div", { class: "auth-top" }, wordmark(), languageSwitch),
       h("h1", { id: "auth-title" }, text.auth.intro),
-      h("div", { class: "segmented", role: "group", "aria-label": "Account" }, tabs.signin, tabs.register),
+      h("div", { class: "segmented", role: "group", "aria-label": text.auth.account }, tabs.signin, tabs.register),
       info,
       h(
         "form",
@@ -110,8 +124,90 @@ export function authView({ message, onSignedIn }) {
         hint,
         error,
         submit,
+        forgot,
       ),
       h("p", { class: "fine" }, text.auth.demoNote),
+      h("p", { class: "fine" }, text.auth.privacyNote),
     ),
+  );
+}
+
+// "Forgot my password": asks for the email and says the same whatever the answer.
+export function forgotView({ email: initial, onBack }) {
+  const error = alertBox();
+  const info = infoBox();
+  const email = h("input", { id: "email", type: "email", required: true, autocomplete: "email", maxLength: 255, value: initial ?? "" });
+  const submit = h("button", { class: "btn primary block", type: "submit" }, text.auth.sendLink);
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    show(error, "");
+    submit.disabled = true;
+    try {
+      await request("POST", "/auth/forgot-password", { json: { email: email.value.trim() }, auth: false });
+      show(info, text.auth.linkSent);
+    } catch (failure) {
+      show(error, explain(failure, { action: "forgot" }));
+      submit.disabled = false;
+    }
+  }
+
+  return card(
+    h("h1", { id: "auth-title" }, text.auth.forgotTitle),
+    h("p", { class: "lead" }, text.auth.forgotLead),
+    h("form", { onsubmit: onSubmit }, h("label", { for: "email" }, text.auth.email), email, info, error, submit),
+    h("button", { class: "link", type: "button", onclick: onBack }, text.auth.backToSignIn),
+  );
+}
+
+// The page of the link in the reset email: a new password, once.
+export function resetView({ token, onDone, onBack }) {
+  const error = alertBox();
+  const password = h("input", { id: "password", type: "password", required: true, minLength: 8, maxLength: 128, autocomplete: "new-password" });
+  const submit = h("button", { class: "btn primary block", type: "submit" }, text.auth.setPassword);
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    show(error, "");
+    submit.disabled = true;
+    try {
+      await request("POST", "/auth/reset-password", { json: { token, new_password: password.value }, auth: false });
+      onDone();
+    } catch (failure) {
+      show(error, failure?.status === 422 ? `${text.auth.linkInvalid} ${failure.detail}` : explain(failure));
+      submit.disabled = false;
+    }
+  }
+
+  return card(
+    h("h1", { id: "auth-title" }, text.auth.resetTitle),
+    h(
+      "form",
+      { onsubmit: onSubmit },
+      h("label", { for: "password" }, text.auth.newPassword),
+      password,
+      h("p", { class: "hint" }, text.auth.passwordHint),
+      error,
+      submit,
+    ),
+    h("button", { class: "link", type: "button", onclick: onBack }, text.auth.backToSignIn),
+  );
+}
+
+// The page of the link in the verification email: confirms the address on arrival.
+export function verifyView({ token, onDone }) {
+  const body = h("p", { class: "muted", role: "status" }, text.auth.verifying);
+  request("POST", "/auth/verify-email", { json: { token }, auth: false })
+    .then(() => {
+      body.textContent = text.auth.verified;
+    })
+    .catch(() => {
+      body.textContent = text.auth.linkInvalid;
+      body.className = "alert";
+    });
+  return card(
+    h("h1", { id: "auth-title" }, text.auth.verifyTitle),
+    body,
+    h("button", { class: "btn primary block", type: "button", onclick: onDone }, text.auth.continue),
   );
 }

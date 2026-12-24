@@ -1,9 +1,11 @@
+import { currentLanguage } from "./strings.js";
+
 // Display helpers. The API sends money as decimal strings ("1210.00"); these only format
 // them for the eye, nothing is calculated here.
 
 export function money(amount, currency) {
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(currentLanguage(), {
       style: "currency",
       currency,
       currencyDisplay: "code",
@@ -19,8 +21,8 @@ export function money(amount, currency) {
 export function usd(amount) {
   const value = Number(amount);
   if (!Number.isFinite(value) || value === 0) return "$0.00";
-  const text = value.toFixed(5).replace(/0+$/, "");
-  const [whole, decimals = ""] = text.split(".");
+  const fixed = value.toFixed(5).replace(/0+$/, "");
+  const [whole, decimals = ""] = fixed.split(".");
   return `$${whole}.${decimals.padEnd(2, "0")}`;
 }
 
@@ -28,7 +30,7 @@ export function isoDate(iso) {
   if (!iso) return "";
   const date = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(date);
+  return new Intl.DateTimeFormat(currentLanguage(), { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
 
 // Withholding is subtracted from the total, so it is shown with the opposite sign.
@@ -50,4 +52,26 @@ export function waitText(seconds) {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+export function dateTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso ?? "";
+  return new Intl.DateTimeFormat(currentLanguage(), { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
+export function integer(value) {
+  return Number(value).toLocaleString(currentLanguage());
+}
+
+// "2026-03" -> "Mar 2026" (the month of an issue date, as the summary groups them).
+export function monthLabel(yearMonth) {
+  const date = new Date(`${yearMonth}-01T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return yearMonth;
+  return new Intl.DateTimeFormat(currentLanguage(), { month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+}
+
+export function fileSize(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

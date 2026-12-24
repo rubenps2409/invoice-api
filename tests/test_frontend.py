@@ -170,3 +170,72 @@ def test_the_login_form_matches_what_the_api_expects():
 
     assert "username: credentials.email" in auth
     assert "/auth/login" in auth
+
+
+# --- the two languages ----------------------------------------------------------------
+
+
+def _key_shape(value, prefix=""):
+    """Every key path of a strings table; a function and a string both count as a leaf."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from _key_shape(child, f"{prefix}{key}.")
+    elif isinstance(value, list):
+        yield f"{prefix}[{len(value)}]"
+    else:
+        yield prefix.rstrip(".")
+
+
+def _dump_tables() -> dict:
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    script = (
+        "import {en} from './strings-en.js'; import {es} from './strings-es.js';"
+        "const shape = (v) => typeof v === 'function' ? 'fn:' + v.length"
+        " : Array.isArray(v) ? v.map(shape)"
+        " : v && typeof v === 'object'"
+        " ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)]))"
+        " : typeof v;"
+        "console.log(JSON.stringify({en: shape(en), es: shape(es)}));"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=_STATIC_DIR,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def test_both_languages_have_the_same_keys_and_function_arities():
+    tables = _dump_tables()
+
+    assert tables["en"] == tables["es"]
+
+
+def test_every_text_key_the_scripts_use_exists():
+    tables = _dump_tables()["en"]
+    # `text.a.b.c`, stopping before a call or a dynamic part
+    pattern = re.compile(r"\btext((?:\.[A-Za-z_][A-Za-z0-9_]*)+)")
+    missing = []
+    for script in SCRIPTS:
+        if script.name.startswith("strings"):
+            continue
+        for match in pattern.finditer(script.read_text(encoding="utf-8")):
+            node = tables
+            for part in match.group(1).lstrip(".").split("."):
+                if isinstance(node, dict) and part in node:
+                    node = node[part]
+                else:
+                    # `.length` and other members of a list or a function are not keys
+                    if not isinstance(node, dict):
+                        break
+                    missing.append(f"{script.name}: text{match.group(1)}")
+                    break
+    assert missing == []

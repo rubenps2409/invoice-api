@@ -70,7 +70,7 @@ function describe(body, status) {
   return status >= 500 ? text.errors.generic : `HTTP ${status}`;
 }
 
-export async function request(method, path, { json, form, file, query, auth = true } = {}) {
+export async function request(method, path, { json, form, file, query, auth = true, withTotal = false, withMeta = false } = {}) {
   const url = new URL(`/api${path}`, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
@@ -127,6 +127,12 @@ export async function request(method, path, { json, form, file, query, auth = tr
       }
       throw new ApiError(response.status, describe(payload, response.status), retryAfter);
     }
+    if (withMeta) return { data: payload, status: response.status };
+    if (withTotal) {
+      // A list endpoint tells how many items match, whatever the page.
+      const total = Number(response.headers.get("X-Total-Count"));
+      return { items: payload, total: Number.isFinite(total) ? total : payload.length };
+    }
     return payload;
   } finally {
     clearTimeout(timeout);
@@ -136,6 +142,44 @@ export async function request(method, path, { json, form, file, query, auth = tr
       if (slowRequests === 0) onSlowChange(false);
     }
   }
+}
+
+// Fetches a file with the session's token and hands it to the browser as a download. A plain
+// link cannot do it: the token travels in a header, not in the address.
+export async function download(path, { query, filename }) {
+  const url = new URL(`/api${path}`, window.location.origin);
+  for (const [key, value] of Object.entries(query ?? {})) {
+    if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
+  }
+  const headers = {};
+  if (session.token) headers.Authorization = `Bearer ${session.token}`;
+  let response;
+  try {
+    response = await fetch(url, { headers });
+  } catch {
+    throw new ApiError(0, text.errors.network);
+  }
+  if (!response.ok) {
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (response.status === 401 && session.token) {
+      session.clear();
+      onUnauthorized();
+    }
+    throw new ApiError(response.status, describe(payload, response.status));
+  }
+  const blob = await response.blob();
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
 
 // Reads every page of a list endpoint (the API caps a page at 100 items).
@@ -156,8 +200,13 @@ export function explain(error, { action } = {}) {
   const retry = error.retryAfter ? ` ${text.errors.tryAgainIn(waitText(error.retryAfter))}` : "";
 
   if (error.status === 0) return error.detail;
+  if (error.status === 403) return text.errors.verifyFirst;
+  if (error.status === 413) return text.errors.fileTooLargeShort;
+  if (error.status === 429 && action === "extract") return `${text.errors.extraction429}${retry}`;
+  if (error.status === 429 && action !== "login" && action !== "register") {
+    return `${text.errors.tooManyRequests}${retry}`;
+  }
   if (action === "extract") {
-    if (error.status === 413) return text.errors.fileTooLarge;
     if (error.status === 415) return text.errors.notPdf;
     if (error.status === 422) return `${text.errors.extraction422} ${error.detail}`.trim();
     if (error.status === 502) return text.errors.extraction502;

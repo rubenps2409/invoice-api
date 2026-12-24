@@ -18,6 +18,7 @@ from invoice_api.routers import (
     auth,
     categories,
     extraction,
+    features,
     health,
     invoices,
     suppliers,
@@ -138,6 +139,7 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
     api_router.include_router(auth.router)
     api_router.include_router(users.router)
     api_router.include_router(usage.router)
+    api_router.include_router(features.router)
     api_router.include_router(health.router)
     app.include_router(api_router)
 

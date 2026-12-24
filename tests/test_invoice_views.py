@@ -1,0 +1,265 @@
+"""Search, sort, total count, summary and CSV export of the invoices."""
+
+import csv
+import io
+
+import pytest
+
+
+@pytest.fixture
+async def seeded(client, headers_a, make_supplier, make_category, make_invoice):
+    acme = await make_supplier(headers_a, "Acme S.L.")
+    zeta = await make_supplier(headers_a, "Zeta Ltd")
+    utilities = await make_category(headers_a, "Utilities")
+    await make_invoice(
+        headers_a,
+        acme["id"],
+        number="A-100",
+        issue_date="2026-01-10",
+        category_id=utilities["id"],
+    )
+    await make_invoice(
+        headers_a,
+        acme["id"],
+        number="A-200",
+        issue_date="2026-02-10",
+        base_amount="200.00",
+        tax_amount="42.00",
+        total_amount="242.00",
+    )
+    await make_invoice(
+        headers_a,
+        zeta["id"],
+        number="Z_5%",
+        issue_date="2026-02-20",
+        currency="USD",
+        base_amount="50.00",
+        tax_amount="0.00",
+        total_amount="50.00",
+    )
+    return {"acme": acme, "zeta": zeta, "utilities": utilities}
+
+
+async def numbers(client, headers, query=""):
+    response = await client.get(f"/api/invoices{query}", headers=headers)
+    assert response.status_code == 200, response.text
+    return [i["number"] for i in response.json()]
+
+
+# --- search --------------------------------------------------------------------------------
+
+
+async def test_search_by_part_of_the_number(client, headers_a, seeded):
+    assert await numbers(client, headers_a, "?q=A-1") == ["A-100"]
+
+
+async def test_search_by_supplier_name_ignores_case(client, headers_a, seeded):
+    assert sorted(await numbers(client, headers_a, "?q=acme")) == ["A-100", "A-200"]
+
+
+async def test_wildcards_in_the_search_are_plain_characters(client, headers_a, seeded):
+    assert await numbers(client, headers_a, "?q=%25") == ["Z_5%"]  # a literal %
+    assert await numbers(client, headers_a, "?q=_") == ["Z_5%"]  # a literal _
+    assert await numbers(client, headers_a, "?q=A_1") == []  # _ is not "any character"
+
+
+async def test_a_blank_search_matches_everything(client, headers_a, seeded):
+    assert len(await numbers(client, headers_a, "?q=%20%20")) == 3
+
+
+async def test_search_never_finds_another_users_invoices(
+    client, headers_a, headers_b, seeded, make_supplier, make_invoice
+):
+    other = await make_supplier(headers_b, "Acme S.L.")
+    await make_invoice(headers_b, other["id"], number="A-999")
+
+    assert "A-999" not in await numbers(client, headers_a, "?q=acme")
+    assert await numbers(client, headers_b, "?q=acme") == ["A-999"]
+
+
+async def test_a_too_long_search_is_422(client, headers_a):
+    response = await client.get(f"/api/invoices?q={'x' * 101}", headers=headers_a)
+
+    assert response.status_code == 422
+
+
+# --- sort and count --------------------------------------------------------------------------
+
+
+async def test_default_order_is_newest_issue_date_first(client, headers_a, seeded):
+    assert await numbers(client, headers_a) == ["Z_5%", "A-200", "A-100"]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("?sort=issue_date&order=asc", ["A-100", "A-200", "Z_5%"]),
+        ("?sort=total_amount&order=desc", ["A-200", "A-100", "Z_5%"]),
+        ("?sort=total_amount&order=asc", ["Z_5%", "A-100", "A-200"]),
+        ("?sort=number&order=asc", ["A-100", "A-200", "Z_5%"]),
+    ],
+)
+async def test_sorting(client, headers_a, seeded, query, expected):
+    assert await numbers(client, headers_a, query) == expected
+
+
+@pytest.mark.parametrize("query", ["?sort=password", "?order=sideways", "?sort=user_id"])
+async def test_an_unknown_sort_is_422(client, headers_a, query):
+    assert (await client.get(f"/api/invoices{query}", headers=headers_a)).status_code == 422
+
+
+async def test_the_total_count_ignores_the_page(client, headers_a, seeded):
+    response = await client.get("/api/invoices?limit=1&skip=1", headers=headers_a)
+
+    assert response.headers["X-Total-Count"] == "3"
+    assert len(response.json()) == 1
+
+
+async def test_the_total_count_follows_the_filters(client, headers_a, seeded):
+    response = await client.get("/api/invoices?q=acme&limit=1", headers=headers_a)
+
+    assert response.headers["X-Total-Count"] == "2"
+
+
+async def test_the_total_count_counts_only_the_users_own(client, headers_a, headers_b, seeded):
+    response = await client.get("/api/invoices", headers=headers_b)
+
+    assert response.headers["X-Total-Count"] == "0"
+
+
+# --- summary ---------------------------------------------------------------------------------
+
+
+async def test_the_summary_never_mixes_currencies(client, headers_a, seeded):
+    body = (await client.get("/api/invoices/summary", headers=headers_a)).json()
+
+    by_currency = {c["currency"]: c for c in body["currencies"]}
+    assert set(by_currency) == {"EUR", "USD"}
+    eur = by_currency["EUR"]
+    assert (eur["count"], eur["base_amount"], eur["tax_amount"], eur["total_amount"]) == (
+        2,
+        "300.00",
+        "63.00",
+        "363.00",
+    )
+    assert by_currency["USD"]["total_amount"] == "50.00"
+
+
+async def test_the_summary_groups_by_category_and_month(client, headers_a, seeded):
+    body = (await client.get("/api/invoices/summary", headers=headers_a)).json()
+    eur = next(c for c in body["currencies"] if c["currency"] == "EUR")
+
+    categories = {c["category_id"]: c for c in eur["by_category"]}
+    assert categories[seeded["utilities"]["id"]]["total_amount"] == "121.00"
+    assert categories[None]["total_amount"] == "242.00"
+    assert [(m["month"], m["total_amount"]) for m in eur["by_month"]] == [
+        ("2026-01", "121.00"),
+        ("2026-02", "242.00"),
+    ]
+
+
+async def test_the_summary_follows_the_filters(client, headers_a, seeded):
+    body = (
+        await client.get("/api/invoices/summary?date_from=2026-02-01", headers=headers_a)
+    ).json()
+
+    assert sum(c["count"] for c in body["currencies"]) == 2
+
+
+async def test_the_summary_of_nothing_is_empty(client, headers_a):
+    body = (await client.get("/api/invoices/summary", headers=headers_a)).json()
+
+    assert body == {"currencies": []}
+
+
+async def test_the_summary_counts_only_the_users_own(client, headers_a, headers_b, seeded):
+    body = (await client.get("/api/invoices/summary", headers=headers_b)).json()
+
+    assert body == {"currencies": []}
+
+
+async def test_the_summary_needs_a_session(client):
+    assert (await client.get("/api/invoices/summary")).status_code == 401
+
+
+# --- CSV -------------------------------------------------------------------------------------
+
+
+def parse(response) -> list[dict]:
+    assert response.text.startswith("\ufeff")
+    return list(csv.DictReader(io.StringIO(response.text.lstrip("\ufeff"))))
+
+
+async def test_the_export_is_a_csv_download(client, headers_a, seeded):
+    response = await client.get("/api/invoices/export.csv", headers=headers_a)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    rows = parse(response)
+    assert [r["number"] for r in rows] == ["Z_5%", "A-200", "A-100"]
+    first = rows[2]
+    assert first["supplier"] == "Acme S.L." and first["category"] == "Utilities"
+    assert (first["currency"], first["total_amount"], first["status"]) == (
+        "EUR",
+        "121.00",
+        "pending",
+    )
+
+
+async def test_the_export_follows_the_filters(client, headers_a, seeded):
+    rows = parse(await client.get("/api/invoices/export.csv?q=zeta", headers=headers_a))
+
+    assert [r["number"] for r in rows] == ["Z_5%"]
+
+
+async def test_the_export_never_includes_another_users_invoices(
+    client, headers_a, headers_b, seeded
+):
+    rows = parse(await client.get("/api/invoices/export.csv", headers=headers_b))
+
+    assert rows == []
+
+
+@pytest.mark.parametrize("name", ['=HYPERLINK("http://x")', "+SUM(A1)", "-2+3", "@cmd"])
+async def test_a_name_that_looks_like_a_formula_stays_text(
+    client, headers_a, make_supplier, make_invoice, name
+):
+    supplier = await make_supplier(headers_a, name)
+    await make_invoice(headers_a, supplier["id"], number="F-1")
+
+    (row,) = parse(await client.get("/api/invoices/export.csv", headers=headers_a))
+
+    assert row["supplier"] == "'" + name
+
+
+async def test_a_credit_note_keeps_its_negative_amounts(
+    client, headers_a, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a)
+    await make_invoice(
+        headers_a,
+        supplier["id"],
+        base_amount="-100.00",
+        tax_amount="-21.00",
+        total_amount="-121.00",
+    )
+
+    (row,) = parse(await client.get("/api/invoices/export.csv", headers=headers_a))
+
+    assert row["total_amount"] == "-121.00"
+
+
+async def test_commas_and_quotes_in_a_name_are_escaped(
+    client, headers_a, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a, 'Acme, "The" Best')
+    await make_invoice(headers_a, supplier["id"])
+
+    (row,) = parse(await client.get("/api/invoices/export.csv", headers=headers_a))
+
+    assert row["supplier"] == 'Acme, "The" Best'
+
+
+async def test_the_export_needs_a_session(client):
+    assert (await client.get("/api/invoices/export.csv")).status_code == 401

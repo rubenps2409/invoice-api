@@ -1,26 +1,16 @@
 import { h, clear, focusHeading } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
-import { money, isoDate, isZero, negate } from "./format.js";
+import { money, isoDate, isZero, negate, fileSize, integer } from "./format.js";
 import { store } from "./store.js";
+import { features } from "./features.js";
+import { statusBadge, reviewBadge, reasonsText } from "./ui.js";
 
-// The server's default MAX_INVOICE_TEXT_CHARS. If it is configured differently the API
-// answers 422 with its own message.
-const MAX_CHARS = 20_000;
-// The server's default MAX_UPLOAD_BYTES; a different configuration answers 413 with its own text.
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
-
-export function statusBadge(status) {
-  // Only a known status becomes a CSS class or a label from the table.
-  const known = Object.hasOwn(text.statuses, status);
-  return h("span", { class: known ? `badge ${status}` : "badge" }, known ? text.statuses[status] : String(status));
-}
-
-function slip(invoice, { onAnother, onViewAll }) {
+function slip(invoice, { onAnother, onViewAll, onConfirm }) {
   const supplier = store.suppliers.get(invoice.supplier_id);
   const category = store.categoryName(invoice.category_id);
   const currency = invoice.currency;
-  const title = h("h2", { id: "slip-title" }, `Invoice ${invoice.number}`);
+  const title = h("h2", { id: "slip-title" }, text.extract.invoiceNo(invoice.number));
 
   const fact = (label, value) => [h("dt", null, label), h("dd", null, value)];
   const amount = (label, value, extra = "") =>
@@ -35,6 +25,17 @@ function slip(invoice, { onAnother, onViewAll }) {
   }
   rows.push(amount(text.fields.total, money(invoice.total_amount, currency), "total"));
 
+  const review = invoice.needs_review
+    ? h(
+        "div",
+        { class: "review-box", role: "note" },
+        h("strong", null, text.review.title),
+        h("p", null, text.review.explain),
+        h("p", { class: "hint" }, reasonsText(invoice.review_reasons)),
+        h("button", { class: "btn small", type: "button", onclick: onConfirm }, text.review.confirm),
+      )
+    : null;
+
   return h(
     "article",
     { class: "slip", "aria-labelledby": "slip-title" },
@@ -42,7 +43,7 @@ function slip(invoice, { onAnother, onViewAll }) {
       "header",
       { class: "slip-head" },
       h("div", null, h("p", { class: "eyebrow" }, text.extract.resultTitle), title),
-      statusBadge(invoice.status),
+      h("div", { class: "badges" }, statusBadge(invoice.status), reviewBadge(invoice)),
     ),
     h(
       "dl",
@@ -53,6 +54,7 @@ function slip(invoice, { onAnother, onViewAll }) {
       fact(text.fields.category, category ?? text.fields.none),
     ),
     h("table", { class: "amounts" }, h("tbody", null, rows)),
+    review,
     h("p", { class: "checked" }, text.extract.checked),
     h(
       "div",
@@ -65,16 +67,17 @@ function slip(invoice, { onAnother, onViewAll }) {
 
 export function extractView(ctx) {
   let sampleIndex = 0;
+  const maxChars = features.max_invoice_text_chars;
 
   const input = h("textarea", {
     id: "invoice-text",
     rows: 12,
-    maxLength: MAX_CHARS,
+    maxLength: maxChars,
     placeholder: text.extract.placeholder,
     spellcheck: false,
     "aria-describedby": "counter",
   });
-  const counter = h("span", { id: "counter", class: "counter" }, text.extract.counter(0, MAX_CHARS));
+  const counter = h("span", { id: "counter", class: "counter" }, text.extract.counter(0, maxChars));
   const result = h("div", { class: "result", "aria-live": "polite" });
   const submit = h("button", { class: "btn primary", type: "submit" }, text.extract.submit);
   const sample = h(
@@ -117,7 +120,7 @@ export function extractView(ctx) {
 
   // A PDF starts with "%PDF-". The server checks it again; this only saves a round trip.
   async function validPdf(file) {
-    if (file.size > MAX_FILE_BYTES) return text.errors.fileTooLarge;
+    if (file.size > features.max_upload_bytes) return text.errors.fileTooLarge(fileSize(features.max_upload_bytes));
     try {
       const head = await file.slice(0, 1024).text();
       if (!head.includes("%PDF-")) return text.errors.notPdf;
@@ -145,7 +148,7 @@ export function extractView(ctx) {
       return;
     }
     chosen = file;
-    fileName.textContent = `${file.name} · ${text.extract.fileSize(file.size)}`;
+    fileName.textContent = `${file.name} · ${fileSize(file.size)}`;
     removeFile.hidden = false;
     submitPdf.disabled = false;
   }
@@ -166,7 +169,7 @@ export function extractView(ctx) {
   });
 
   function updateCounter() {
-    counter.textContent = text.extract.counter(input.value.length, MAX_CHARS);
+    counter.textContent = text.extract.counter(input.value.length, maxChars);
   }
   input.addEventListener("input", updateCounter);
 
@@ -218,11 +221,40 @@ export function extractView(ctx) {
     await extract({ path: "/invoices/extract-file", file: chosen });
   }
 
+  async function confirmInvoice(invoice) {
+    try {
+      const updated = await request("POST", `/invoices/${invoice.id}/review`);
+      showSlip(updated, { replay: false });
+    } catch (error) {
+      failure(explain(error));
+    }
+  }
+
+  function showSlip(invoice, { replay }) {
+    const notes = [];
+    if (replay) notes.push(h("p", { class: "info", role: "status" }, text.extract.replay));
+    show(
+      ...notes,
+      slip(invoice, {
+        onAnother: () => {
+          clear(result);
+          pick(null);
+          input.value = "";
+          updateCounter();
+          input.focus();
+        },
+        onViewAll: () => ctx.go("invoices"),
+        onConfirm: () => confirmInvoice(invoice),
+      }),
+    );
+    focusHeading(result.querySelector("#slip-title"));
+  }
+
   async function extract({ path, ...payload }) {
     setBusy(true);
     working();
     try {
-      const invoice = await request("POST", path, payload);
+      const { items: invoice, replay } = await requestExtraction(path, payload);
       // The extraction may have created a supplier; the names come from the lists.
       try {
         await store.load();
@@ -230,19 +262,7 @@ export function extractView(ctx) {
         /* the slip falls back to ids */
       }
       ctx.refreshUsage();
-      show(
-        slip(invoice, {
-          onAnother: () => {
-            clear(result);
-            pick(null);
-            input.value = "";
-            updateCounter();
-            input.focus();
-          },
-          onViewAll: () => ctx.go("invoices"),
-        }),
-      );
-      focusHeading(result.querySelector("#slip-title"));
+      showSlip(invoice, { replay });
     } catch (error) {
       ctx.refreshUsage();
       failure(explain(error, { action: "extract" }));
@@ -256,6 +276,7 @@ export function extractView(ctx) {
     { class: "panel", "aria-labelledby": "extract-title" },
     h("h1", { id: "extract-title" }, text.extract.title),
     h("p", { class: "lead" }, text.extract.lead),
+    h("p", { class: "privacy" }, text.extract.privacy),
     h(
       "form",
       { class: "extract-form", onsubmit: run },
@@ -267,7 +288,7 @@ export function extractView(ctx) {
       "form",
       { class: "extract-form pdf-form", onsubmit: runPdf },
       h("h2", { class: "subhead" }, text.extract.orPdf),
-      h("p", { class: "hint", id: "file-lead" }, text.extract.pdfLead),
+      h("p", { class: "hint", id: "file-lead" }, text.extract.pdfLead(features.max_scanned_pdf_pages, fileSize(features.max_upload_bytes))),
       fileInput,
       drop,
       fileError,
@@ -275,4 +296,10 @@ export function extractView(ctx) {
     ),
     result,
   );
+}
+
+// The server answers 200 (not 201) with this header when the same input was already extracted.
+async function requestExtraction(path, payload) {
+  const invoice = await request("POST", path, { ...payload, withMeta: true });
+  return { items: invoice.data, replay: invoice.status === 200 };
 }
