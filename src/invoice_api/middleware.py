@@ -7,6 +7,8 @@ import uuid
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from invoice_api.services.metrics import metrics
+
 logger = logging.getLogger("invoice_api.request")
 
 # Polled every few seconds by whatever watches the service: not worth an INFO line.
@@ -65,7 +67,10 @@ class RequestLogMiddleware:
         try:
             await self.app(scope, receive, send_and_remember_status)
         finally:
-            duration_ms = round((time.perf_counter() - started) * 1000, 1)
+            elapsed = time.perf_counter() - started
+            duration_ms = round(elapsed * 1000, 1)
+            route = getattr(scope.get("route"), "path", None)
+            metrics.observe(scope["method"], route or "(unmatched)", status, elapsed)
             method, path = scope["method"], _printable(scope["path"])
             level = logging.DEBUG if path in _QUIET_PATHS else logging.INFO
             logger.log(

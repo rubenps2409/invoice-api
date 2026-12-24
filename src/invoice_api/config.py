@@ -11,6 +11,7 @@ from invoice_api.constants import RATE_LIMIT_MAX_WINDOW_MINUTES
 SECRET_KEY_PLACEHOLDER = "generate-one-with-python-secrets-token_hex-32"
 # token_hex(32) gives 64 characters; HS256 wants at least 32 bytes of key.
 SECRET_KEY_MIN_LENGTH = 32
+METRICS_TOKEN_MIN_LENGTH = 24
 
 
 class Environment(StrEnum):
@@ -92,6 +93,12 @@ class Settings(BaseSettings):
     LLM_OUTPUT_MODE: Literal["json", "tool"] = "json"
     # Mark the (constant) system prompt cacheable. Off until its saving has been measured.
     LLM_PROMPT_CACHING: bool = False
+
+    # Bearer token that opens GET /api/v1/metrics. Unset: the endpoint does not exist (404).
+    METRICS_TOKEN: SecretStr | None = None
+    # Where to report a vulnerability, published at /.well-known/security.txt when set
+    # (a mailto: or https: URL).
+    SECURITY_CONTACT: str | None = None
     # The model for the retry after an invalid answer, if a stronger one is wanted there.
     # Its prices must be set too.
     LLM_FALLBACK_MODEL: str | None = None
@@ -150,6 +157,15 @@ class Settings(BaseSettings):
     PASSWORD_CHECK_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     REGISTER_MAX_PER_IP: int = 5
     REGISTER_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
+
+    @field_validator("METRICS_TOKEN")
+    @classmethod
+    def _metrics_token_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value()) < METRICS_TOKEN_MIN_LENGTH:
+            raise ValueError(
+                f"METRICS_TOKEN must be at least {METRICS_TOKEN_MIN_LENGTH} characters"
+            )
+        return value
 
     @model_validator(mode="after")
     def _fallback_model_has_prices(self) -> "Settings":

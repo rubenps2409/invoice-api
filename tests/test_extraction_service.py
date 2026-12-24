@@ -617,7 +617,9 @@ async def test_a_pdf_category_is_matched_against_the_users_own():
 async def test_a_grounded_extraction_carries_no_review_reasons():
     client = FakeClient(reply(VALID))
 
-    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Base 100,00 Tax 21,00 Total 121,00")
+    result = await make_extractor(client).extract(
+        "Invoice INV-1 of 15/03/2026. Base 100,00 Tax 21,00 Total 121,00"
+    )
 
     assert result.review_reasons == ()
 
@@ -625,7 +627,9 @@ async def test_a_grounded_extraction_carries_no_review_reasons():
 async def test_an_extraction_that_needed_a_retry_is_flagged():
     client = FakeClient(reply("not json"), reply(VALID))
 
-    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Base 100,00 Tax 21,00 Total 121,00")
+    result = await make_extractor(client).extract(
+        "Invoice INV-1 of 15/03/2026. Base 100,00 Tax 21,00 Total 121,00"
+    )
 
     assert result.review_reasons == ("retried",)
 
@@ -633,7 +637,9 @@ async def test_an_extraction_that_needed_a_retry_is_flagged():
 async def test_a_number_the_text_does_not_contain_is_flagged():
     client = FakeClient(reply(VALID))
 
-    result = await make_extractor(client).extract("Factura sin numero. Base 100,00 Tax 21,00 Total 121,00")
+    result = await make_extractor(client).extract(
+        "Factura sin numero. Base 100,00 Tax 21,00 Total 121,00"
+    )
 
     assert result.review_reasons == ("number_not_printed",)
 

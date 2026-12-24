@@ -1,7 +1,9 @@
 import importlib.metadata
 import logging
+import secrets
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 
@@ -14,7 +16,7 @@ from fastapi.exception_handlers import (
     request_validation_exception_handler as default_validation_handler,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -38,6 +40,7 @@ from invoice_api.routers import (
     users,
 )
 from invoice_api.services.extraction import ExtractionNotConfigured, close_client
+from invoice_api.services.metrics import metrics
 
 API_PREFIX = "/api/v1"
 # The same routes also answer under /api (the unversioned name used before v1 existed). Kept so
@@ -264,6 +267,33 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         api_router.include_router(router)
     app.include_router(api_router, prefix=API_PREFIX)
     app.include_router(api_router, prefix=LEGACY_API_PREFIX, include_in_schema=False)
+
+    @app.get(f"{API_PREFIX}/metrics", include_in_schema=False)
+    async def read_metrics(request: Request) -> Response:
+        token = settings.METRICS_TOKEN
+        if token is None:
+            raise StarletteHTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+        given = request.headers.get("authorization", "")
+        expected = f"Bearer {token.get_secret_value()}"
+        if not secrets.compare_digest(given.encode(), expected.encode()):
+            raise StarletteHTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "Invalid metrics token",
+                {"WWW-Authenticate": "Bearer"},
+            )
+        return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4")
+
+    if settings.SECURITY_CONTACT:
+
+        @app.get("/.well-known/security.txt", include_in_schema=False)
+        async def security_txt() -> PlainTextResponse:
+            expires = (datetime.now(UTC) + timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            body = (
+                f"Contact: {settings.SECURITY_CONTACT}\n"
+                f"Expires: {expires}\n"
+                "Preferred-Languages: en, es\n"
+            )
+            return PlainTextResponse(body)
 
     # Only these two routes are added, so an unknown /api path still answers with the
     # API's own JSON 404 (a catch-all mount at / would shadow it).
