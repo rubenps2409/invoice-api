@@ -35,7 +35,9 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str
     SECRET_KEY: str
-    ALGORITHM: str = "HS256"
+    # Only HMAC algorithms: the key is a shared secret, and a free string here could
+    # downgrade the signature to something that checks nothing.
+    ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
     @field_validator("DATABASE_URL")
@@ -69,6 +71,9 @@ class Settings(BaseSettings):
     # Model calls in flight at once, per process. Past it, extraction answers 503.
     LLM_MAX_CONCURRENT_CALLS: int = Field(20, ge=1)
     MAX_INVOICE_TEXT_CHARS: int = 20_000
+    # Largest request body the server reads, checked before the JSON is parsed. 20 000
+    # characters are at most 120 000 bytes once escaped, so this leaves room.
+    MAX_REQUEST_BODY_BYTES: int = Field(256 * 1024, ge=1024)
     LLM_INPUT_PRICE_PER_MTOK: Decimal = Decimal("0.10")
     LLM_OUTPUT_PRICE_PER_MTOK: Decimal = Decimal("0.50")
 

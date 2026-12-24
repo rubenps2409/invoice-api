@@ -87,7 +87,7 @@ class InvoiceUpdate(BaseModel):
         )
         # With a partial payload, the router checks against the stored values.
         if None not in amounts:
-            check_amounts(*amounts)
+            check_amounts(*amounts)  # type: ignore
         return self
 
 

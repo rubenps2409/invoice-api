@@ -9,7 +9,11 @@ from fastapi.staticfiles import StaticFiles
 from invoice_api.config import Environment, settings
 from invoice_api.database import engine
 from invoice_api.logging_config import configure_logging
-from invoice_api.middleware import RequestLogMiddleware
+from invoice_api.middleware import (
+    BodySizeLimitMiddleware,
+    RequestLogMiddleware,
+    SecurityHeadersMiddleware,
+)
 from invoice_api.routers import (
     auth,
     categories,
@@ -70,7 +74,11 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         enable_docs = environment is not Environment.PRODUCTION
     docs = {} if enable_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
     app = FastAPI(title="Invoice API", lifespan=lifespan, **docs)
+    # The last one added is the outermost: headers and the log also see the 413 that
+    # the size limit answers.
+    app.add_middleware(BodySizeLimitMiddleware, default_limit=settings.MAX_REQUEST_BODY_BYTES)
     app.add_middleware(RequestLogMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=environment is Environment.PRODUCTION)
     app.add_exception_handler(ExtractionNotConfigured, extraction_not_configured)
 
     api_router = APIRouter(prefix="/api")

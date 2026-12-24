@@ -1,12 +1,22 @@
+import json
 import logging
+import re
 import time
 
+from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("invoice_api.request")
 
 # Polled every few seconds by whatever watches the service: not worth an INFO line.
 _QUIET_PATHS = frozenset({"/api/health"})
+
+# A path can carry a decoded newline (%0a): in a text log it would start a fake line.
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _printable(path: str) -> str:
+    return _CONTROL_CHARS.sub(lambda m: f"\\x{ord(m.group()):02x}", path)
 
 
 class RequestLogMiddleware:
@@ -38,7 +48,7 @@ class RequestLogMiddleware:
             await self.app(scope, receive, send_and_remember_status)
         finally:
             duration_ms = round((time.perf_counter() - started) * 1000, 1)
-            method, path = scope["method"], scope["path"]
+            method, path = scope["method"], _printable(scope["path"])
             level = logging.DEBUG if path in _QUIET_PATHS else logging.INFO
             logger.log(
                 level,
@@ -54,3 +64,117 @@ class RequestLogMiddleware:
                     "duration_ms": duration_ms,
                 },
             )
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodySizeLimitMiddleware:
+    """Answers 413 to a request body bigger than its limit, before it is all read.
+
+    FastAPI parses a whole JSON body before the schema can say it is too long, so
+    without this a body of hundreds of megabytes is loaded into memory first. The
+    declared Content-Length is checked up front, and the bytes actually received are
+    counted too, because a client can lie or send the body in chunks.
+    `limits` maps an exact path to its own limit (a file upload needs a bigger one).
+    """
+
+    def __init__(
+        self, app: ASGIApp, *, default_limit: int, limits: dict[str, int] | None = None
+    ):
+        self.app = app
+        self.default_limit = default_limit
+        self.limits = limits or {}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        limit = self.limits.get(scope["path"], self.default_limit)
+        declared = MutableHeaders(scope=scope).get("content-length")
+        if declared is not None and declared.isdigit() and int(declared) > limit:
+            await self._reject(send, limit)
+            return
+
+        received = 0
+        started = False
+
+        async def counting_receive() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise _BodyTooLarge
+            return message
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, tracking_send)
+        except _BodyTooLarge:
+            if started:
+                raise
+            await self._reject(send, limit)
+
+    @staticmethod
+    async def _reject(send: Send, limit: int) -> None:
+        body = json.dumps({"detail": f"Request body is larger than {limit} bytes"}).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"connection", b"close"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
+
+
+_API_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    # Tokens and invoices must not be kept by a browser or a proxy cache.
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+_HSTS = "max-age=31536000; includeSubDomains"
+
+
+class SecurityHeadersMiddleware:
+    """Hardening headers on every /api response, and HSTS on everything when asked.
+
+    The web page and /static get their own (stricter) headers from main.py, and /docs
+    is left alone because Swagger UI needs to load its scripts.
+    """
+
+    def __init__(self, app: ASGIApp, *, hsts: bool = False):
+        self.app = app
+        self.hsts = hsts
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        is_api = scope["path"] == "/api" or scope["path"].startswith("/api/")
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if is_api:
+                    for name, value in _API_HEADERS.items():
+                        headers.setdefault(name, value)
+                if self.hsts:
+                    headers.setdefault("Strict-Transport-Security", _HSTS)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

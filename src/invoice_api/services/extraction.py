@@ -214,11 +214,23 @@ class _InvalidOutput(Exception):
 # --- prompt and parsing ------------------------------------------------------
 
 
+# Any form of the tags that frame the prompt: case, spaces and attributes included.
+_PROMPT_TAG = re.compile(r"<\s*/?\s*(?:invoice|categories)\b[^>\n]*>?", re.IGNORECASE)
+
+
+def _strip_prompt_tags(text: str) -> str:
+    """Remove the tags that delimit the prompt until none is left: a single pass would
+    let "</inv</invoice>oice>" close the block after the inner tag is gone."""
+    while (cleaned := _PROMPT_TAG.sub("", text)) != text:
+        text = cleaned
+    return text
+
+
 def _wrap(text: str, categories: Sequence[str]) -> str:
-    # The closing tag is removed so the text cannot break out of <invoice>.
-    safe_text = text.replace("</invoice>", "")
+    safe_text = _strip_prompt_tags(text)
+    safe_categories = [_strip_prompt_tags(name) for name in categories]
     return (
-        f"<categories>\n{json.dumps(list(categories), ensure_ascii=False)}\n</categories>\n"
+        f"<categories>\n{json.dumps(safe_categories, ensure_ascii=False)}\n</categories>\n"
         f"<invoice>\n{safe_text}\n</invoice>"
     )
 

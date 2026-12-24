@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- build: uv installs the locked dependencies and the package into a venv ----
-FROM python:3.13-slim AS build
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /usr/local/bin/uv
 
@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # ---- runtime: Python and the venv, nothing else ----
-FROM python:3.13-slim AS runtime
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS runtime
 
 # No uv, no compilers, no tests: only what runs the API and its migrations.
 RUN useradd --system --create-home --uid 10001 app
@@ -50,4 +50,4 @@ ENTRYPOINT ["/entrypoint.sh"]
 
 # --proxy-headers only trusts forwarded headers from FORWARDED_ALLOW_IPS (127.0.0.1 by
 # default): set it to the reverse proxy's address, or every client shares one IP limit.
-CMD ["uvicorn", "invoice_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+CMD ["uvicorn", "invoice_api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--no-server-header"]
