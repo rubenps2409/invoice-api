@@ -16,6 +16,22 @@ _COST_STEP = Decimal(1).scaleb(-LLM_CALL_COST_SCALE)  # smallest step of the col
 _PURPOSE_INVOICE_EXTRACTION = "invoice_extraction"
 
 
+def _prices_of(model: str) -> tuple[Decimal, Decimal]:
+    """Per-million-token prices of the model that answered. Only the fallback has its own."""
+    if (
+        settings.LLM_FALLBACK_MODEL
+        and model == settings.LLM_FALLBACK_MODEL
+        and model != settings.LLM_MODEL
+        and settings.LLM_FALLBACK_INPUT_PRICE_PER_MTOK is not None
+        and settings.LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK is not None
+    ):
+        return (
+            settings.LLM_FALLBACK_INPUT_PRICE_PER_MTOK,
+            settings.LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK,
+        )
+    return settings.LLM_INPUT_PRICE_PER_MTOK, settings.LLM_OUTPUT_PRICE_PER_MTOK
+
+
 def estimate_cost_usd(
     input_tokens: int,
     output_tokens: int,
@@ -43,25 +59,28 @@ async def record_attempts(
     The commit is deliberate: the tokens were spent whether or not the rest of
     the request succeeds, so this log must survive a later rollback or error.
     """
-    calls = [
-        LlmCall(
-            user_id=user_id,
-            purpose=purpose,
-            model=model,
-            outcome=attempt.outcome,
-            input_tokens=attempt.input_tokens,
-            output_tokens=attempt.output_tokens,
-            cost_usd=estimate_cost_usd(
-                attempt.input_tokens,
-                attempt.output_tokens,
-                input_price_per_mtok=settings.LLM_INPUT_PRICE_PER_MTOK,
-                output_price_per_mtok=settings.LLM_OUTPUT_PRICE_PER_MTOK,
-            ),
-            latency_ms=attempt.latency_ms,
-            detail=attempt.detail[:LLM_CALL_DETAIL_MAX_LENGTH] if attempt.detail else None,
+    calls = []
+    for attempt in attempts:
+        used_model = attempt.model or model
+        input_price, output_price = _prices_of(used_model)
+        calls.append(
+            LlmCall(
+                user_id=user_id,
+                purpose=purpose,
+                model=used_model,
+                outcome=attempt.outcome,
+                input_tokens=attempt.input_tokens,
+                output_tokens=attempt.output_tokens,
+                cost_usd=estimate_cost_usd(
+                    attempt.input_tokens,
+                    attempt.output_tokens,
+                    input_price_per_mtok=input_price,
+                    output_price_per_mtok=output_price,
+                ),
+                latency_ms=attempt.latency_ms,
+                detail=attempt.detail[:LLM_CALL_DETAIL_MAX_LENGTH] if attempt.detail else None,
+            )
         )
-        for attempt in attempts
-    ]
     db.add_all(calls)
     # Old rows are of no use (the budgets look at today only) and are personal data.
     cutoff = datetime.now(UTC) - timedelta(days=settings.LLM_CALLS_RETENTION_DAYS)

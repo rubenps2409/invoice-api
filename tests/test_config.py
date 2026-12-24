@@ -112,3 +112,36 @@ def test_env_example_defaults_match_the_code():
             # A setting that is unset by default is documented with an empty value.
             expected = "" if default is None else str(default)
             assert expected == match[2], match[1]
+
+
+def test_a_fallback_model_needs_its_prices():
+    with pytest.raises(ValidationError, match="PRICE"):
+        Settings(
+            _env_file=None,
+            DATABASE_URL="postgresql://x",
+            SECRET_KEY="k" * 40,
+            LLM_FALLBACK_MODEL="stronger",
+        )
+
+
+def test_a_fallback_model_with_prices_is_accepted():
+    settings = Settings(
+        _env_file=None,
+        DATABASE_URL="postgresql://x",
+        SECRET_KEY="k" * 40,
+        LLM_FALLBACK_MODEL="stronger",
+        LLM_FALLBACK_INPUT_PRICE_PER_MTOK="1",
+        LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK="5",
+    )
+
+    assert settings.LLM_FALLBACK_MODEL == "stronger"
+
+
+def test_the_output_mode_is_json_or_tool_only():
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            DATABASE_URL="postgresql://x",
+            SECRET_KEY="k" * 40,
+            LLM_OUTPUT_MODE="xml",
+        )

@@ -260,13 +260,27 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--runs", type=int, default=1, help="repeat the eval to measure consistency"
     )
+    parser.add_argument(
+        "--mode",
+        choices=("json", "tool"),
+        default=None,
+        help="how the model answers (default: LLM_OUTPUT_MODE); a non-default run is saved "
+        "beside latest.json, never over it, so the two can be compared",
+    )
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
-    asyncio.run(_run(args.runs))
+    asyncio.run(_run(args.runs, args.mode))
 
 
-async def _run(runs: int) -> None:
+async def _run(runs: int, mode: str | None = None) -> None:
+    if mode is not None:
+        settings.LLM_OUTPUT_MODE = mode  # type: ignore[assignment]
+    results = (
+        RESULTS_FILE
+        if mode in (None, "json")
+        else RESULTS_FILE.with_name(f"latest-{mode}.json")
+    )
     from invoice_api.services.extraction import (
         ExtractionNotConfigured,
         close_client,
@@ -282,11 +296,11 @@ async def _run(runs: int) -> None:
         if runs == 1:
             report = await run_eval(extractor)
             print(format_report(report))
-            print(f"\nSaved to {save_report(report)}")
+            print(f"\nSaved to {save_report(report, results)}")
         else:
             repeated = await run_eval_repeated(extractor, runs)
             print(format_repeated(repeated))
-            print(f"\nSaved to {save_report(repeated)}")
+            print(f"\nSaved to {save_report(repeated, results)}")
     finally:
         await close_client()
 

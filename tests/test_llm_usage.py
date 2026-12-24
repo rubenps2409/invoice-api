@@ -134,3 +134,36 @@ async def test_records_survive_a_later_rollback(db, user):
     await db.rollback()  # e.g. the request fails afterwards
 
     assert len((await db.scalars(select(LlmCall))).all()) == 1
+
+
+# --- the fallback model's own prices -------------------------------------------------------
+
+
+async def test_an_attempt_by_the_fallback_model_is_priced_with_its_own_prices(
+    db, headers_a, client, monkeypatch
+):
+    from decimal import Decimal
+
+    from invoice_api.config import settings
+    from invoice_api.services.extraction import Attempt, AttemptOutcome
+    from invoice_api.services.llm_usage import record_attempts
+    from tests.conftest import user_id_of
+
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODEL", "stronger")
+    monkeypatch.setattr(settings, "LLM_FALLBACK_INPUT_PRICE_PER_MTOK", Decimal("1.00"))
+    monkeypatch.setattr(settings, "LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK", Decimal("5.00"))
+    user_id = await user_id_of(client, headers_a)
+
+    calls = await record_attempts(
+        db,
+        user_id,
+        [
+            Attempt(AttemptOutcome.INVALID_OUTPUT, 1_000_000, 0, 5, model="main"),
+            Attempt(AttemptOutcome.OK, 1_000_000, 100_000, 5, model="stronger"),
+        ],
+        model="main",
+    )
+
+    assert [c.model for c in calls] == ["main", "stronger"]
+    assert calls[0].cost_usd == settings.LLM_INPUT_PRICE_PER_MTOK
+    assert calls[1].cost_usd == Decimal("1.50")

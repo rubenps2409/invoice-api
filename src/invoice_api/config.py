@@ -2,7 +2,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from invoice_api.constants import RATE_LIMIT_MAX_WINDOW_MINUTES
@@ -86,6 +86,15 @@ class Settings(BaseSettings):
     ANTHROPIC_API_KEY: SecretStr | None = None
     LLM_MODEL: str = "claude-haiku-5-5"
     LLM_TIMEOUT_SECONDS: float = 30.0
+    # "json": the model writes the JSON as text (what the eval measured). "tool": it fills
+    # a function call whose arguments the API keeps well-formed. Run the eval before
+    # changing it.
+    LLM_OUTPUT_MODE: Literal["json", "tool"] = "json"
+    # The model for the retry after an invalid answer, if a stronger one is wanted there.
+    # Its prices must be set too.
+    LLM_FALLBACK_MODEL: str | None = None
+    LLM_FALLBACK_INPUT_PRICE_PER_MTOK: Decimal | None = None
+    LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK: Decimal | None = None
     LLM_MAX_RETRIES: int = 2
     LLM_MAX_OUTPUT_TOKENS: int = 1024
     # Model calls in flight at once, per process. Past it, extraction answers 503.
@@ -139,6 +148,18 @@ class Settings(BaseSettings):
     PASSWORD_CHECK_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     REGISTER_MAX_PER_IP: int = 5
     REGISTER_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
+
+    @model_validator(mode="after")
+    def _fallback_model_has_prices(self) -> "Settings":
+        if self.LLM_FALLBACK_MODEL and (
+            self.LLM_FALLBACK_INPUT_PRICE_PER_MTOK is None
+            or self.LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK is None
+        ):
+            raise ValueError(
+                "LLM_FALLBACK_MODEL needs LLM_FALLBACK_INPUT_PRICE_PER_MTOK and "
+                "LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK: the budgets are computed from prices"
+            )
+        return self
 
 
 settings = Settings()  # type: ignore

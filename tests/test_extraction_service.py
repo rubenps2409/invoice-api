@@ -644,3 +644,149 @@ async def test_a_scan_is_always_flagged():
     result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
 
     assert "scanned" in result.review_reasons
+
+
+# --- tool mode and the fallback model ----------------------------------------
+
+
+def tool_reply(data, *, name="record_invoice", stop_reason="tool_use", call_id="toolu_1"):
+    block = SimpleNamespace(type="tool_use", id=call_id, name=name, input=data)
+    return SimpleNamespace(
+        content=[block],
+        usage=SimpleNamespace(input_tokens=1000, output_tokens=120),
+        stop_reason=stop_reason,
+    )
+
+
+def tool_extractor(client, **kwargs):
+    return make_extractor(client, output_mode="tool", **kwargs)
+
+
+async def test_tool_mode_forces_the_tool_and_reads_its_input():
+    client = FakeClient(tool_reply(VALID))
+
+    result = await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+    call = client.calls[0]
+    assert call["tools"][0]["name"] == "record_invoice"
+    assert call["tool_choice"] == {"type": "tool", "name": "record_invoice"}
+    assert result.invoice.invoice_number == "INV-1"
+
+
+async def test_json_mode_sends_no_tools():
+    client = FakeClient(reply(VALID))
+
+    await make_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+    assert "tools" not in client.calls[0] and "tool_choice" not in client.calls[0]
+
+
+def test_the_tool_schema_names_every_field_of_the_contract():
+    from invoice_api.services.extraction import INVOICE_TOOL
+
+    schema = INVOICE_TOOL["input_schema"]
+
+    assert set(schema["required"]) == set(schema["properties"])
+    assert set(ExtractedInvoice.model_fields) <= set(schema["properties"])
+
+
+async def test_tool_mode_examples_are_calls_answered_in_order():
+    client = FakeClient(tool_reply(VALID))
+
+    await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+    messages = client.calls[0]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant"] * 3 + ["user"]
+    for index in (1, 3, 5):
+        (use,) = messages[index]["content"]
+        assert use["type"] == "tool_use"
+        # The next user message starts by answering that very call.
+        assert messages[index + 1]["content"][0] == {
+            "type": "tool_result",
+            "tool_use_id": use["id"],
+            "content": "Recorded.",
+        }
+    assert messages[-1]["content"][-1]["text"].count("<invoice>") == 1
+
+
+async def test_tool_mode_retry_answers_the_call_with_the_error():
+    bad = {**VALID, "total_amount": 999.0}
+    client = FakeClient(tool_reply(bad, call_id="toolu_bad"), tool_reply(VALID))
+
+    result = await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+    retry = client.calls[1]["messages"][-2:]
+    assert retry[0]["content"][0]["id"] == "toolu_bad"
+    assert retry[1]["content"][0]["tool_use_id"] == "toolu_bad"
+    assert retry[1]["content"][0]["is_error"] is True
+    assert [a.outcome for a in result.attempts] == ["invalid_output", "ok"]
+
+
+async def test_tool_mode_without_a_call_is_invalid_output():
+    text_only = reply("I cannot help")
+    client = FakeClient(text_only, text_only)
+
+    with pytest.raises(ExtractionInvalidOutput, match="did not call the tool"):
+        await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+
+async def test_tool_mode_ignores_a_call_to_another_tool():
+    client = FakeClient(tool_reply(VALID, name="other"), tool_reply(VALID))
+
+    result = await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+    assert len(result.attempts) == 2
+
+
+async def test_tool_mode_still_checks_the_total_is_printed():
+    client = FakeClient(tool_reply({**VALID, "total_amount": 121.0}), tool_reply(VALID))
+
+    with pytest.raises(ExtractionInvalidOutput):
+        await tool_extractor(client).extract("Invoice INV-1. Base 100,00 Total 120,00")
+
+
+async def test_tool_mode_pdf_has_the_document_after_the_last_result():
+    client = FakeClient(tool_reply(VALID))
+
+    await tool_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+    blocks = client.calls[0]["messages"][-1]["content"]
+    assert [b["type"] for b in blocks] == ["tool_result", "document", "text"]
+
+
+async def test_a_cut_off_tool_call_is_invalid_output():
+    client = FakeClient(
+        tool_reply(VALID, stop_reason="max_tokens"),
+        tool_reply(VALID, stop_reason="max_tokens"),
+    )
+
+    with pytest.raises(ExtractionInvalidOutput, match="cut off"):
+        await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+
+async def test_the_retry_goes_to_the_fallback_model_and_is_recorded_with_it():
+    client = FakeClient(reply("not json"), reply(VALID))
+    extractor = make_extractor(client, fallback_model="stronger-model")
+
+    result = await extractor.extract("Invoice INV-1. Total 121,00")
+
+    assert [c["model"] for c in client.calls] == ["test-model", "stronger-model"]
+    assert [a.model for a in result.attempts] == ["test-model", "stronger-model"]
+
+
+async def test_without_a_fallback_the_retry_uses_the_main_model():
+    client = FakeClient(reply("not json"), reply(VALID))
+
+    await make_extractor(client).extract("Invoice INV-1. Total 121,00")
+
+    assert [c["model"] for c in client.calls] == ["test-model", "test-model"]
+
+
+async def test_the_fallback_is_not_called_when_the_first_answer_is_valid():
+    client = FakeClient(reply(VALID))
+
+    await make_extractor(client, fallback_model="stronger-model").extract(
+        "Invoice INV-1. Total 121,00"
+    )
+
+    assert [c["model"] for c in client.calls] == ["test-model"]
