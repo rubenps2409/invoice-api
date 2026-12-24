@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 
 from invoice_api.config import settings
+from invoice_api.constants import TOKEN_AUDIENCE
 from invoice_api.security import (
     create_access_token,
     decode_access_token,
@@ -28,13 +29,20 @@ def test_verify_returns_false_for_a_stored_value_that_is_not_a_hash():
 
 
 def test_token_roundtrip():
-    assert decode_access_token(create_access_token(42)) == 42
+    claims = decode_access_token(create_access_token(42, 3))
+
+    assert (claims.user_id, claims.version) == (42, 3)
 
 
 def test_token_expires_after_configured_minutes():
     token = create_access_token(1)
 
-    payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    payload = jwt.decode(
+        token,
+        settings.SECRET_KEY,
+        algorithms=[settings.ALGORITHM],
+        audience=TOKEN_AUDIENCE,
+    )
     remaining = datetime.fromtimestamp(payload["exp"], UTC) - datetime.now(UTC)
 
     max_lifetime = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)

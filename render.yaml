@@ -19,6 +19,12 @@ services:
       # The demo shows its Swagger UI; the rest of production behaviour stays on.
       - key: ENABLE_DOCS
         value: "true"
+      # Where the links in emails point. SMTP_* are not set: the demo sends no email.
+      - key: PUBLIC_BASE_URL
+        value: https://invoice-api-cdkh.onrender.com
+      # Refuse leaked passwords (only 5 hash characters leave the server).
+      - key: BREACHED_PASSWORD_CHECK
+        value: "true"
       # Render's default is 10000; the image listens on 8000.
       - key: PORT
         value: "8000"

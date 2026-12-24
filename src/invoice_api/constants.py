@@ -13,3 +13,8 @@ INVOICE_DUPLICATE_DETAIL = "An invoice with this number already exists for this 
 
 # The rate limiter keeps its events for this long, so no window may be longer.
 RATE_LIMIT_MAX_WINDOW_MINUTES = 24 * 60
+
+# Claims every access token carries and that decoding insists on, so a token minted by
+# something else that shares the key (another service, a test) is not accepted here.
+TOKEN_ISSUER = "invoice-api"
+TOKEN_AUDIENCE = "invoice-api-users"

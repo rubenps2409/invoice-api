@@ -4,10 +4,14 @@ from fastapi import Depends, HTTPException, Path, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from invoice_api.config import settings
 from invoice_api.constants import BEARER_SCHEME, POSTGRES_INT_MAX
 from invoice_api.database import get_db
+from invoice_api.http_helpers import retry_later
 from invoice_api.models import User
 from invoice_api.security import decode_access_token
+from invoice_api.services.rate_limit import RateLimitExceeded
+from invoice_api.services.request_limiter import limiter
 
 _MAX_PAGE_SIZE = 100
 
@@ -19,18 +23,57 @@ AccessToken = Annotated[str, Depends(oauth2_scheme)]
 
 
 async def get_current_user(token: AccessToken, db: DbSession) -> User:
-    user_id = decode_access_token(token)
-    user = await db.get(User, user_id) if user_id is not None else None
-    if user is None:
+    claims = decode_access_token(token)
+    user = await db.get(User, claims.user_id) if claims is not None else None
+    # A version that is not the account's current one means the token was revoked.
+    if user is None or claims is None or claims.version != user.token_version:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "Could not validate credentials",
             headers={"WWW-Authenticate": BEARER_SCHEME},
         )
+    try:
+        limiter.hit(f"user:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER)
+    except RateLimitExceeded as exc:
+        raise retry_later(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many requests, slow down",
+            exc.retry_after_seconds,
+        ) from exc
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_verified_user(user: CurrentUser) -> User:
+    """For what costs money: when verification is required, the address must be confirmed."""
+    if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Verify your email address to extract invoices"
+        )
+    return user
+
+
+async def enforce_extraction_rate(user: CurrentUser) -> None:
+    try:
+        limiter.hit(f"extract:{user.id}", settings.EXTRACTIONS_PER_MINUTE_PER_USER)
+    except RateLimitExceeded as exc:
+        raise retry_later(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many extractions in a minute, wait a moment",
+            exc.retry_after_seconds,
+        ) from exc
+
+
+async def get_extraction_user_id(
+    user: Annotated[User, Depends(get_verified_user)],
+    _: Annotated[None, Depends(enforce_extraction_rate)],
+) -> int:
+    return user.id
+
+
+ExtractionUserId = Annotated[int, Depends(get_extraction_user_id)]
 
 
 async def get_current_user_id(user: CurrentUser) -> int:

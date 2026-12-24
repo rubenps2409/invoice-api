@@ -1,31 +1,47 @@
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
 from invoice_api.constants import BEARER_SCHEME
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import ClientIp, DbSession
+from invoice_api.dependencies import ClientIp, CurrentUser, DbSession
 from invoice_api.http_helpers import retry_later
-from invoice_api.models import User
+from invoice_api.models import TokenPurpose, User
 from invoice_api.schemas.token import Token
-from invoice_api.schemas.user import UserCreate, UserRead
+from invoice_api.schemas.user import (
+    EmailToken,
+    ForgotPassword,
+    PasswordChange,
+    ResetPassword,
+    UserCreate,
+    UserRead,
+)
 from invoice_api.security import (
     create_access_token,
     hash_password,
     hash_password_async,
     verify_password_async,
 )
+from invoice_api.services import one_time_tokens
+from invoice_api.services.email import (
+    Mailer,
+    get_mailer,
+    password_reset_email,
+    verification_email,
+)
+from invoice_api.services.passwords import BREACHED_PASSWORD_DETAIL, is_breached
 from invoice_api.services.rate_limit import (
+    Limit,
     RateLimitAction,
     RateLimitExceeded,
-    check,
     hash_key,
-    record,
+    release,
+    reserve,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -33,27 +49,81 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _EMAIL_TAKEN = "A user with this email already exists"
 _INVALID_CREDENTIALS = "Incorrect email or password"
 _TOO_MANY_ATTEMPTS = "Too many attempts, try again later"
+_INVALID_LINK = "This link is invalid or has expired"
+_WRONG_PASSWORD = "Incorrect password"
+_UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+def _now_if_unset():
+    """SQL that keeps an existing verification date and otherwise sets it to now."""
+    return func.coalesce(User.email_verified_at, func.now())
+
 
 # Verified when the email is unknown, so both login failures take the same time.
 _DUMMY_HASH = hash_password("not-a-real-password")
 
+MailerDep = Annotated[Mailer, Depends(get_mailer)]
 
-async def _enforce(
-    db: AsyncSession,
-    action: RateLimitAction,
-    key_hash: str,
-    *,
-    limit: int,
-    window_minutes: int,
-) -> None:
+
+def _minutes(minutes: int) -> timedelta:
+    return timedelta(minutes=minutes)
+
+
+def _token_for(user: User) -> Token:
+    return Token(
+        access_token=create_access_token(user.id, user.token_version),
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+async def reserve_or_429(
+    db: AsyncSession, action: RateLimitAction, *limits: Limit
+) -> list[int]:
+    """Count the attempt (see `reserve`) and commit at once, or answer 429."""
     try:
-        await check(
-            db, action, key_hash, limit=limit, window=timedelta(minutes=window_minutes)
-        )
+        ids = await reserve(db, action, *limits)
     except RateLimitExceeded as exc:
+        await db.rollback()
         raise retry_later(
             status.HTTP_429_TOO_MANY_REQUESTS, _TOO_MANY_ATTEMPTS, exc.retry_after_seconds
         ) from exc
+    await db.commit()
+    return ids
+
+
+async def check_current_password(db: AsyncSession, user: User, password: str) -> None:
+    """Wrong passwords are counted per user: whoever is typing already holds a valid token,
+    so locking this account's password checks cannot lock anybody else out."""
+    user_id, hashed = user.id, user.hashed_password
+    window = _minutes(settings.PASSWORD_CHECK_WINDOW_MINUTES)
+    ids = await reserve_or_429(
+        db,
+        RateLimitAction.PASSWORD_FAILED,
+        Limit(hash_key("user", str(user_id)), settings.PASSWORD_CHECK_MAX_FAILURES, window),
+    )
+    if not await verify_password_async(password, hashed):
+        raise HTTPException(_UNPROCESSABLE, _WRONG_PASSWORD)
+    await release(db, ids)
+    await db.commit()
+
+
+async def ensure_not_breached(password: str) -> None:
+    if await is_breached(password):
+        raise HTTPException(_UNPROCESSABLE, BREACHED_PASSWORD_DETAIL)
+
+
+async def _send_verification(
+    db: AsyncSession, mailer: MailerDep, tasks: BackgroundTasks, user_id: int, email: str
+) -> None:
+    secret = await one_time_tokens.issue(
+        db,
+        user_id,
+        TokenPurpose.VERIFY_EMAIL,
+        timedelta(hours=settings.EMAIL_VERIFICATION_EXPIRE_HOURS),
+    )
+    await db.commit()
+    # After the response: an SMTP server that is slow must not slow the request down.
+    tasks.add_task(mailer.send, verification_email(email, secret))
 
 
 @router.post(
@@ -62,23 +132,26 @@ async def _enforce(
     status_code=status.HTTP_201_CREATED,
     responses={429: {"description": "Too many registrations from this IP"}},
 )
-async def register(data: UserCreate, db: DbSession, ip: ClientIp):
-    key = hash_key(ip)
-    await _enforce(
-        db,
-        RateLimitAction.REGISTER,
-        key,
-        limit=settings.REGISTER_MAX_PER_IP,
-        window_minutes=settings.REGISTER_WINDOW_MINUTES,
-    )
+async def register(
+    data: UserCreate, db: DbSession, ip: ClientIp, mailer: MailerDep, tasks: BackgroundTasks
+):
     # Counted before creating the user and committed on its own, so an attempt
     # that is rejected (say, an email already taken) still counts.
-    await record(db, RateLimitAction.REGISTER, key)
-    await db.commit()
+    await reserve_or_429(
+        db,
+        RateLimitAction.REGISTER,
+        Limit(
+            hash_key(ip),
+            settings.REGISTER_MAX_PER_IP,
+            _minutes(settings.REGISTER_WINDOW_MINUTES),
+        ),
+    )
+    await ensure_not_breached(data.password)
 
     user = User(email=data.email, hashed_password=await hash_password_async(data.password))
     db.add(user)
     await commit_or_conflict(db, unique_detail=_EMAIL_TAKEN)
+    await _send_verification(db, mailer, tasks, user.id, user.email)
     return user
 
 
@@ -93,21 +166,15 @@ async def login(
     email = form.username.strip().lower()
     # Failures are counted per IP+email and per IP. Counting by email alone would
     # let anyone lock somebody else out by failing on purpose with their email.
-    pair_key, ip_key = hash_key(ip, email), hash_key(ip)
-    # Checked before the password: a locked-out client must not cost an Argon2 hash.
-    await _enforce(
+    window = _minutes(settings.LOGIN_WINDOW_MINUTES)
+    # Counted BEFORE the password is checked, and atomically, so a burst of parallel
+    # guesses cannot all slip under the limit; a success takes its count back. A locked-out
+    # client also never costs an Argon2 hash.
+    ids = await reserve_or_429(
         db,
         RateLimitAction.LOGIN_FAILED,
-        pair_key,
-        limit=settings.LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL,
-        window_minutes=settings.LOGIN_WINDOW_MINUTES,
-    )
-    await _enforce(
-        db,
-        RateLimitAction.LOGIN_FAILED,
-        ip_key,
-        limit=settings.LOGIN_MAX_FAILURES_PER_IP,
-        window_minutes=settings.LOGIN_WINDOW_MINUTES,
+        Limit(hash_key(ip, email), settings.LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL, window),
+        Limit(hash_key(ip), settings.LOGIN_MAX_FAILURES_PER_IP, window),
     )
 
     user = await db.scalar(select(User).where(User.email == email))
@@ -115,11 +182,158 @@ async def login(
     hashed_password = user.hashed_password if user else _DUMMY_HASH
     password_ok = await verify_password_async(form.password, hashed_password)
     if user is None or not password_ok:
-        await record(db, RateLimitAction.LOGIN_FAILED, pair_key, ip_key)
-        await db.commit()
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             _INVALID_CREDENTIALS,
             headers={"WWW-Authenticate": BEARER_SCHEME},
         )
-    return Token(access_token=create_access_token(user.id))
+    token = _token_for(user)
+    await release(db, ids)
+    await db.commit()
+    return token
+
+
+@router.post("/refresh", response_model=Token)
+async def refresh(user: CurrentUser):
+    """A fresh token for a signed-in user, so an active session does not end abruptly."""
+    return _token_for(user)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(user: CurrentUser, db: DbSession):
+    """End every session of this account: the tokens issued so far stop working."""
+    await db.execute(
+        update(User).where(User.id == user.id).values(token_version=User.token_version + 1)
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/change-password",
+    response_model=Token,
+    responses={422: {"description": "Wrong current password, or a leaked new one"}},
+)
+async def change_password(data: PasswordChange, user: CurrentUser, db: DbSession):
+    """Sets a new password and ends every other session. The answer carries a token for
+    this one, so the caller stays signed in."""
+    user_id = user.id
+    await check_current_password(db, user, data.current_password)
+    await ensure_not_breached(data.new_password)
+    hashed = await hash_password_async(data.new_password)
+    result = await db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(hashed_password=hashed, token_version=User.token_version + 1)
+        .returning(User.token_version)
+    )
+    version = result.scalar_one()
+    await db.commit()
+    return Token(
+        access_token=create_access_token(user_id, version),
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+@router.post(
+    "/forgot-password",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={429: {"description": "Too many requests from this IP"}},
+)
+async def forgot_password(
+    data: ForgotPassword,
+    db: DbSession,
+    ip: ClientIp,
+    mailer: MailerDep,
+    tasks: BackgroundTasks,
+):
+    """Always answers 202, whether the address has an account or not, so it cannot be used
+    to find out who is registered."""
+    await reserve_or_429(
+        db,
+        RateLimitAction.EMAIL_REQUESTED,
+        Limit(
+            hash_key("forgot", ip),
+            settings.EMAIL_MAX_PER_IP,
+            _minutes(settings.EMAIL_WINDOW_MINUTES),
+        ),
+    )
+    user = await db.scalar(select(User).where(User.email == data.email))
+    if user is not None:
+        secret = await one_time_tokens.issue(
+            db,
+            user.id,
+            TokenPurpose.RESET_PASSWORD,
+            _minutes(settings.PASSWORD_RESET_EXPIRE_MINUTES),
+        )
+        await db.commit()
+        tasks.add_task(mailer.send, password_reset_email(data.email, secret))
+    return {"detail": "If the address has an account, an email is on its way"}
+
+
+@router.post(
+    "/reset-password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={422: {"description": "The link is invalid or expired"}},
+)
+async def reset_password(data: ResetPassword, db: DbSession):
+    await ensure_not_breached(data.new_password)
+    hashed = await hash_password_async(data.new_password)
+    user_id = await one_time_tokens.consume(db, data.token, TokenPurpose.RESET_PASSWORD)
+    if user_id is None:
+        await db.rollback()
+        raise HTTPException(_UNPROCESSABLE, _INVALID_LINK)
+    # Whoever opened the link controls the mailbox, so the address is proven too. Every
+    # session opened with the old password ends.
+    await db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(
+            hashed_password=hashed,
+            token_version=User.token_version + 1,
+            email_verified_at=_now_if_unset(),
+        )
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/verify-email",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={422: {"description": "The link is invalid or expired"}},
+)
+async def verify_email(data: EmailToken, db: DbSession):
+    user_id = await one_time_tokens.consume(db, data.token, TokenPurpose.VERIFY_EMAIL)
+    if user_id is None:
+        await db.rollback()
+        raise HTTPException(_UNPROCESSABLE, _INVALID_LINK)
+    await db.execute(
+        update(User).where(User.id == user_id).values(email_verified_at=_now_if_unset())
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/resend-verification",
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={429: {"description": "Too many emails asked for"}},
+)
+async def resend_verification(
+    user: CurrentUser, db: DbSession, mailer: MailerDep, tasks: BackgroundTasks
+):
+    if user.email_verified:
+        return {"detail": "Your email address is already verified"}
+    user_id, email = user.id, user.email
+    await reserve_or_429(
+        db,
+        RateLimitAction.EMAIL_REQUESTED,
+        Limit(
+            hash_key("verify", str(user_id)),
+            settings.EMAIL_MAX_PER_IP,
+            _minutes(settings.EMAIL_WINDOW_MINUTES),
+        ),
+    )
+    await _send_verification(db, mailer, tasks, user_id, email)
+    return {"detail": "A new email is on its way"}

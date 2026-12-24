@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from invoice_api.config import settings
-from invoice_api.dependencies import CurrentUserId, DbSession
+from invoice_api.dependencies import DbSession, ExtractionUserId
 from invoice_api.http_helpers import retry_later
 from invoice_api.models import Category
 from invoice_api.schemas.extraction import ExtractionRequest
@@ -135,7 +135,7 @@ async def _extract_and_store(
 async def extract_invoice(
     data: ExtractionRequest,
     db: DbSession,
-    user_id: CurrentUserId,
+    user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
 ):
@@ -201,7 +201,7 @@ async def _read_upload(request: Request) -> bytes:
 async def extract_invoice_from_file(
     request: Request,
     db: DbSession,
-    user_id: CurrentUserId,
+    user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
 ):

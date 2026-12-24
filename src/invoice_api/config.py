@@ -61,6 +61,26 @@ class Settings(BaseSettings):
             )
         return value
 
+    # Where the links in emails point: the public address of this service.
+    PUBLIC_BASE_URL: str = "http://127.0.0.1:8000"
+    # When true, extraction needs a verified email address. Off by default so the app runs
+    # without a mail server; turn it on together with the SMTP_* settings.
+    REQUIRE_EMAIL_VERIFICATION: bool = False
+    EMAIL_VERIFICATION_EXPIRE_HOURS: int = Field(48, ge=1)
+    PASSWORD_RESET_EXPIRE_MINUTES: int = Field(60, ge=5)
+    # Look new passwords up in the Have I Been Pwned range API (only the first 5 characters
+    # of the SHA-1 leave the server). A failure of that service never blocks a sign-up.
+    BREACHED_PASSWORD_CHECK: bool = False
+
+    # Outgoing email. Without SMTP_HOST nothing is sent: development logs the message
+    # (links included), production only logs that it could not be sent.
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM: str | None = None
+    SMTP_STARTTLS: bool = True
+
     # LLM extraction. The key is optional so the app and the tests run without
     # it; the extraction service fails with a clear error if it is missing.
     ANTHROPIC_API_KEY: SecretStr | None = None
@@ -93,9 +113,30 @@ class Settings(BaseSettings):
     GLOBAL_DAILY_BUDGET_USD: Decimal = Decimal("5.00")
 
     # Abuse limits of the auth endpoints, counted per client IP.
+    # Plain request flood control for signed-in users, per process and per minute (kept
+    # in memory: counting every request in the database would cost more than it saves).
+    REQUESTS_PER_MINUTE_PER_USER: int = Field(300, ge=1)
+    EXTRACTIONS_PER_MINUTE_PER_USER: int = Field(10, ge=1)
+
+    # Database pool and timeouts: a slow query or a burst cannot hold the service forever.
+    DB_POOL_SIZE: int = Field(5, ge=1)
+    DB_MAX_OVERFLOW: int = Field(10, ge=0)
+    DB_POOL_TIMEOUT_SECONDS: float = Field(10.0, gt=0)
+    # 0 turns it off (for a pooler that rejects session settings).
+    DB_STATEMENT_TIMEOUT_MS: int = Field(15_000, ge=0)
+
+    # The model-call log is kept this long: the budgets only need today.
+    LLM_CALLS_RETENTION_DAYS: int = Field(90, ge=1)
+
     LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL: int = 5
     LOGIN_MAX_FAILURES_PER_IP: int = 20
     LOGIN_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
+    # Password-reset and verification emails: per IP, and per account for the resend.
+    EMAIL_MAX_PER_IP: int = 5
+    EMAIL_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
+    # Wrong current passwords when changing a password or deleting an account, per user.
+    PASSWORD_CHECK_MAX_FAILURES: int = 5
+    PASSWORD_CHECK_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     REGISTER_MAX_PER_IP: int = 5
     REGISTER_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
 

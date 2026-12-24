@@ -1,6 +1,8 @@
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
@@ -61,5 +63,8 @@ async def record_attempts(
         for attempt in attempts
     ]
     db.add_all(calls)
+    # Old rows are of no use (the budgets look at today only) and are personal data.
+    cutoff = datetime.now(UTC) - timedelta(days=settings.LLM_CALLS_RETENTION_DAYS)
+    await db.execute(delete(LlmCall).where(LlmCall.created_at < cutoff))
     await db.commit()
     return calls

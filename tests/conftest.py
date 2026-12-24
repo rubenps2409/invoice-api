@@ -13,6 +13,7 @@ from invoice_api.config import settings
 from invoice_api.database import get_db
 from invoice_api.main import app
 from invoice_api.models import Base, LlmCall
+from invoice_api.services.request_limiter import limiter
 
 TEST_DB_NAME = "invoice_test"
 # What Starlette's TestClient used to report as the client IP.
@@ -72,6 +73,13 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient]:
     async with make_client() as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_request_limiter():
+    """The per-minute flood counters live in memory: start every test from zero."""
+    limiter.reset()
+    yield
 
 
 PASSWORD = "test-password-123"

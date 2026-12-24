@@ -2,11 +2,11 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from invoice_api.config import settings
 from invoice_api.main import app
-from invoice_api.models import User
+from invoice_api.models import OneTimeToken, User
 from tests.conftest import PASSWORD, create_user, login_headers
 
 EMAIL = "ana@example.com"
@@ -191,7 +191,9 @@ async def test_me_with_expired_token_returns_401(client):
 async def test_me_with_token_of_deleted_user_returns_401(client, db):
     await create_user(client, EMAIL)
     headers = await login_headers(client, EMAIL)
-    await db.delete(await db.scalar(select(User).where(User.email == EMAIL)))
+    user = await db.scalar(select(User).where(User.email == EMAIL))
+    await db.execute(delete(OneTimeToken).where(OneTimeToken.user_id == user.id))
+    await db.delete(user)
     await db.commit()
 
     response = await client.get("/api/users/me", headers=headers)

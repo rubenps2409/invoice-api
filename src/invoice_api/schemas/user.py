@@ -1,6 +1,20 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from datetime import datetime
+from typing import Annotated, Self
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from invoice_api.models.user import USER_EMAIL_MAX_LENGTH
+
+PASSWORD_MIN_LENGTH = 8
+PASSWORD_MAX_LENGTH = 128
+# Long enough for the 256-bit secrets of the emailed links, short enough to refuse junk.
+SECRET_TOKEN_MAX_LENGTH = 200
+
+NewPassword = Annotated[
+    str, Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH)
+]
+# The current password is only compared, never judged: no minimum.
+CurrentPassword = Annotated[str, Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)]
 
 
 class UserCreate(BaseModel):
@@ -13,7 +27,13 @@ class UserCreate(BaseModel):
     def _lowercase_email(cls, value: str) -> str:
         return value.lower()
 
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
+
+    @model_validator(mode="after")
+    def _password_is_not_the_email(self) -> Self:
+        if self.password.lower() == self.email:
+            raise ValueError("the password must not be the email address")
+        return self
 
 
 class UserRead(BaseModel):
@@ -21,3 +41,44 @@ class UserRead(BaseModel):
 
     id: int
     email: EmailStr
+    email_verified: bool = False
+    created_at: datetime | None = None
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: CurrentPassword
+    new_password: NewPassword
+
+
+class PasswordConfirmation(BaseModel):
+    """Body of the requests that need the password again (deleting the account)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: CurrentPassword
+
+
+class ForgotPassword(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr = Field(max_length=USER_EMAIL_MAX_LENGTH)
+
+    @field_validator("email")
+    @classmethod
+    def _lowercase_email(cls, value: str) -> str:
+        return value.lower()
+
+
+class ResetPassword(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: Annotated[str, Field(min_length=1, max_length=SECRET_TOKEN_MAX_LENGTH)]
+    new_password: NewPassword
+
+
+class EmailToken(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: Annotated[str, Field(min_length=1, max_length=SECRET_TOKEN_MAX_LENGTH)]

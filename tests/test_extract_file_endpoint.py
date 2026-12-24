@@ -218,3 +218,25 @@ async def test_the_openapi_describes_the_upload(client):
 
     body = schema["paths"][URL]["post"]["requestBody"]["content"]["multipart/form-data"]
     assert body["schema"]["properties"]["file"]["format"] == "binary"
+
+
+async def test_a_pdf_bigger_than_a_json_body_but_within_the_upload_limit_is_accepted(
+    client, headers_a, use_extractor
+):
+    use_extractor(succeed())
+    # Trailing bytes after %%EOF are allowed by readers: a plausible "big" invoice PDF.
+    big = make_pdf([INVOICE_LINES]) + b"\n%" + b"x" * (settings.MAX_REQUEST_BODY_BYTES * 3)
+
+    response = await post(client, headers_a, big)
+
+    assert response.status_code == 201
+
+
+async def test_the_json_endpoints_keep_the_small_limit(client, headers_a):
+    response = await client.post(
+        "/api/invoices/extract",
+        content=b'{"text": "' + b"a" * (settings.MAX_REQUEST_BODY_BYTES + 10) + b'"}',
+        headers={**headers_a, "Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 413

@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request, status
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from invoice_api.config import Environment, settings
@@ -70,16 +70,62 @@ async def extraction_not_configured(request: Request, exc: ExtractionNotConfigur
     )
 
 
+# Swagger UI is loaded from a CDN, so the exact version is pinned and each file is checked
+# against its SHA-384: if the CDN (or a man in the middle) served something else, the
+# browser refuses to run it. To update, change the version and recompute both hashes.
+_SWAGGER_VERSION = "5.36.0"
+_SWAGGER_BASE = f"https://cdn.jsdelivr.net/npm/swagger-ui-dist@{_SWAGGER_VERSION}"
+_SWAGGER_JS_SRI = "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"
+_SWAGGER_CSS_SRI = "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc"
+_DOCS_HTML = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Invoice API - Swagger UI</title>
+<link rel="stylesheet" href="{_SWAGGER_BASE}/swagger-ui.css"
+ integrity="{_SWAGGER_CSS_SRI}" crossorigin="anonymous">
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script src="{_SWAGGER_BASE}/swagger-ui-bundle.js"
+ integrity="{_SWAGGER_JS_SRI}" crossorigin="anonymous"></script>
+<script>
+SwaggerUIBundle({{
+  url: "/openapi.json",
+  dom_id: "#swagger-ui",
+  presets: [SwaggerUIBundle.presets.apis],
+  deepLinking: true,
+}});
+</script>
+</body>
+</html>"""
+_DOCS_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}
+
+
 def create_app(environment: Environment, enable_docs: bool | None = None) -> FastAPI:
     # The interactive docs list every route and field. Unless forced either way,
     # they are for development only.
     if enable_docs is None:
         enable_docs = environment is not Environment.PRODUCTION
-    docs = {} if enable_docs else {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    # /docs is served below (with integrity checks) and ReDoc is not offered at all.
+    docs = {"docs_url": None, "redoc_url": None}
+    if not enable_docs:
+        docs["openapi_url"] = None
     app = FastAPI(title="Invoice API", lifespan=lifespan, **docs)
+    if enable_docs:
+
+        @app.get("/docs", include_in_schema=False)
+        async def swagger_ui() -> HTMLResponse:
+            return HTMLResponse(_DOCS_HTML, headers=_DOCS_HEADERS)
+
     # The last one added is the outermost: headers and the log also see the 413 that
     # the size limit answers.
-    app.add_middleware(BodySizeLimitMiddleware, default_limit=settings.MAX_REQUEST_BODY_BYTES)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        default_limit=settings.MAX_REQUEST_BODY_BYTES,
+        # Room for the multipart framing around a file of the largest allowed size.
+        limits={UPLOAD_PATH: settings.MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES},
+    )
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts=environment is Environment.PRODUCTION)
     app.add_exception_handler(ExtractionNotConfigured, extraction_not_configured)
