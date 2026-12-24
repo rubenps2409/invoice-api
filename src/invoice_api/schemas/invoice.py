@@ -106,6 +106,7 @@ class InvoiceRead(BaseModel):
     issue_date: date
     status: InvoiceStatus
     created_at: datetime
+    updated_at: datetime
     # Came from an extraction, and whether a person still has to confirm it (and why).
     extracted: bool = False
     needs_review: bool = False

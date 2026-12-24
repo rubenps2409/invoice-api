@@ -13,7 +13,7 @@ from typing import Any
 from invoice_api.config import Environment
 
 # Fields a log call may attach with `extra=` that the JSON format keeps.
-_EXTRA_FIELDS = ("method", "path", "status", "duration_ms")
+_EXTRA_FIELDS = ("request_id", "method", "path", "status", "duration_ms")
 
 _TEXT_FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
 

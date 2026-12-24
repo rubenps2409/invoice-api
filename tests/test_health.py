@@ -41,3 +41,28 @@ def test_every_route_is_registered_once():
     ]
 
     assert len(routes) == len(set(routes))
+
+
+async def test_liveness_does_not_touch_the_database(client):
+    broken = MagicMock()
+    broken.execute.side_effect = OperationalError("SELECT 1", {}, Exception("down"))
+
+    def broken_db() -> Generator[MagicMock]:
+        yield broken
+
+    app.dependency_overrides[get_db] = broken_db
+    try:
+        response = await client.get("/api/health/live")
+        ready = await client.get("/api/health/ready")
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert ready.status_code == 503
+
+
+async def test_readiness_is_ok_when_the_database_answers(client):
+    response = await client.get("/api/health/ready")
+
+    assert response.status_code == 200

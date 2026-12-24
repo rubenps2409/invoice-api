@@ -290,6 +290,7 @@ async def test_a_tax_id_lost_race_reuses_the_supplier_that_won(db, user, monkeyp
     )
 
     assert invoice.supplier_id == winner.id
+    await db.refresh(by_name)  # the failed savepoint expired it
     assert by_name.tax_id is None
 
 

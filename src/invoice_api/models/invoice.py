@@ -46,11 +46,19 @@ class InvoiceStatus(StrEnum):
 
 class Invoice(Base):
     __tablename__ = "invoices"
+    # updated_at is written by the database on UPDATE: read it back with RETURNING, because
+    # an expired attribute cannot be reloaded implicitly in async code.
+    __mapper_args__ = {"eager_defaults": True}
 
     id: Mapped[int] = mapped_column(primary_key=True)
     number: Mapped[str] = mapped_column(String(INVOICE_NUMBER_MAX_LENGTH))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
+    )
+    # clock_timestamp(), not now(): now() is the start of the transaction, so an edit in
+    # the same transaction as the insert would not move it.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.clock_timestamp()
     )
 
     supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), index=True)

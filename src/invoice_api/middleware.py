@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import time
+import uuid
 
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -9,7 +10,11 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 logger = logging.getLogger("invoice_api.request")
 
 # Polled every few seconds by whatever watches the service: not worth an INFO line.
-_QUIET_PATHS = frozenset({"/api/health"})
+_QUIET_PATHS = frozenset({"/api/health", "/api/health/live", "/api/health/ready"})
+
+REQUEST_ID_HEADER = "X-Request-ID"
+# A caller's id is kept only if it is short and harmless to write into a log line.
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{8,64}$")
 
 # A path can carry a decoded newline (%0a): in a text log it would start a fake line.
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
@@ -24,7 +29,9 @@ class RequestLogMiddleware:
 
     Pure ASGI on purpose: BaseHTTPMiddleware runs the app in another task, which
     complicates cancellation and costs more per request. It never logs the query
-    string, the headers, the body or the client IP.
+    string, the headers, the body or the client IP. Every response carries an
+    X-Request-ID (the caller's own if it is a safe value, a new one otherwise) that
+    is also in the log line, so a report can be matched with its log.
     """
 
     def __init__(self, app: ASGIApp):
@@ -37,11 +44,16 @@ class RequestLogMiddleware:
 
         started = time.perf_counter()
         status = 500  # what the client gets if the app fails before answering
+        supplied = MutableHeaders(scope=scope).get(REQUEST_ID_HEADER)
+        request_id = (
+            supplied if supplied and _SAFE_REQUEST_ID.match(supplied) else uuid.uuid4().hex
+        )
 
         async def send_and_remember_status(message: Message) -> None:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
         try:
@@ -58,6 +70,7 @@ class RequestLogMiddleware:
                 status,
                 duration_ms,
                 extra={
+                    "request_id": request_id,
                     "method": method,
                     "path": path,
                     "status": status,

@@ -160,3 +160,29 @@ def test_the_level_comes_from_the_setting(restore_logging):
     configure_logging(Environment.DEVELOPMENT, "WARNING")
 
     assert logging.getLogger().level == logging.WARNING
+
+
+# --- the request id ---------------------------------------------------------------
+
+
+async def test_every_response_has_a_request_id_that_is_also_logged(http, caplog):
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        response = await http.get("/ok")
+
+    (record,) = request_records(caplog)
+    assert len(response.headers["x-request-id"]) == 32
+    assert record.request_id == response.headers["x-request-id"]
+
+
+async def test_a_safe_request_id_from_the_caller_is_kept(http):
+    response = await http.get("/ok", headers={"X-Request-ID": "trace-abc_123.4"})
+
+    assert response.headers["x-request-id"] == "trace-abc_123.4"
+
+
+@pytest.mark.parametrize("value", ["short", "x" * 65, "has space in it", "bad;chars=here!"])
+async def test_an_unsafe_request_id_is_replaced(http, value):
+    response = await http.get("/ok", headers={"X-Request-ID": value})
+
+    assert response.headers["x-request-id"] != value
+    assert len(response.headers["x-request-id"]) == 32

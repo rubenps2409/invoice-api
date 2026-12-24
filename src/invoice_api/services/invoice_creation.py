@@ -28,14 +28,18 @@ async def _find_supplier(
     2. Same normalised name ("ACME, S.L." is "Acme S.L."). If both sides have a
        tax id and they differ, they are different companies that share a name.
     """
+    if tax_id is not None:
+        by_tax_id = await db.scalar(
+            select(Supplier).where(Supplier.user_id == user_id, Supplier.tax_id == tax_id)
+        )
+        if by_tax_id is not None:
+            return by_tax_id
+
+    # The name key is computed in Python (see supplier_name_key), so names are compared here.
     result = await db.scalars(
         select(Supplier).where(Supplier.user_id == user_id).order_by(Supplier.id)
     )
     suppliers = result.all()
-    if tax_id is not None:
-        for supplier in suppliers:
-            if supplier.tax_id == tax_id:
-                return supplier
 
     key = supplier_name_key(name)
     for supplier in suppliers:

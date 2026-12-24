@@ -431,9 +431,24 @@ async def test_patch_updates_only_sent_fields(client, headers_a, supplier, make_
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "paid"
-    assert {k: v for k, v in body.items() if k != "status"} == {
-        k: v for k, v in created.items() if k != "status"
+    ignored = {"status", "updated_at"}
+    assert {k: v for k, v in body.items() if k not in ignored} == {
+        k: v for k, v in created.items() if k not in ignored
     }
+
+
+async def test_patch_moves_updated_at_and_keeps_created_at(
+    client, headers_a, supplier, make_invoice
+):
+    created = await make_invoice(headers_a, supplier["id"])
+
+    response = await client.patch(
+        f"{URL}/{created['id']}", json={"status": "paid"}, headers=headers_a
+    )
+
+    body = response.json()
+    assert body["created_at"] == created["created_at"]
+    assert body["updated_at"] > created["updated_at"]
 
 
 async def test_patch_persists(client, headers_a, supplier, make_invoice):
