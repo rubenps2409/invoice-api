@@ -50,6 +50,19 @@ The project uses a `src` layout:
     event loop. Alembic stays synchronous.
 -   `src/invoice_api/services/concurrency.py`: cap on model calls in flight per
     process (`LLM_MAX_CONCURRENT_CALLS`); past it extraction answers 503.
+-   Other services worth knowing: `pdf_text.py` (PDF parsing with caps; scans go to
+    the model), `review.py` (reasons an extraction needs a person), `idempotency.py`
+    (hash of text/file → the stored invoice), `one_time_tokens.py` + `email.py`
+    (verification and reset links), `passwords.py` (breached-password check, fails
+    open), `request_limiter.py` (in-memory per-user flood limit), `rate_limit.py`
+    (PostgreSQL limits). Endpoints added since the first release: `extract-file`,
+    auth refresh/logout/change/reset/verify, `users/me/export`, `invoices/summary`,
+    `invoices/export.csv`, `invoices/{id}/review`, `usage/quality`, `features`,
+    `health/live|ready`. Every response carries `X-Request-ID`.
+-   The page is bilingual: text lives in `strings-en.js` and `strings-es.js` (same
+    shape, kept by `tests/test_frontend.py`), chosen by `strings.js`.
+-   `docs/` holds the architecture, threat model and decision notes; `SECURITY.md`
+    lists accepted risks. Keep them in step when behavior changes.
 -   `src/invoice_api/config.py`: Pydantic Settings configuration loaded
     from `.env`.
 -   `migrations/` and `alembic.ini`: Alembic migrations.
@@ -321,7 +334,7 @@ rate limits, a 35-case synthetic eval, a multi-stage Dockerfile, a Compose file
 with the API and PostgreSQL, CI on GitHub Actions, a README with screenshots and
 known limitations, and a public demo on Render (free web service, Neon database)
 described by `render.yaml` and deployed only after the CI passes. The
-interview-style decision notes are not written yet. Inspect the repository
+interview-style decision notes are in `docs/DECISIONS.md`. Inspect the repository
 before claiming anything else is finished.
 
 Later roadmap ideas, not assumed to be implemented requirements: -

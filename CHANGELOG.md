@@ -1,0 +1,33 @@
+# Changelog
+
+Dates are when the work landed on its branch. Nothing below is released under a version number.
+
+## Unreleased
+
+### Added
+- **PDF upload** (`POST /api/invoices/extract-file`): text PDFs are read as text and checked as
+  usual; scans go to the model as a document (up to 3 pages). Hostile PDFs are refused.
+- **Accounts**: sessions with revocable tokens (`/auth/refresh`, `/auth/logout`), password change
+  and reset by email, email verification (optional), account export and deletion.
+- **Idempotent extraction**: the same text or file returns the stored invoice
+  (`Idempotent-Replay: true`) without spending anything.
+- **Review flow**: extractions with weak evidence are flagged (`needs_review`) with reasons; a
+  person confirms or corrects them; corrections are recorded by field; `GET /api/usage/quality`.
+- **Tool-call output mode** (`LLM_OUTPUT_MODE=tool`) and an optional fallback model for the
+  retry attempt. Nine more eval cases (injection variants, other languages, page noise).
+- **Invoice views**: search, sorting, total count, summary by currency/month/category, CSV export
+  with spreadsheet-formula protection.
+- **Web page v2**: Spanish and English, PDF drop zone, review, detail/edit/delete dialog, summary,
+  suppliers, account page, session renewal, links from emails.
+- Request ids (`X-Request-ID`), `/api/health/live` and `/api/health/ready`, `invoices.updated_at`.
+- Security hardening: body size limits, security headers, pinned CI actions and base images,
+  pip-audit, Trivy, gitleaks, CodeQL, Dependabot, a coverage floor in CI.
+
+### Changed
+- Extraction rejects a recomputed total that is not printed in the source; the prompt strips
+  its own delimiter tags from the invoice text.
+- `llm_calls.user_id` is nullable and set to NULL when the user is deleted (spend history is kept).
+
+## First release
+CRUD and authentication, async extraction with usage and cost recording, daily budgets and rate
+limits, a 35-case synthetic eval, Docker, CI, and a public demo on Render.

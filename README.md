@@ -35,6 +35,12 @@ that rejects what does not add up, and the controls a public endpoint that spend
   = total` within one cent, same sign on all three amounts, and the total must appear in the
   invoice text. Invalid output is sent back to the model once with the reason; after that the
   API answers `422` instead of guessing.
+- `POST /api/invoices/extract-file` does the same from a PDF: a PDF with text is read locally
+  and checked like pasted text; a scan is read by the model (up to 3 pages) and always flagged for
+  review. Encrypted PDFs, long ones and those with scripts or attachments are refused.
+- Repeating the same text or file returns the stored invoice for free (`Idempotent-Replay: true`).
+  Extractions with weak evidence are stored with `needs_review` and the reasons; confirming or
+  correcting them is recorded, which gives a quality figure per field (`/api/usage/quality`).
 - Users, suppliers, categories and invoices have normal CRUD endpoints. Every record is
   owned by a user and cannot be read or changed by anyone else (tested).
 - Spending is capped **per user and for the whole service, in USD per UTC day**, summed from a
@@ -43,10 +49,14 @@ that rejects what does not add up, and the controls a public endpoint that spend
 
 | Method | Path | |
 |---|---|---|
-| POST | `/api/auth/register`, `/api/auth/login` | accounts, JWT |
-| GET | `/api/users/me`, `/api/usage`, `/api/health` | profile, own daily spend, health |
-| POST, GET | `/api/invoices/extract`, `/api/invoices` | extract from text, list and filter |
-| GET, PATCH, DELETE | `/api/invoices/{id}` | |
+| POST | `/api/auth/register`, `/login`, `/refresh`, `/logout` | accounts, JWT with revocable sessions |
+| POST | `/api/auth/change-password`, `/forgot-password`, `/reset-password`, `/verify-email` | account lifecycle |
+| GET, DELETE | `/api/users/me`, `/api/users/me/export` | profile, data export, account deletion |
+| GET | `/api/usage`, `/api/usage/quality`, `/api/features` | own daily spend, extraction quality counts, public settings |
+| GET | `/api/health`, `/api/health/live`, `/api/health/ready` | probes |
+| POST | `/api/invoices/extract`, `/api/invoices/extract-file` | extract from text or from a PDF |
+| GET | `/api/invoices`, `/api/invoices/summary`, `/api/invoices/export.csv` | search, sort, totals, CSV |
+| GET, PATCH, DELETE, POST | `/api/invoices/{id}`, `/{id}/review` | detail, edit, confirm an extraction |
 | POST, GET, PUT, DELETE | `/api/suppliers`, `/api/categories` (and `/{id}`) | |
 
 ![The interactive docs: every endpoint except the public ones needs a token](docs/swagger-overview.png)
@@ -67,18 +77,18 @@ It returns `201` with base `800.00`, tax `168.00`, withholding `120.00` and tota
 
 ## Web interface
 
-The API ships with a small web page (`/`) so it can be used without Swagger: sign in or create an
-account, paste an invoice and see the stored result, browse and filter the invoices, and manage
-the categories the extractor may pick from. It is plain HTML, CSS and JavaScript modules with no
-build step and no dependencies, served by the same FastAPI app, so there is no CORS to configure
-and nothing else to deploy. The API itself was not changed for it.
+The API ships with a web page (`/`), in Spanish and English: sign in, paste an invoice or drop a
+PDF, see the stored result, search, sort and filter invoices, open one to edit or delete it,
+confirm the extractions flagged for review, see totals by currency, month and category, export a
+CSV, manage suppliers and categories, and handle the account (password, data export, deletion).
+It is plain HTML, CSS and JavaScript modules with no build step and no dependencies, served by
+the same FastAPI app, so there is no CORS to configure and nothing else to deploy.
 
 - The page never turns text into HTML (supplier names and invoice text are shown as text nodes),
   the server sends a Content-Security-Policy that only allows the page's own files (plus
   `frame-ancestors 'none'`, `nosniff` and other hardening headers), and the token lives in
-  `sessionStorage`, so it disappears with the tab. Tests keep these rules, and the page was also
-  tried in a real browser with hostile names (`<img onerror=…>`, `<script>`) stored through the
-  API: they show up as plain text and nothing runs.
+  `sessionStorage`, so it disappears with the tab. Tests keep these rules, and the page was tried
+  in a real browser (headless Chrome over the DevTools protocol) with no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.
 
@@ -104,7 +114,7 @@ To work on the code instead of running the container: `docker compose up -d db`,
 ```bash
 docker compose up -d db
 docker compose exec db createdb -U invoice invoice_test   # once; use the user from your .env
-uv run pytest            # a few hundred tests: no network, no API cost
+uv run pytest            # over a thousand tests: no network, no API cost
 uv run ruff check . && uv run ruff format --check .
 ```
 
@@ -151,10 +161,14 @@ $0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
 - Advances and unmodelled amounts (such as non-taxable expenses) are refused with `422`
   instead of being stored wrongly. An invoice has one tax rate; mixed rates are not modelled
   line by line, so an inflated base or tax can still pass the sum check.
-- There is no review step for uncertain extractions, and extraction is synchronous: a request
-  waits for the model.
-- The web page is deliberately small: it lists, filters and extracts, but does not edit or delete
-  invoices or suppliers (the API does), and has no automated browser tests.
+- Extraction is synchronous: a request waits for the model. A scanned PDF costs more tokens and
+  cannot be checked against any text, so it is always flagged for review.
+- Email (verification, password reset) is off until SMTP is configured; the demo runs without it.
+- The page has no automated browser tests in CI (it was checked by hand with a headless browser).
+- The in-memory flood limiter is per process, and the app uses a single database role.
+  See `SECURITY.md` for the accepted risks, including that registration reveals a taken email.
+- The eval set grew to 44 cases and a tool-call output mode was added, but only the first 35
+  have been scored with the real model so far.
 - Registration is open. The budgets limit the damage, but enough accounts can use up the daily
   cap and pause extraction for everybody until 00:00 UTC.
 - Behind Render's proxy the app sees the proxy's address, not the visitor's, so the login and
@@ -164,6 +178,12 @@ $0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
   stays off. One consequence: a few wrong passwords from anyone can lock a given email out of
   login for 15 minutes. The daily budgets still bound the spending.
 - The free plan sleeps when idle, and free tiers can change.
+
+## More documentation
+
+`SECURITY.md` (policy and accepted risks) · `docs/THREAT_MODEL.md` (STRIDE) ·
+`docs/ARCHITECTURE.md` (diagrams) · `docs/DECISIONS.md` (why things are the way they are) ·
+`CHANGELOG.md`. Licensed under the MIT license (`LICENSE`).
 
 ## Layout
 
