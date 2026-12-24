@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 from enum import StrEnum
 
+from invoice_api.normalization import printed_amounts
 from invoice_api.schemas.extraction import ExtractedInvoice
 
 # Nothing in this API predates it, and a date a day or two ahead is a time-zone slip.
@@ -26,6 +27,11 @@ class ReviewReason(StrEnum):
     SCANNED = "scanned"
     NUMBER_NOT_PRINTED = "number_not_printed"
     TAX_ID_NOT_PRINTED = "tax_id_not_printed"
+    # The amount is not among the figures printed in the text: the model added or computed it
+    # (mixed tax rates summed, say). The total itself is already required to be printed.
+    BASE_NOT_PRINTED = "base_not_printed"
+    TAX_NOT_PRINTED = "tax_not_printed"
+    WITHHOLDING_NOT_PRINTED = "withholding_not_printed"
     DATE_IMPLAUSIBLE = "date_implausible"
 
 
@@ -53,6 +59,14 @@ def review_reasons(
             reasons.append(ReviewReason.NUMBER_NOT_PRINTED)
         if invoice.supplier_tax_id and _alphanumeric(invoice.supplier_tax_id) not in printed:
             reasons.append(ReviewReason.TAX_ID_NOT_PRINTED)
+        figures = printed_amounts(text)
+        for reason, amount in (
+            (ReviewReason.BASE_NOT_PRINTED, invoice.base_amount),
+            (ReviewReason.TAX_NOT_PRINTED, invoice.tax_amount),
+            (ReviewReason.WITHHOLDING_NOT_PRINTED, invoice.withholding_amount),
+        ):
+            if amount and abs(amount) not in figures:
+                reasons.append(reason)
     if not _EARLIEST_PLAUSIBLE <= invoice.issue_date <= today + _FUTURE_TOLERANCE:
         reasons.append(ReviewReason.DATE_IMPLAUSIBLE)
     return [reason.value for reason in reasons]

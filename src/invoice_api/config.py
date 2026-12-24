@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     # a function call whose arguments the API keeps well-formed. Run the eval before
     # changing it.
     LLM_OUTPUT_MODE: Literal["json", "tool"] = "json"
+    # Mark the (constant) system prompt cacheable. Off until its saving has been measured.
+    LLM_PROMPT_CACHING: bool = False
     # The model for the retry after an invalid answer, if a stronger one is wanted there.
     # Its prices must be set too.
     LLM_FALLBACK_MODEL: str | None = None

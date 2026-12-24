@@ -8,6 +8,7 @@ translates its exceptions into HTTP errors.
 import base64
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import Sequence
@@ -493,6 +494,24 @@ def _retry_messages(call: ToolUseBlock | None, raw: str, problem: str) -> list[M
 # --- the extractor -----------------------------------------------------------
 
 
+# Anthropic bills a cache write at 1.25x the input price and a cache read at 0.1x.
+_CACHE_WRITE_FACTOR = 1.25
+_CACHE_READ_FACTOR = 0.1
+
+
+def _billable_input_tokens(usage) -> int:
+    """Input tokens, with cached ones counted at their price.
+
+    The usage log and the daily budgets work with one input price, so a cache write counts
+    as 1.25 tokens and a cache read as 0.1 token. Without caching the two extra counts are
+    absent and this is just `input_tokens`."""
+    written = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    return math.ceil(
+        usage.input_tokens + written * _CACHE_WRITE_FACTOR + read * _CACHE_READ_FACTOR
+    )
+
+
 class InvoiceExtractor:
     def __init__(
         self,
@@ -503,8 +522,10 @@ class InvoiceExtractor:
         max_attempts: int = _MAX_OUTPUT_ATTEMPTS,
         output_mode: OutputMode = "json",
         fallback_model: str | None = None,
+        prompt_caching: bool = False,
     ):
         self._client = client
+        self._prompt_caching = prompt_caching
         self._output_mode = output_mode
         # Used only for the retry after an invalid answer: a stronger model for the case
         # the main one could not get right. Its price differs, see llm_usage.
@@ -538,6 +559,17 @@ class InvoiceExtractor:
             printed_text=None,
         )
 
+    def _system(self):
+        """The system prompt; marked cacheable when caching is on (it is the same every call).
+
+        The cache only applies above the model's minimum prompt size and silently does nothing
+        below it, so turning it on is safe but its saving must be measured."""
+        if not self._prompt_caching:
+            return SYSTEM_PROMPT
+        return [
+            {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
+        ]
+
     async def _extract(
         self,
         messages: list[MessageParam],
@@ -562,7 +594,7 @@ class InvoiceExtractor:
                 response = await self._client.messages.create(
                     model=model,
                     max_tokens=self._max_output_tokens,
-                    system=SYSTEM_PROMPT,
+                    system=self._system(),
                     messages=messages,
                     **extra,
                 )
@@ -588,7 +620,7 @@ class InvoiceExtractor:
 
             raw = "".join(b.text for b in response.content if b.type == "text")
             latency_ms = int((time.perf_counter() - started) * 1000)
-            input_tokens = response.usage.input_tokens
+            input_tokens = _billable_input_tokens(response.usage)
             output_tokens = response.usage.output_tokens
             call = None
 
@@ -702,4 +734,5 @@ async def get_extractor() -> InvoiceExtractor:
         max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS,
         output_mode=settings.LLM_OUTPUT_MODE,
         fallback_model=settings.LLM_FALLBACK_MODEL,
+        prompt_caching=settings.LLM_PROMPT_CACHING,
     )

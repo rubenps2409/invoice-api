@@ -50,7 +50,9 @@ def test_a_number_that_is_not_in_the_text_is_flagged():
 
 @pytest.mark.parametrize("printed", ["A 1", "a-1", "Nº A/1", "A.1"])
 def test_punctuation_and_case_do_not_hide_a_printed_number(printed):
-    assert reasons(text=f"Factura {printed} total 121,00 B12345678") == []
+    assert (
+        reasons(text=f"Factura {printed} base 100,00 iva 21,00 total 121,00 B12345678") == []
+    )
 
 
 def test_a_tax_id_that_is_not_in_the_text_is_flagged():
@@ -58,7 +60,33 @@ def test_a_tax_id_that_is_not_in_the_text_is_flagged():
 
 
 def test_a_tax_id_printed_with_separators_still_matches():
-    assert reasons(text="Factura A-1 CIF B-123.456.78 Total 121,00") == []
+    assert (
+        reasons(text="Factura A-1 CIF B-123.456.78 Base 100,00 IVA 21,00 Total 121,00") == []
+    )
+
+
+def test_an_amount_that_is_not_printed_is_flagged():
+    text = "Factura A-1 NIF B12345678 15/03/2026 Base 90,00 IVA 21,00 Total 121,00"
+
+    assert reasons(text=text) == [ReviewReason.BASE_NOT_PRINTED]
+
+
+def test_a_summed_tax_is_flagged_and_a_printed_withholding_is_not():
+    invoice = extracted(
+        base_amount="800.00",
+        tax_amount="168.00",
+        withholding_amount="120.00",
+        total_amount="848.00",
+    )
+    text = (
+        "Factura A-1 NIF B12345678 Base 800,00 IVA 100,00 IVA 68,00 IRPF -120,00 Total 848,00"
+    )
+
+    assert reasons(invoice, text=text) == [ReviewReason.TAX_NOT_PRINTED]
+
+
+def test_a_zero_withholding_needs_no_printed_figure():
+    assert ReviewReason.WITHHOLDING_NOT_PRINTED not in reasons()
 
 
 def test_no_tax_id_is_not_a_reason():

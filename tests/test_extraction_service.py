@@ -23,7 +23,7 @@ from invoice_api.services.extraction import (
 )
 
 # The model may only return a total that is printed in the invoice.
-TEXT = "Invoice INV-1 from Acme S.L. - Total 121,00 EUR"
+TEXT = "Invoice INV-1 from Acme S.L. - Base 100,00 Tax 21,00 Total 121,00 EUR"
 
 VALID = {
     "supplier_name": "Acme S.L.",
@@ -617,7 +617,7 @@ async def test_a_pdf_category_is_matched_against_the_users_own():
 async def test_a_grounded_extraction_carries_no_review_reasons():
     client = FakeClient(reply(VALID))
 
-    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Total 121,00")
+    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Base 100,00 Tax 21,00 Total 121,00")
 
     assert result.review_reasons == ()
 
@@ -625,7 +625,7 @@ async def test_a_grounded_extraction_carries_no_review_reasons():
 async def test_an_extraction_that_needed_a_retry_is_flagged():
     client = FakeClient(reply("not json"), reply(VALID))
 
-    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Total 121,00")
+    result = await make_extractor(client).extract("Invoice INV-1 of 15/03/2026. Base 100,00 Tax 21,00 Total 121,00")
 
     assert result.review_reasons == ("retried",)
 
@@ -633,7 +633,7 @@ async def test_an_extraction_that_needed_a_retry_is_flagged():
 async def test_a_number_the_text_does_not_contain_is_flagged():
     client = FakeClient(reply(VALID))
 
-    result = await make_extractor(client).extract("Factura sin numero. Total 121,00")
+    result = await make_extractor(client).extract("Factura sin numero. Base 100,00 Tax 21,00 Total 121,00")
 
     assert result.review_reasons == ("number_not_printed",)
 
@@ -790,3 +790,36 @@ async def test_the_fallback_is_not_called_when_the_first_answer_is_valid():
     )
 
     assert [c["model"] for c in client.calls] == ["test-model"]
+
+
+# --- prompt caching ----------------------------------------------------------------------
+
+
+async def test_caching_is_off_by_default_and_the_prompt_is_a_plain_string():
+    client = FakeClient(reply(VALID))
+
+    await make_extractor(client).extract(TEXT)
+
+    assert isinstance(client.calls[0]["system"], str)
+
+
+async def test_caching_marks_the_system_prompt_cacheable():
+    client = FakeClient(reply(VALID))
+
+    await make_extractor(client, prompt_caching=True).extract(TEXT)
+
+    (block,) = client.calls[0]["system"]
+    assert block["cache_control"] == {"type": "ephemeral"}
+    assert "untrusted data" in block["text"]
+
+
+async def test_cached_tokens_are_counted_at_their_price():
+    cached = reply(VALID, input_tokens=100)
+    cached.usage.cache_creation_input_tokens = 800
+    cached.usage.cache_read_input_tokens = 2000
+    client = FakeClient(cached)
+
+    result = await make_extractor(client, prompt_caching=True).extract(TEXT)
+
+    # 100 + 800 * 1.25 + 2000 * 0.1
+    assert result.attempts[0].input_tokens == 1300
