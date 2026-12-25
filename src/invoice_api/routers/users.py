@@ -2,10 +2,18 @@ from fastapi import APIRouter, Response, status
 from sqlalchemy import delete, select, update
 
 from invoice_api.dependencies import DbSession, SessionUser
-from invoice_api.models import Category, Invoice, LlmCall, OneTimeToken, Supplier, User
+from invoice_api.models import (
+    AuditEvent,
+    Category,
+    Invoice,
+    LlmCall,
+    OneTimeToken,
+    Supplier,
+    User,
+)
 from invoice_api.routers.auth import check_current_password
 from invoice_api.schemas.invoice import InvoiceRead
-from invoice_api.schemas.user import PasswordConfirmation, UserRead
+from invoice_api.schemas.user import AuditEventRead, PasswordConfirmation, UserRead
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -13,6 +21,16 @@ router = APIRouter(prefix="/users", tags=["users"])
 @router.get("/me", response_model=UserRead)
 async def read_current_user(user: SessionUser):
     return user
+
+
+@router.get("/me/audit", response_model=list[AuditEventRead])
+async def read_audit_trail(user: SessionUser, db: DbSession):
+    """What happened to the account that is worth a look: password changes, two-factor,
+    keys, webhooks, sign-ins from a new place. Newest first, the last 200 at most."""
+    events = await db.scalars(
+        select(AuditEvent).where(AuditEvent.user_id == user.id).order_by(AuditEvent.id.desc())
+    )
+    return events.all()
 
 
 @router.get("/me/export")

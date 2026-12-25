@@ -3,8 +3,9 @@ from sqlalchemy import func, select
 
 from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, IdPath, SessionUser
-from invoice_api.models import ApiKey
+from invoice_api.models import ApiKey, AuditEventType
 from invoice_api.schemas.api_key import ApiKeyCreate, ApiKeyCreated, ApiKeyRead
+from invoice_api.services import audit
 from invoice_api.services.api_keys import create_key
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
@@ -31,6 +32,7 @@ async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
             status.HTTP_409_CONFLICT, "Too many active API keys, revoke one first"
         )
     row, key = await create_key(db, user_id, data.name, data.scope, data.expires_in_days)
+    await audit.record(db, user_id, AuditEventType.API_KEY_CREATED, data.name)
     await db.commit()
     return ApiKeyCreated(**ApiKeyRead.model_validate(row).model_dump(), key=key)
 
@@ -51,5 +53,6 @@ async def revoke_api_key(key_id: IdPath, user: SessionUser, db: DbSession):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
     if row.revoked_at is None:
         row.revoked_at = func.now()
+        await audit.record(db, user.id, AuditEventType.API_KEY_REVOKED, row.name)
         await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

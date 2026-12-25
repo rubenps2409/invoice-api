@@ -11,7 +11,7 @@ from invoice_api.constants import BEARER_SCHEME
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import ClientIp, DbSession, SessionUser
 from invoice_api.http_helpers import retry_later
-from invoice_api.models import TokenPurpose, User
+from invoice_api.models import AuditEventType, TokenPurpose, User
 from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import (
     EmailToken,
@@ -27,7 +27,7 @@ from invoice_api.security import (
     hash_password_async,
     verify_password_async,
 )
-from invoice_api.services import devices, one_time_tokens, two_factor
+from invoice_api.services import audit, devices, one_time_tokens, two_factor
 from invoice_api.services.email import (
     Mailer,
     get_mailer,
@@ -218,6 +218,8 @@ async def login(
     token = _token_for(user)
     email = user.email
     new_place = settings.NEW_SIGN_IN_EMAIL and await devices.register_sign_in(db, user.id, ip)
+    if new_place:
+        await audit.record(db, user.id, AuditEventType.SIGN_IN_NEW_PLACE)
     await release(db, ids)
     await db.commit()
     if new_place:
@@ -237,6 +239,7 @@ async def logout(user: SessionUser, db: DbSession):
     await db.execute(
         update(User).where(User.id == user.id).values(token_version=User.token_version + 1)
     )
+    await audit.record(db, user.id, AuditEventType.SESSIONS_ENDED)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -260,6 +263,7 @@ async def change_password(data: PasswordChange, user: SessionUser, db: DbSession
         .returning(User.token_version)
     )
     version = result.scalar_one()
+    await audit.record(db, user_id, AuditEventType.PASSWORD_CHANGED)
     await db.commit()
     return Token(
         access_token=create_access_token(user_id, version),
@@ -326,6 +330,7 @@ async def reset_password(data: ResetPassword, db: DbSession):
             email_verified_at=_now_if_unset(),
         )
     )
+    await audit.record(db, user_id, AuditEventType.PASSWORD_RESET)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

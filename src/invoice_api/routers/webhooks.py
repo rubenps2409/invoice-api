@@ -5,9 +5,9 @@ from sqlalchemy import func, select, update
 
 from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, IdPath, SessionUser
-from invoice_api.models import Webhook
+from invoice_api.models import AuditEventType, Webhook
 from invoice_api.schemas.webhook import WebhookCreate, WebhookCreated, WebhookRead, WebhookTest
-from invoice_api.services import webhooks
+from invoice_api.services import audit, webhooks
 from invoice_api.services.webhooks import Sender, Target, UnsafeUrl
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -52,6 +52,7 @@ async def create_webhook(
         raise HTTPException(status.HTTP_409_CONFLICT, "Too many webhooks, delete one first")
     row = Webhook(user_id=user_id, url=data.url, events=data.events, salt=webhooks.new_salt())
     db.add(row)
+    await audit.record(db, user_id, AuditEventType.WEBHOOK_CREATED, data.url[:100])
     await db.commit()
     return WebhookCreated(
         **WebhookRead.model_validate(row).model_dump(),
@@ -71,6 +72,7 @@ async def list_webhooks(user: SessionUser, db: DbSession):
 async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
     row = await _owned(db, webhook_id, user.id)
     await db.delete(row)
+    await audit.record(db, user.id, AuditEventType.WEBHOOK_DELETED, row.url[:100])
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

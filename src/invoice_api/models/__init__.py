@@ -1,4 +1,5 @@
 from invoice_api.models.api_key import ApiKey, ApiKeyScope
+from invoice_api.models.audit_event import AuditEvent, AuditEventType
 from invoice_api.models.base import Base
 from invoice_api.models.category import Category
 from invoice_api.models.invoice import Invoice, InvoiceCorrection, InvoiceStatus
@@ -14,6 +15,8 @@ from invoice_api.models.webhook import Webhook
 
 __all__ = [
     "ApiKey",
+    "AuditEvent",
+    "AuditEventType",
     "ApiKeyScope",
     "Base",
     "Category",

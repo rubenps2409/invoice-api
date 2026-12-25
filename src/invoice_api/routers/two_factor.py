@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, HTTPException, Response, status
 
 from invoice_api.dependencies import DbSession, SessionUser
+from invoice_api.models import AuditEventType
 from invoice_api.routers.auth import check_current_password
 from invoice_api.schemas.two_factor import (
     RecoveryCodes,
@@ -12,7 +13,7 @@ from invoice_api.schemas.two_factor import (
     TwoFactorSetup,
     TwoFactorStatus,
 )
-from invoice_api.services import totp, two_factor
+from invoice_api.services import audit, totp, two_factor
 
 router = APIRouter(prefix="/auth/2fa", tags=["auth"])
 
@@ -69,6 +70,7 @@ async def enable(data: TwoFactorEnable, user: SessionUser, db: DbSession):
         raise HTTPException(_UNPROCESSABLE, _WRONG_CODE)
     user.totp_enabled_at = datetime.now(UTC)
     codes = await two_factor.issue_recovery_codes(db, user_id)
+    await audit.record(db, user_id, AuditEventType.TWO_FACTOR_ENABLED)
     await db.commit()
     return RecoveryCodes(recovery_codes=codes)
 
@@ -89,6 +91,7 @@ async def disable(data: TwoFactorDisable, user: SessionUser, db: DbSession):
         await db.rollback()
         raise HTTPException(_UNPROCESSABLE, _WRONG_CODE)
     await two_factor.disable(db, user_id)
+    await audit.record(db, user_id, AuditEventType.TWO_FACTOR_DISABLED)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -101,5 +104,6 @@ async def new_recovery_codes(data: RecoveryCodesRequest, user: SessionUser, db: 
     user_id = user.id
     await check_current_password(db, user, data.password)
     codes = await two_factor.issue_recovery_codes(db, user_id)
+    await audit.record(db, user_id, AuditEventType.RECOVERY_CODES_RENEWED)
     await db.commit()
     return RecoveryCodes(recovery_codes=codes)
