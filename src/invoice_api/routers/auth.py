@@ -1,9 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
@@ -17,6 +17,7 @@ from invoice_api.dependencies import (
 )
 from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauthorized
 from invoice_api.models import ApiKey, AuditEventType, TokenPurpose, User
+from invoice_api.schemas.message import Message
 from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import (
     PASSWORD_IS_EMAIL_DETAIL,
@@ -77,7 +78,7 @@ _INVALID_SECOND_FACTOR = Problem(ErrorCode.SECOND_FACTOR_INVALID, "Invalid two-f
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-def _now_if_unset():
+def _now_if_unset() -> ColumnElement[datetime]:
     """SQL that keeps an existing verification date and otherwise sets it to now."""
     return func.coalesce(User.email_verified_at, func.now())
 
@@ -189,7 +190,7 @@ async def _send_verification(
 )
 async def register(
     data: UserCreate, db: DbSession, ip: ClientIp, mailer: MailerDep, tasks: BackgroundTasks
-):
+) -> User:
     # Counted before creating the user and committed on its own, so an attempt
     # that is rejected (say, an email already taken) still counts.
     await reserve_or_429(
@@ -241,7 +242,6 @@ async def _lockout_notice(
 
 @router.post(
     "/login",
-    response_model=Token,
     responses={429: {"description": "Too many failed attempts"}},
 )
 async def login(
@@ -254,7 +254,7 @@ async def login(
         str | None,
         Form(max_length=20, description="Two-factor code, if the account has one"),
     ] = None,
-):
+) -> Token:
     email = form.username.strip().lower()
     # Failures are counted per IP+email and per IP. Counting by email alone would
     # let anyone lock somebody else out by failing on purpose with their email.
@@ -320,23 +320,22 @@ async def login(
     return token
 
 
-@router.post("/refresh", response_model=Token)
-async def refresh(user: SessionUser, claims: SessionClaims):
+@router.post("/refresh")
+async def refresh(user: SessionUser, claims: SessionClaims) -> Token:
     """A fresh token for a signed-in user, so an active session does not end abruptly. The
     session still ends some hours after the sign-in, however often it is renewed."""
     return token_for(user.id, user.token_version, claims.session)
 
 
 @router.post("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
-async def sign_out(user: SessionUser, claims: SessionClaims, db: DbSession):
+async def sign_out(user: SessionUser, claims: SessionClaims, db: DbSession) -> None:
     """End this session: its tokens stop working. The other ones go on (see `/logout`)."""
     await sessions.end(db, claims.session)
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(user: SessionUser, db: DbSession):
+async def logout(user: SessionUser, db: DbSession) -> None:
     """End every session of this account, for somebody who fears that one is not theirs:
     the tokens issued so far stop working and the webhooks are switched off."""
     await db.execute(
@@ -345,17 +344,15 @@ async def logout(user: SessionUser, db: DbSession):
     await webhooks.disable_all(db, user.id)
     await audit.record(db, user.id, AuditEventType.SESSIONS_ENDED)
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
     "/change-password",
-    response_model=Token,
     responses={422: {"description": "Wrong current password, or a leaked new one"}},
 )
 async def change_password(
     data: PasswordChange, user: SessionUser, claims: SessionClaims, db: DbSession
-):
+) -> Token:
     """Sets a new password, ends every other session and switches the webhooks off: the
     owner enables again the ones they recognise. The answer carries a token for this
     session, so the caller stays signed in."""
@@ -392,7 +389,7 @@ async def forgot_password(
     ip: ClientIp,
     mailer: MailerDep,
     tasks: BackgroundTasks,
-):
+) -> Message:
     """Always answers 202, whether the address has an account or not, so it cannot be used
     to find out who is registered."""
     await reserve_or_429(
@@ -416,7 +413,7 @@ async def forgot_password(
         )
         await db.commit()
         tasks.add_task(mailer.send, password_reset_email(data.email, secret))
-    return {"detail": "If the address has an account, an email is on its way"}
+    return Message(detail="If the address has an account, an email is on its way")
 
 
 @router.post(
@@ -427,7 +424,7 @@ async def forgot_password(
         429: {"description": "Too many invalid links from this IP"},
     },
 )
-async def reset_password(data: ResetPassword, db: DbSession, ip: ClientIp):
+async def reset_password(data: ResetPassword, db: DbSession, ip: ClientIp) -> None:
     """Sets a new password with the link of an email, and closes every other way in:
     sessions, API keys and webhooks. If the address had never been verified, two-factor
     sign-in is turned off too, because whoever turned it on had not proven it was theirs."""
@@ -481,7 +478,6 @@ async def reset_password(data: ResetPassword, db: DbSession, ip: ClientIp):
     await devices.forget_all(db, user_id)
     await audit.record(db, user_id, AuditEventType.PASSWORD_RESET)
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
@@ -489,7 +485,7 @@ async def reset_password(data: ResetPassword, db: DbSession, ip: ClientIp):
     status_code=status.HTTP_204_NO_CONTENT,
     responses={422: {"description": "The link is invalid or expired"}},
 )
-async def verify_email(data: EmailToken, db: DbSession):
+async def verify_email(data: EmailToken, db: DbSession) -> None:
     user_id = await one_time_tokens.consume(db, data.token, TokenPurpose.VERIFY_EMAIL)
     if user_id is None:
         await db.rollback()
@@ -498,7 +494,6 @@ async def verify_email(data: EmailToken, db: DbSession):
         update(User).where(User.id == user_id).values(email_verified_at=_now_if_unset())
     )
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
@@ -508,9 +503,9 @@ async def verify_email(data: EmailToken, db: DbSession):
 )
 async def resend_verification(
     user: SessionUser, db: DbSession, mailer: MailerDep, tasks: BackgroundTasks
-):
+) -> Message:
     if user.email_verified:
-        return {"detail": "Your email address is already verified"}
+        return Message(detail="Your email address is already verified")
     user_id, email = user.id, user.email
     await reserve_or_429(
         db,
@@ -522,4 +517,4 @@ async def resend_verification(
         ),
     )
     await _send_verification(db, mailer, tasks, user_id, email)
-    return {"detail": "A new email is on its way"}
+    return Message(detail="A new email is on its way")

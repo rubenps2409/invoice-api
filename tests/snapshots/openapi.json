@@ -1246,6 +1246,20 @@
         "title": "InvoiceUpdate",
         "type": "object"
       },
+      "Message": {
+        "description": "The answer of a request that only has something to say to the caller.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "Message",
+        "type": "object"
+      },
       "MonthTotal": {
         "properties": {
           "count": {
@@ -2521,7 +2535,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
               }
             },
             "description": "Successful Response"
@@ -2708,7 +2724,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
               }
             },
             "description": "Successful Response"

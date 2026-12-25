@@ -4,6 +4,17 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### FastAPI up to date (2026-12-25)
+- FastAPI 0.143 → 0.168.4, Starlette 1.11, Uvicorn 0.58, Pydantic 2.14.4, SQLAlchemy 2.1.10, psycopg
+  3.3.10, pwdlib 0.4. The deprecation warnings of the test suite are gone.
+- Every endpoint says what it returns. The type is also the documented schema, except where the
+  function returns a database row: there `response_model` still chooses what goes out.
+- `POST /auth/forgot-password` and `POST /auth/resend-verification` document their answer (`Message`);
+  the answer itself does not change.
+- The server's own requests (webhooks, breached passwords) and the tests use `httpx2` instead of
+  `httpx`. It trusts the certificates of the operating system.
+- Ruff also checks FastAPI and async mistakes (`FAST`, `ASYNC`) and missing return types in `src`.
+
 ### The look of the page (2026-12-25)
 - The sign-in screen shows what the service does: the text of a synthetic invoice and the slip that
   comes out of it, drawn by the same module as a real result (`slip.js`). A test puts the example

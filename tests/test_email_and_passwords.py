@@ -4,7 +4,7 @@ import hashlib
 import logging
 from unittest.mock import MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 from pydantic import SecretStr
 
@@ -194,7 +194,7 @@ async def test_a_common_password_is_refused_even_with_the_remote_check_off(
 
 async def test_a_common_password_is_refused_when_the_service_is_down(check_on, monkeypatch):
     async def down(prefix):
-        raise httpx.ConnectError("no network")
+        raise httpx2.ConnectError("no network")
 
     monkeypatch.setattr(passwords, "_fetch_range", down)
 

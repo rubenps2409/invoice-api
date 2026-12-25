@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 
 from invoice_api.config import Environment, settings
 from invoice_api.main import create_app

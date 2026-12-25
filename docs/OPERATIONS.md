@@ -33,6 +33,9 @@ has its default and its reason in `src/invoice_api/config.py`; `.env.example` is
 | Is the page trying to load something it should not? | `invoice_api_csp_violations_total` |
 | What does the model cost? | the `llm_calls` table: one row per attempt, failed ones too |
 
+Leave `FASTAPI_OTEL_AUTO_CONFIGURE` unset: FastAPI's traces carry the query string of each request
+(what somebody searched for, a supplier's name), which the request log leaves out on purpose.
+
 ```sql
 -- Spending and failures by day (UTC)
 SELECT date_trunc('day', created_at) AS day, outcome, count(*), sum(cost_usd)

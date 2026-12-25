@@ -1,8 +1,9 @@
 import math
+from collections.abc import Sequence
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, status
 from sqlalchemy import func, select, update
 
 from invoice_api.config import settings
@@ -33,7 +34,6 @@ def _host_of(url: str) -> str:
 
 @router.post(
     "",
-    response_model=WebhookCreated,
     status_code=status.HTTP_201_CREATED,
     responses={
         409: {"description": "The user already has the maximum number of webhooks"},
@@ -46,7 +46,7 @@ def _host_of(url: str) -> str:
 )
 async def create_webhook(
     data: WebhookCreate, user: SessionUser, db: DbSession, sender: SenderDep
-):
+) -> WebhookCreated:
     """Register an address to be called (POST, JSON) when an invoice is created, updated or
     deleted. Each call is signed: `X-Webhook-Signature: t=<unix time>,v1=<hex>`, where the
     hex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once. It is a
@@ -81,7 +81,7 @@ async def create_webhook(
 
 
 @router.get("", response_model=list[WebhookRead])
-async def list_webhooks(user: SessionUser, db: DbSession):
+async def list_webhooks(user: SessionUser, db: DbSession) -> Sequence[Webhook]:
     rows = await db.scalars(
         select(Webhook).where(Webhook.user_id == user.id).order_by(Webhook.id)
     )
@@ -89,16 +89,15 @@ async def list_webhooks(user: SessionUser, db: DbSession):
 
 
 @router.delete("/{webhook_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
+async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession) -> None:
     row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
     await db.delete(row)
     await audit.record(db, user.id, AuditEventType.WEBHOOK_DELETED, _host_of(row.url))
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{webhook_id}/enable", response_model=WebhookRead)
-async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
+async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession) -> Webhook:
     """Switch a webhook back on after it was disabled for failing too often."""
     row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
     await db.execute(
@@ -113,12 +112,11 @@ async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
 
 @router.post(
     "/{webhook_id}/test",
-    response_model=WebhookTest,
     responses={429: {"description": "Too many deliveries of this user are waiting"}},
 )
 async def test_webhook(
     webhook_id: IdPath, user: SessionUser, db: DbSession, sender: SenderDep
-):
+) -> WebhookTest:
     """Send a `ping` now, once, and say how the address answered. The webhook's failure
     count is not touched."""
     row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)

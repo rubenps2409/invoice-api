@@ -75,7 +75,7 @@ async def in_line(requests: int) -> None:
     A pause is no substitute: on a busy machine the next request would start before this one
     is done with the database session they share in the tests, and both would hang."""
     async with asyncio.timeout(10):
-        while sum(users for _, users in single_flight._slots._keys.values()) < requests:
+        while sum(users for _, users in single_flight._slots._keys.values()) < requests:  # noqa: ASYNC110
             await asyncio.sleep(0.005)
 
 

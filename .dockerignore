@@ -9,6 +9,7 @@
 .gitignore
 .vscode
 .claude
+.agents
 
 # Python caches and environments
 .venv

@@ -57,7 +57,7 @@ def configure_logging(environment: Environment, level: str) -> None:
                 "uvicorn.access": {"handlers": [], "propagate": False},
                 # It writes every address it calls: a webhook's often carries a secret, and
                 # the breached-password check puts part of a hash in it.
-                "httpx": {"level": "WARNING"},
+                "httpx2": {"level": "WARNING"},
             },
         }
     )

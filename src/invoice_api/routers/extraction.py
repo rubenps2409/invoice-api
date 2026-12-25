@@ -203,7 +203,7 @@ async def _extract_and_store(
     given: _Input,
     source_hash: str,
     notify: Notifier,
-):
+) -> Invoice:
     """The part that text and files share: the user's categories, the model call inside
     a slot, the usage record, and the stored invoice."""
     # Refused now rather than after paying for the call.
@@ -268,7 +268,7 @@ async def extract_invoice(
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
     notify: NotifierDep,
-):
+) -> Invoice:
     """Extract an invoice from raw text and store it as a pending invoice.
 
     Sending the same text again returns the invoice it already produced (200, with the
@@ -285,7 +285,7 @@ async def _extract_text(
     extractor: InvoiceExtractor,
     in_flight: InFlightLimit,
     notify: Notifier,
-):
+) -> Invoice:
     source_hash = text_hash(text)
     async with _one_at_a_time(db, user_id, source_hash):
         if (previous := await _replay(db, user_id, source_hash, response)) is not None:
@@ -304,7 +304,6 @@ async def _extract_text(
 
 @router.post(
     "/extract-batch",
-    response_model=BatchExtractionResult,
     responses={422: {"description": "Invalid input (too many texts, empty or too long text)"}},
 )
 async def extract_batch(
@@ -314,7 +313,7 @@ async def extract_batch(
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
     notify: NotifierDep,
-):
+) -> BatchExtractionResult:
     """Extract several texts, one after another. The answer is always 200 with one
     result per text, in order, each carrying the status its own request would have had
     (201 created, 200 replayed, 409, 422, 429...). One failure does not stop the others."""
@@ -435,7 +434,7 @@ async def extract_invoice_from_file(
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
     notify: NotifierDep,
-):
+) -> Invoice:
     """Extract an invoice from an uploaded PDF and store it as a pending invoice.
 
     The file is read in memory and discarded. A PDF with a text layer is read as text

@@ -84,7 +84,7 @@ _PAGE_HEADERS = {
 
 
 class _StaticFiles(StaticFiles):
-    def file_response(self, *args, **kwargs):
+    def file_response(self, *args, **kwargs) -> Response:
         response = super().file_response(*args, **kwargs)
         response.headers.update(_PAGE_HEADERS)
         return response
@@ -97,7 +97,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     await engine.dispose()
 
 
-async def extraction_not_configured(request: Request, exc: ExtractionNotConfigured):
+async def extraction_not_configured(
+    request: Request, exc: ExtractionNotConfigured
+) -> Response:
     problem = Problem(
         ErrorCode.EXTRACTION_NOT_CONFIGURED, "Invoice extraction is not available"
     )

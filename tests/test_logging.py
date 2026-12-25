@@ -4,9 +4,9 @@ import json
 import logging
 import sys
 
-import httpx
+import httpx2
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx2 import ASGITransport, AsyncClient
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
@@ -190,13 +190,13 @@ async def test_an_unsafe_request_id_is_replaced(http, value):
 
 
 async def test_the_addresses_the_server_calls_are_not_logged(restore_logging, caplog):
-    """httpx logs each one at INFO, and a webhook's often carries a secret."""
+    """httpx2 logs each one at INFO, and a webhook's often carries a secret."""
     configure_logging(Environment.DEVELOPMENT, "INFO")
-    transport = httpx.MockTransport(lambda request: httpx.Response(200))
-    async with httpx.AsyncClient(transport=transport) as http_client:
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200))
+    async with httpx2.AsyncClient(transport=transport) as http_client:
         await http_client.post("https://hooks.example.com/services/secret-token")
 
-    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("httpx2").isEnabledFor(logging.INFO)
     assert "secret-token" not in caplog.text
 
 

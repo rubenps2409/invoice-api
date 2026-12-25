@@ -22,23 +22,27 @@ from invoice_api.services.invoice_queries import SortField, SortOrder
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 
-@router.get("/tags", response_model=list[TagCount])
-async def list_tags(db: DbSession, user_id: CurrentUserId):
+@router.get("/tags")
+async def list_tags(db: DbSession, user_id: CurrentUserId) -> list[TagCount]:
     """Every tag the user has used, with how many invoices carry it."""
     rows = await invoice_queries.tag_counts(db, user_id, LIST_MAX_ROWS)
     return [TagCount(tag=tag, count=count) for tag, count in rows]
 
 
-@router.get("/duplicates", response_model=list[DuplicateCandidates])
-async def list_possible_duplicates(db: DbSession, user_id: CurrentUserId):
+@router.get("/duplicates")
+async def list_possible_duplicates(
+    db: DbSession, user_id: CurrentUserId
+) -> list[DuplicateCandidates]:
     """Pairs of invoices with the same supplier, currency and total, issued within 7 days of
     each other under different numbers. Cancelled invoices are ignored. At most 100 pairs."""
     pairs = await find_pairs(db, user_id)
     return [DuplicateCandidates(first=a, second=b) for a, b in pairs]
 
 
-@router.get("/summary", response_model=InvoiceSummary)
-async def summarize_invoices(db: DbSession, user_id: CurrentUserId, filters: Filters):
+@router.get("/summary")
+async def summarize_invoices(
+    db: DbSession, user_id: CurrentUserId, filters: Filters
+) -> InvoiceSummary:
     """Totals per currency (never mixed), per category and per month of issue."""
     return await invoice_queries.summarize(db, user_id, filters)
 
@@ -129,7 +133,7 @@ async def export_invoices_csv(
     filters: Filters,
     sort: Sort = SortField.ISSUE_DATE,
     order: Order = SortOrder.DESC,
-):
+) -> Response:
     """The matching invoices as a CSV file (at most 10 000 rows), for a spreadsheet."""
     rows = await invoice_queries.export_rows(db, user_id, filters, sort, order)
     content = await asyncio.to_thread(_as_csv, rows)
@@ -143,7 +147,7 @@ async def export_invoices_json(
     filters: Filters,
     sort: Sort = SortField.ISSUE_DATE,
     order: Order = SortOrder.DESC,
-):
+) -> Response:
     """The matching invoices as a JSON file (at most 10 000), amounts as exact strings."""
     rows = await invoice_queries.export_rows(db, user_id, filters, sort, order)
     content = await asyncio.to_thread(_as_json, rows)

@@ -3,7 +3,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from invoice_api.config import settings
@@ -17,7 +17,7 @@ from invoice_api.errors import (
     ErrorCode,
     Problem,
 )
-from invoice_api.models import InvoiceTrash
+from invoice_api.models import Invoice, InvoiceTrash
 from invoice_api.ownership import get_owned
 from invoice_api.schemas.invoice import InvoiceRead, TrashedInvoice
 from invoice_api.services.trash import SupplierGone, purge_expired, restore
@@ -45,8 +45,8 @@ async def _get_owned_trash(db: DbSession, trash_id: int, user_id: int) -> Invoic
     return await get_owned(db, InvoiceTrash, trash_id, user_id, "Deleted invoice not found")
 
 
-@router.get("", response_model=list[TrashedInvoice])
-async def list_trash(db: DbSession, user_id: CurrentUserId):
+@router.get("")
+async def list_trash(db: DbSession, user_id: CurrentUserId) -> list[TrashedInvoice]:
     """Deleted invoices that can still be restored, most recently deleted first."""
     await purge_expired(db, user_id)
     await db.commit()
@@ -70,7 +70,7 @@ async def list_trash(db: DbSession, user_id: CurrentUserId):
 )
 async def restore_invoice(
     trash_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
-):
+) -> Invoice:
     item = await _get_owned_trash(db, trash_id, user_id)
     try:
         invoice = await restore(db, user_id, item)
@@ -85,9 +85,8 @@ async def restore_invoice(
 
 
 @router.delete("/{trash_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_from_trash(trash_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def delete_from_trash(trash_id: IdPath, db: DbSession, user_id: CurrentUserId) -> None:
     """Forget a deleted invoice for good."""
     item = await _get_owned_trash(db, trash_id, user_id)
     await db.delete(item)
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

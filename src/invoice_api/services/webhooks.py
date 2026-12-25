@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 from fastapi import BackgroundTasks
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,7 +106,9 @@ _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
 
 
-def _embedded_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address):
+def _embedded_ipv4(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> ipaddress.IPv4Address | None:
     """The IPv4 address an IPv6 one carries (mapped, NAT64 or compatible), which is where
     a packet may really end up."""
     if not isinstance(ip, ipaddress.IPv6Address):
@@ -159,7 +161,7 @@ class HttpSender:
         # The connection goes to the address that was checked; the name is still what the
         # certificate is checked against and what the server is told.
         request_headers = {**headers, "Host": parts.netloc.rpartition("@")[2]}
-        async with httpx.AsyncClient(
+        async with httpx2.AsyncClient(
             timeout=settings.WEBHOOK_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False
         ) as client:
             request = client.build_request(
@@ -268,7 +270,7 @@ async def _deliver(
         try:
             async with _IN_FLIGHT, asyncio.timeout(settings.WEBHOOK_TIMEOUT_SECONDS):
                 status_code = await _attempt(sender, target, event, body)
-        except (UnsafeUrl, httpx.HTTPError, OSError) as exc:
+        except (UnsafeUrl, httpx2.HTTPError, OSError) as exc:
             status_code = None
             logger.info(
                 "webhook %s attempt %s failed: %s", target.id, attempt + 1, type(exc).__name__

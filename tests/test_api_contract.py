@@ -85,7 +85,7 @@ def test_the_api_describes_itself(schema):
 
 
 async def test_an_unexpected_error_is_a_json_500_without_details():
-    from httpx import ASGITransport, AsyncClient
+    from httpx2 import ASGITransport, AsyncClient
 
     app = create_app(Environment.DEVELOPMENT)
 

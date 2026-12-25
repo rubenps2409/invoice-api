@@ -12,8 +12,8 @@ from invoice_api.services.usage_limits import usage_today
 router = APIRouter(prefix="/usage", tags=["usage"])
 
 
-@router.get("", response_model=UsageRead)
-async def read_usage(db: DbSession, user_id: CurrentUserId):
+@router.get("")
+async def read_usage(db: DbSession, user_id: CurrentUserId) -> UsageRead:
     """How much of today's extraction budget the user has used."""
     usage = await usage_today(db, user_id)
     budget = settings.USER_DAILY_BUDGET_USD
@@ -27,8 +27,8 @@ async def read_usage(db: DbSession, user_id: CurrentUserId):
     )
 
 
-@router.get("/quality", response_model=QualityRead)
-async def read_quality(db: DbSession, user_id: CurrentUserId):
+@router.get("/quality")
+async def read_quality(db: DbSession, user_id: CurrentUserId) -> QualityRead:
     """How the user's extractions fared: what needed review, and what had to be fixed.
 
     The fields that are corrected most often show where the model is weakest.

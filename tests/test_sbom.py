@@ -74,6 +74,6 @@ def test_the_real_lock_produces_a_bom_without_dev_tools():
 
     names = {c["name"] for c in bom["components"]}
     assert bom["bomFormat"] == "CycloneDX" and bom["specVersion"] == "1.6"
-    assert {"fastapi", "sqlalchemy", "anthropic", "httpx"} <= names
+    assert {"fastapi", "sqlalchemy", "anthropic", "httpx2"} <= names
     assert not names & {"pytest", "ruff", "hypothesis", "ty"}
     json.dumps(bom)  # serialisable

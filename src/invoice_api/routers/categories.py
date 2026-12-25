@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Response, status
 
 from invoice_api.constants import DEFAULT_PAGE_SIZE, NEXT_CURSOR_HEADER
@@ -17,7 +19,9 @@ _IN_USE = Problem(ErrorCode.IN_USE, "Category is used by invoices and cannot be 
 
 
 @router.post("", response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
-async def create_category(data: CategoryCreate, db: DbSession, user_id: CurrentUserId):
+async def create_category(
+    data: CategoryCreate, db: DbSession, user_id: CurrentUserId
+) -> Category:
     await ensure_room_for_category(db, user_id)
     category = Category(**data.model_dump(), user_id=user_id)
     db.add(category)
@@ -37,7 +41,7 @@ async def list_categories(
     skip: Skip = 0,
     limit: Limit = DEFAULT_PAGE_SIZE,
     after: AfterId = None,
-):
+) -> Sequence[Category]:
     rows = await list_owned(db, Category, user_id, skip=skip, limit=limit, after=after)
     if len(rows) == limit:
         response.headers[NEXT_CURSOR_HEADER] = str(rows[-1].id)
@@ -45,14 +49,14 @@ async def list_categories(
 
 
 @router.get("/{category_id}", response_model=CategoryRead)
-async def get_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def get_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId) -> Category:
     return await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
 
 
 @router.put("/{category_id}", response_model=CategoryRead)
 async def update_category(
     category_id: IdPath, data: CategoryUpdate, db: DbSession, user_id: CurrentUserId
-):
+) -> Category:
     category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
     category.name = data.name
     await commit_or_conflict(db, unique=_DUPLICATE)
@@ -60,8 +64,7 @@ async def update_category(
 
 
 @router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def delete_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId) -> None:
     category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
     await db.delete(category)
     await commit_or_conflict(db, unique=_IN_USE, foreign_key=_IN_USE)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

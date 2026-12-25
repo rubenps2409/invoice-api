@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.dependencies import DbSession, SessionClaims, SessionUser, lock_account
@@ -38,8 +38,8 @@ async def _lock_for_setup(db: AsyncSession, user: User) -> None:
         raise ApiError(status.HTTP_409_CONFLICT, _ALREADY_ENABLED)
 
 
-@router.get("", response_model=TwoFactorStatus)
-async def two_factor_status(user: SessionUser, db: DbSession):
+@router.get("")
+async def two_factor_status(user: SessionUser, db: DbSession) -> TwoFactorStatus:
     enabled = user.totp_enabled_at is not None
     return TwoFactorStatus(
         enabled=enabled,
@@ -51,10 +51,9 @@ async def two_factor_status(user: SessionUser, db: DbSession):
 
 @router.post(
     "/setup",
-    response_model=TwoFactorSetup,
     responses={409: {"description": "Two-factor authentication is already enabled"}},
 )
-async def setup(user: SessionUser, db: DbSession):
+async def setup(user: SessionUser, db: DbSession) -> TwoFactorSetup:
     """Start enabling the second factor: returns the secret for an authenticator app. It
     only counts once a code from the app is confirmed with `/enable`. Calling this again
     before that replaces the secret."""
@@ -69,7 +68,6 @@ async def setup(user: SessionUser, db: DbSession):
 
 @router.post(
     "/enable",
-    response_model=TwoFactorEnabled,
     responses={
         409: {"description": "Already enabled"},
         422: {"description": "No setup in progress, or the password or code is wrong"},
@@ -77,7 +75,7 @@ async def setup(user: SessionUser, db: DbSession):
 )
 async def enable(
     data: TwoFactorEnable, user: SessionUser, claims: SessionClaims, db: DbSession
-):
+) -> TwoFactorEnabled:
     """Confirm the app works by sending a code from it. Returns the recovery codes, once.
     Needs the password, so a stolen session alone cannot lock the owner out. Every other
     session ends, as they were opened without a code; the answer carries a token for this
@@ -101,7 +99,7 @@ async def enable(
     status_code=status.HTTP_204_NO_CONTENT,
     responses={422: {"description": "Wrong password or code"}},
 )
-async def disable(data: TwoFactorDisable, user: SessionUser, db: DbSession):
+async def disable(data: TwoFactorDisable, user: SessionUser, db: DbSession) -> None:
     """Turn the second factor off. Needs the password and a current code (or a recovery
     code), so a stolen session alone cannot remove it."""
     if user.totp_enabled_at is None:
@@ -112,15 +110,15 @@ async def disable(data: TwoFactorDisable, user: SessionUser, db: DbSession):
     await two_factor.disable(db, user_id)
     await audit.record(db, user_id, AuditEventType.TWO_FACTOR_DISABLED)
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
     "/recovery-codes",
-    response_model=RecoveryCodes,
     responses={422: {"description": "Wrong password or code"}},
 )
-async def new_recovery_codes(data: RecoveryCodesRequest, user: SessionUser, db: DbSession):
+async def new_recovery_codes(
+    data: RecoveryCodesRequest, user: SessionUser, db: DbSession
+) -> RecoveryCodes:
     """A new set of recovery codes: the old ones stop working. Needs a current code (or a
     recovery code) too, or the password alone would be enough to get a second factor."""
     if user.totp_enabled_at is None:

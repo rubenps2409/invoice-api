@@ -12,7 +12,18 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-from sqlalchemy import Row, Select, and_, false, func, not_, or_, select, tuple_
+from sqlalchemy import (
+    Row,
+    Select,
+    UnaryExpression,
+    and_,
+    false,
+    func,
+    not_,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.db_helpers import read_in_parts
@@ -129,7 +140,9 @@ def encode_cursor(sort: SortField, order: SortOrder, invoice: Invoice) -> str:
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
-def decode_cursor(cursor: str, sort: SortField, order: SortOrder):
+def decode_cursor(
+    cursor: str, sort: SortField, order: SortOrder
+) -> tuple[date | datetime | Decimal | str, int]:
     """(value, id) of the last row of the previous page."""
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
@@ -141,7 +154,7 @@ def decode_cursor(cursor: str, sort: SortField, order: SortOrder):
         raise InvalidCursor from None
 
 
-def _ordering(sort: SortField, order: SortOrder):
+def _ordering(sort: SortField, order: SortOrder) -> list[UnaryExpression]:
     # id as tie-breaker keeps the order deterministic, so pagination is stable.
     columns = (_COLUMNS[sort], Invoice.id)
     return [c.asc() if order is SortOrder.ASC else c.desc() for c in columns]

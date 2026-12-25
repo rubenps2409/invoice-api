@@ -11,10 +11,9 @@ router = APIRouter(prefix="/health", tags=["health"])
 
 @router.get(
     "",
-    response_model=HealthRead,
     responses={503: {"description": "The database does not answer"}},
 )
-async def read_health(db: DbSession):
+async def read_health(db: DbSession) -> HealthRead:
     """Liveness plus database reachability. Public, and it never calls the model."""
     try:
         await db.execute(text("SELECT 1"))
@@ -26,17 +25,16 @@ async def read_health(db: DbSession):
     return HealthRead(status="ok")
 
 
-@router.get("/live", response_model=HealthRead)
-async def read_liveness():
+@router.get("/live")
+async def read_liveness() -> HealthRead:
     """The process is up. No database: a restart cannot fix a database outage."""
     return HealthRead(status="ok")
 
 
 @router.get(
     "/ready",
-    response_model=HealthRead,
     responses={503: {"description": "The database does not answer"}},
 )
-async def read_readiness(db: DbSession):
+async def read_readiness(db: DbSession) -> HealthRead:
     """Ready for traffic: the same check as /api/health, under the name probes expect."""
     return await read_health(db)

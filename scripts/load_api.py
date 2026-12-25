@@ -17,13 +17,13 @@ from collections import Counter
 from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
-import httpx
+import httpx2
 
 PASSWORD = f"load-{uuid.uuid4()}"
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 
 
-async def _prepare(client: httpx.AsyncClient, invoices: int) -> int:
+async def _prepare(client: httpx2.AsyncClient, invoices: int) -> int:
     email = f"load-{uuid.uuid4().hex[:10]}@example.com"
     account = {"email": email, "password": PASSWORD}
     (await client.post("/auth/register", json=account)).raise_for_status()
@@ -38,7 +38,7 @@ async def _prepare(client: httpx.AsyncClient, invoices: int) -> int:
     return supplier
 
 
-async def _store(client: httpx.AsyncClient, supplier: int, n: int | str) -> httpx.Response:
+async def _store(client: httpx2.AsyncClient, supplier: int, n: int | str) -> httpx2.Response:
     body = {
         "number": f"L-{n}",
         "supplier_id": supplier,
@@ -51,7 +51,7 @@ async def _store(client: httpx.AsyncClient, supplier: int, n: int | str) -> http
 
 
 async def _measure(
-    name: str, send: Callable[[], Awaitable[httpx.Response]], clients: int, seconds: float
+    name: str, send: Callable[[], Awaitable[httpx2.Response]], clients: int, seconds: float
 ) -> None:
     latencies: list[float] = []
     statuses: Counter[int] = Counter()
@@ -74,13 +74,13 @@ async def _measure(
 async def main(url: str, clients: int, seconds: float, invoices: int) -> None:
     if urlsplit(url).hostname not in LOCAL:
         raise SystemExit("Refusing to flood a server that is not on this machine.")
-    limits = httpx.Limits(max_connections=clients)
-    async with httpx.AsyncClient(
+    limits = httpx2.Limits(max_connections=clients)
+    async with httpx2.AsyncClient(
         base_url=f"{url.rstrip('/')}/api/v1", limits=limits, timeout=30
     ) as client:
         supplier = await _prepare(client, invoices)
         print(f"{clients} connections, {seconds:g} s each, {invoices} invoices stored")
-        cases: dict[str, Callable[[], Awaitable[httpx.Response]]] = {
+        cases: dict[str, Callable[[], Awaitable[httpx2.Response]]] = {
             "liveness": lambda: client.get("/health/live"),
             "list (20)": lambda: client.get("/invoices"),
             "search": lambda: client.get("/invoices", params={"q": "L-4"}),

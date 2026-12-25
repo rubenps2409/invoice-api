@@ -597,7 +597,7 @@ class InvoiceExtractor:
             printed_text=None,
         )
 
-    def _system(self):
+    def _system(self) -> str | list[TextBlockParam]:
         """The system prompt; marked cacheable when caching is on (it is the same every call).
 
         The cache only applies above the model's minimum prompt size and silently does nothing

@@ -10,7 +10,7 @@ list of the most common passwords is refused either way (see common_passwords.py
 import hashlib
 import logging
 
-import httpx
+import httpx2
 
 from invoice_api.config import settings
 from invoice_api.services.common_passwords import COMMON_PASSWORDS
@@ -23,7 +23,7 @@ BREACHED_PASSWORD_DETAIL = "This password appears in a known data breach, choose
 
 
 async def _fetch_range(prefix: str) -> str:
-    async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
+    async with httpx2.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
         # Padding makes every answer about the same size, so its length says nothing.
         response = await client.get(_RANGE_URL + prefix, headers={"Add-Padding": "true"})
         response.raise_for_status()

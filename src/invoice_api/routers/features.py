@@ -6,8 +6,8 @@ from invoice_api.schemas.features import Features
 router = APIRouter(prefix="/features", tags=["features"])
 
 
-@router.get("", response_model=Features)
-async def read_features():
+@router.get("")
+async def read_features() -> Features:
     """Public: the limits and options of this deployment. No secret and nothing per user."""
     return Features(
         email_enabled=bool(settings.SMTP_HOST and settings.SMTP_FROM),

@@ -74,7 +74,7 @@ async def test_security_txt_is_only_published_when_a_contact_is_configured(clien
 
 
 async def test_security_txt_lists_the_contact(monkeypatch):
-    from httpx import ASGITransport, AsyncClient
+    from httpx2 import ASGITransport, AsyncClient
 
     from invoice_api.config import Environment
     from invoice_api.main import create_app

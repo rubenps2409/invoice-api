@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -66,7 +67,7 @@ async def _ensure_references(
 @router.post("", response_model=InvoiceRead, status_code=status.HTTP_201_CREATED)
 async def create_invoice(
     data: InvoiceCreate, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
-):
+) -> Invoice:
     await ensure_room_for_invoice(db, user_id)
     await _ensure_references(db, user_id, data.supplier_id, data.category_id)
     invoice = Invoice(**data.model_dump(), user_id=user_id)
@@ -107,7 +108,7 @@ async def list_invoices(
             description="`X-Next-Cursor` of the previous page; use instead of `skip`",
         ),
     ] = None,
-):
+) -> Sequence[Invoice]:
     """The user's invoices. `X-Total-Count` holds how many match, whatever the page.
 
     Two ways to page: `skip` (any page, but a row inserted meanwhile shifts the rest) or
@@ -133,7 +134,7 @@ async def list_invoices(
 
 
 @router.get("/{invoice_id}", response_model=InvoiceRead)
-async def get_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def get_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId) -> Invoice:
     return await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
 
 
@@ -144,7 +145,7 @@ async def update_invoice(
     db: DbSession,
     user_id: CurrentUserId,
     notify: NotifierDep,
-):
+) -> Invoice:
     invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
     changes = data.model_dump(exclude_unset=True)
     try:
@@ -170,7 +171,9 @@ async def update_invoice(
 
 
 @router.get("/{invoice_id}/history", response_model=list[InvoiceChangeRead])
-async def invoice_history(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def invoice_history(
+    invoice_id: IdPath, db: DbSession, user_id: CurrentUserId
+) -> Sequence[InvoiceChange]:
     """What was changed in the invoice by hand, oldest first (the last 500 changes)."""
     invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
     changes = await db.scalars(
@@ -185,7 +188,7 @@ async def invoice_history(invoice_id: IdPath, db: DbSession, user_id: CurrentUse
 @router.post("/{invoice_id}/review", response_model=InvoiceRead)
 async def confirm_invoice(
     invoice_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
-):
+) -> Invoice:
     """The owner looked at an extracted invoice and it is right: it no longer needs review.
     Editing a field (PATCH) clears the flag too."""
     invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
@@ -199,11 +202,10 @@ async def confirm_invoice(
 @router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_invoice(
     invoice_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
-):
+) -> None:
     """Moves the invoice to the trash, where it can be restored for a while."""
     # Locked: two simultaneous deletes must not both move the row to the trash.
     invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND, lock=True)
     await move_to_trash(db, invoice)
     await db.commit()
     await notify.invoice(DELETED, user_id, invoice)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

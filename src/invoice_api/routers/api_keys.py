@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Response, status
+from collections.abc import Sequence
+
+from fastapi import APIRouter, status
 from sqlalchemy import func, select
 
 from invoice_api.config import settings
@@ -17,7 +19,6 @@ router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
 @router.post(
     "",
-    response_model=ApiKeyCreated,
     status_code=status.HTTP_201_CREATED,
     responses={
         409: {"description": "The user already has the maximum of active keys"},
@@ -25,7 +26,9 @@ router = APIRouter(prefix="/api-keys", tags=["api-keys"])
         429: {"description": "Too many wrong passwords"},
     },
 )
-async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
+async def create_api_key(
+    data: ApiKeyCreate, user: SessionUser, db: DbSession
+) -> ApiKeyCreated:
     """Create a key for a script. The answer carries the key itself: it is not stored and
     cannot be shown again. Use it as a bearer token. A key never reaches the account or
     the keys (those need a session), and a `read` key only does GET. It outlives the session,
@@ -49,7 +52,7 @@ async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
 
 
 @router.get("", response_model=list[ApiKeyRead])
-async def list_api_keys(user: SessionUser, db: DbSession):
+async def list_api_keys(user: SessionUser, db: DbSession) -> Sequence[ApiKey]:
     """Newest first. When there are too many to list, the active ones come before."""
     listed = (
         select(ApiKey.id)
@@ -64,11 +67,10 @@ async def list_api_keys(user: SessionUser, db: DbSession):
 
 
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def revoke_api_key(key_id: IdPath, user: SessionUser, db: DbSession):
+async def revoke_api_key(key_id: IdPath, user: SessionUser, db: DbSession) -> None:
     """Revoke a key: it stops working at once. It stays in the list as revoked."""
     row = await get_owned(db, ApiKey, key_id, user.id, "API key not found")
     if row.revoked_at is None:
         row.revoked_at = func.now()
         await audit.record(db, user.id, AuditEventType.API_KEY_REVOKED, row.name)
         await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

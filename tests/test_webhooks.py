@@ -6,7 +6,7 @@ import hmac
 import json
 from contextlib import asynccontextmanager
 
-import httpx
+import httpx2
 import pytest
 from sqlalchemy import select
 
@@ -276,7 +276,7 @@ async def test_nobody_else_hears_about_my_invoices(
 async def test_a_delivery_is_tried_three_times(
     client, db, headers_a, supplier, make_invoice, sender
 ):
-    sender.statuses = [500, httpx.ConnectTimeout("slow"), 200]
+    sender.statuses = [500, httpx2.ConnectTimeout("slow"), 200]
     await hook(client, headers_a)
 
     await make_invoice(headers_a, supplier["id"])
@@ -397,18 +397,18 @@ def test_the_secret_depends_on_the_webhook_and_the_salt():
 async def test_the_real_sender_pins_the_address_and_does_not_follow_redirects(monkeypatch):
     seen = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
         seen["host"] = request.headers["host"]
         seen["sni"] = request.extensions.get("sni_hostname")
-        return httpx.Response(302, headers={"Location": "http://169.254.169.254/"})
+        return httpx2.Response(302, headers={"Location": "http://169.254.169.254/"})
 
-    real_client = httpx.AsyncClient
+    real_client = httpx2.AsyncClient
 
     def client_with_mock(**kwargs):
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+        return real_client(transport=httpx2.MockTransport(handler), **kwargs)
 
-    monkeypatch.setattr(webhooks.httpx, "AsyncClient", client_with_mock)
+    monkeypatch.setattr(webhooks.httpx2, "AsyncClient", client_with_mock)
 
     status = await HttpSender().post(
         "https://hooks.example.com:8443/x?y=1", PUBLIC_IP, {"X-A": "b"}, b"{}"
@@ -425,15 +425,15 @@ async def test_the_real_sender_pins_the_address_and_does_not_follow_redirects(mo
 async def test_an_ipv6_address_is_bracketed(monkeypatch):
     seen = {}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(200)
+        return httpx2.Response(200)
 
-    real_client = httpx.AsyncClient
+    real_client = httpx2.AsyncClient
     monkeypatch.setattr(
-        webhooks.httpx,
+        webhooks.httpx2,
         "AsyncClient",
-        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+        lambda **kw: real_client(transport=httpx2.MockTransport(handler), **kw),
     )
 
     await HttpSender().post("https://hooks.example.com/x", "2606:2800:220:1::1", {}, b"{}")

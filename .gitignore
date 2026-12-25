@@ -17,3 +17,7 @@ wheels/
 # Database backups
 backups/
 *.dump
+
+# Tools of the coding assistant: local, not part of the project
+.claude/
+.agents/

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Sequence
 
 from fastapi import APIRouter, Response, status
 from sqlalchemy import delete, select, update
@@ -23,12 +24,12 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("/me", response_model=UserRead)
-async def read_current_user(user: SessionUser):
+async def read_current_user(user: SessionUser) -> User:
     return user
 
 
 @router.get("/me/audit", response_model=list[AuditEventRead])
-async def read_audit_trail(user: SessionUser, db: DbSession):
+async def read_audit_trail(user: SessionUser, db: DbSession) -> Sequence[AuditEvent]:
     """What happened to the account that is worth a look: password changes, two-factor,
     keys, webhooks, sign-ins from a new place. Newest first, the last 200 of each kind."""
     events = await db.scalars(
@@ -63,7 +64,7 @@ def _account_document(user: User, found: dict[str, list]) -> bytes:
 
 
 @router.get("/me/export", dependencies=[OneExport])
-async def export_my_data(user: SessionUser, db: DbSession):
+async def export_my_data(user: SessionUser, db: DbSession) -> Response:
     """Everything the service holds about the user, as one JSON document (the right of
     access and of portability). Passwords and tokens are not part of it."""
     tables = {
@@ -83,7 +84,7 @@ async def export_my_data(user: SessionUser, db: DbSession):
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_account(data: PasswordConfirmation, user: SessionUser, db: DbSession):
+async def delete_account(data: PasswordConfirmation, user: SessionUser, db: DbSession) -> None:
     """Delete the account and everything in it, after the password is typed again.
 
     The model calls stay, without a user: what they cost still counts towards the daily
@@ -100,4 +101,3 @@ async def delete_account(data: PasswordConfirmation, user: SessionUser, db: DbSe
     await db.execute(update(LlmCall).where(LlmCall.user_id == user_id).values(user_id=None))
     await db.execute(delete(User).where(User.id == user_id))
     await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

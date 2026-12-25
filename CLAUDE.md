@@ -116,6 +116,10 @@ models in models, and reusable business/provider logic in services,
 following the existing structure. Avoid moving code across layers unless
 there is a clear benefit.
 
+Endpoints declare their return type. When it is the public schema, it is enough; when the function
+returns a database row, keep `response_model` too, because it is what filters the columns. A 204
+returns nothing (`-> None`).
+
 Constants and literals:
 
 -   A constant used by several modules goes in `constants.py`. A constant
@@ -145,7 +149,8 @@ libraries or upgrade versions without a concrete reason and user
 approval.
 
 Ruff is configured with a 95-character line length, Python 3.13 target,
-and lint rules `E`, `F`, `W`, `I`, `UP`, and `B`. Pytest is configured
+and lint rules `E`, `F`, `W`, `I`, `UP`, `B`, `FAST`, `ASYNC` and, in `src`, `ANN201` and
+`ANN202` (every function says what it returns). Pytest is configured
 to use `tests/` and exclude tests marked `eval` by default.
 
 Use the repository's existing `uv` commands. Typical checks are:
@@ -232,7 +237,10 @@ run.
     The request log (`middleware.py`) records only method, path, status and
     duration: never query strings, headers, bodies or client IPs. Logging is set
     up in `logging_config.py` (JSON in production); uvicorn's own access log is
-    silenced in favour of it.
+    silenced in favour of it. FastAPI's own OpenTelemetry support stays off
+    (`FASTAPI_OTEL_AUTO_CONFIGURE` unset): its spans carry query strings.
+    The body limits stay in `middleware.py`: FastAPI's `max_body_size` can answer in plain text,
+    without `{detail, code}`, the security headers or `X-Request-ID`.
 -   `ENVIRONMENT` (`development` by default, `production` in a deployment) hides
     `/docs`, `/redoc` and `/openapi.json`, switches the logs to JSON and makes
     `scripts/seed.py` refuse to run (it creates a known account with a known
@@ -324,7 +332,7 @@ against official sources before implementing them.
     isolation.
 -   Use isolated test database fixtures and dependency overrides already
     defined in `tests/conftest.py`. Tests are `async def` (pytest-asyncio in
-    `auto` mode, one event loop for the whole session) and use `httpx.AsyncClient`;
+    `auto` mode, one event loop for the whole session) and use `httpx2.AsyncClient`;
     `make_client(ip)` builds a second client with another IP. Do not share one
     `db` session between concurrent requests.
 -   `scripts/load_extraction.py` load-tests the extraction endpoint with a fake
