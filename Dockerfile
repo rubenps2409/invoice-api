@@ -28,6 +28,10 @@ FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5
 # No uv, no compilers, no tests: only what runs the API and its migrations.
 RUN useradd --system --create-home --uid 10001 app
 
+# The API runs from the venv copied below and never installs anything, so pip and setuptools
+# (with the old copies of urllib3 and msgpack they vendor) are only attack surface.
+RUN python -m pip uninstall --yes pip setuptools wheel 2>/dev/null || true
+
 WORKDIR /app
 COPY --from=build /app/.venv ./.venv
 COPY alembic.ini ./
