@@ -798,6 +798,16 @@ async def test_the_fallback_is_not_called_when_the_first_answer_is_valid():
     assert [c["model"] for c in client.calls] == ["test-model"]
 
 
+async def test_the_effort_is_sent_only_when_it_is_set():
+    client = FakeClient(reply(VALID), reply(VALID))
+
+    await make_extractor(client).extract(TEXT)
+    await make_extractor(client, effort="low").extract(TEXT)
+
+    assert "output_config" not in client.calls[0]
+    assert client.calls[1]["output_config"] == {"effort": "low"}
+
+
 # --- prompt caching ----------------------------------------------------------------------
 
 

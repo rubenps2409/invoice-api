@@ -1,3 +1,4 @@
+import asyncio
 import json
 from decimal import Decimal
 
@@ -473,3 +474,101 @@ def test_cost_statistics_skip_refusals_and_use_the_nearest_rank():
     assert stats["mean"] * 4 == stats["max"] * 3  # 1.5 and 2 units: the refusal is left out
     assert stats["p95"] == stats["max"]  # two values: the 95th percentile is the larger
     assert cost_per_invoice([]) == {}
+
+
+# --- the command line ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_run(monkeypatch, tmp_path):
+    """`runner.main` with a scripted extractor, writing to a scratch folder. The settings it
+    changes are put back afterwards."""
+    from evals import history, runner
+    from invoice_api.config import settings
+    from invoice_api.services import extraction
+
+    for name in (
+        "LLM_MODEL",
+        "LLM_EFFORT",
+        "LLM_OUTPUT_MODE",
+        "LLM_INPUT_PRICE_PER_MTOK",
+        "LLM_OUTPUT_PRICE_PER_MTOK",
+    ):
+        monkeypatch.setattr(settings, name, getattr(settings, name))
+
+    async def extractor():
+        fake = PerfectExtractor()
+        fake.model = settings.LLM_MODEL
+        return fake
+
+    entries = []
+    monkeypatch.setattr(extraction, "get_extractor", extractor)
+    monkeypatch.setattr(runner, "RESULTS_FILE", tmp_path / "latest.json")
+    monkeypatch.setattr(history, "append", entries.append)
+
+    def run(*args: str):
+        runner.main(list(args))
+        return {path.name for path in tmp_path.iterdir()}, entries
+
+    return run
+
+
+def test_a_run_with_the_default_setup_is_the_latest_one(fake_run):
+    files, entries = fake_run("--mode", "json")
+
+    assert files == {"latest.json"}
+    assert entries[0].invoice_accuracy == 1.0
+
+
+def test_another_model_is_priced_and_saved_apart(fake_run):
+    files, entries = fake_run("--model", "claude-other", "--prices", "2,10", "--effort", "low")
+
+    assert files == {"latest-claude-other-low.json"}
+    assert (entries[0].model, entries[0].effort) == ("claude-other", "low")
+    extractions = sum(case.expected is not None for case in CASES)
+    refusals = len(CASES) - extractions
+    expected = (
+        extractions * (1000 * 2 + 100 * 10) + refusals * (800 * 2 + 20 * 10)
+    ) / Decimal(1_000_000)
+    assert Decimal(entries[0].cost_usd) == expected
+
+
+def test_a_partial_run_saves_nothing(fake_run):
+    assert fake_run("--only", CASES[0].id) == (set(), [])
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--model", "claude-other"],  # its cost would be worked out with other prices
+        ["--model", "claude-other", "--prices", "2"],
+        ["--model", "claude-other", "--prices", "a,b"],
+        ["--effort", "enormous"],
+        ["--only", "not-a-case"],
+        ["--runs", "0"],
+    ],
+)
+def test_wrong_options_stop_before_calling_the_model(fake_run, args):
+    with pytest.raises(SystemExit):
+        fake_run(*args)
+
+
+async def test_the_first_case_runs_alone_and_the_order_is_kept():
+    """It writes the prompt cache the others read; the rest overlap, a few at a time."""
+    running, most, alone = 0, 0, []
+
+    class Watched(PerfectExtractor):
+        async def extract(self, text, categories):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            alone.append(running == 1)
+            await asyncio.sleep(0.001)
+            running -= 1
+            return await super().extract(text, categories)
+
+    report = await run_eval(Watched())
+
+    assert alone[0]
+    assert 1 < most <= 8
+    assert [score.case_id for score in report.scores] == [case.id for case in CASES]

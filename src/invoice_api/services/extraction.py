@@ -254,6 +254,7 @@ def _wrap(text: str, categories: Sequence[str]) -> str:
 
 
 OutputMode = Literal["json", "tool"]
+Effort = Literal["low", "medium", "high"]
 
 _TOOL_NAME = "record_invoice"
 _NULLABLE_STRING = {"type": ["string", "null"]}
@@ -532,8 +533,10 @@ class InvoiceExtractor:
         output_mode: OutputMode = "json",
         fallback_model: str | None = None,
         prompt_caching: bool = False,
+        effort: Effort | None = None,
     ):
         self._client = client
+        self._effort = effort
         self._prompt_caching = prompt_caching
         self._output_mode = output_mode
         # Used only for the retry after an invalid answer: a stronger model for the case
@@ -617,6 +620,8 @@ class InvoiceExtractor:
                 if self._output_mode == "tool"
                 else {}
             )
+            if self._effort:
+                extra["output_config"] = {"effort": self._effort}
             try:
                 # No temperature: current models reject any value but the default.
                 # Consistency comes from the prompt, the examples and validation.
@@ -764,4 +769,5 @@ async def get_extractor() -> InvoiceExtractor:
         output_mode=settings.LLM_OUTPUT_MODE,
         fallback_model=settings.LLM_FALLBACK_MODEL,
         prompt_caching=settings.LLM_PROMPT_CACHING,
+        effort=settings.LLM_EFFORT,
     )

@@ -115,6 +115,10 @@ class Settings(BaseSettings):
     # the real model: about 82% less billed input per call when calls come within 5 minutes.
     LLM_PROMPT_CACHING: bool = True
 
+    # How much the model thinks before it answers. Unset: the model's own default. Run the eval
+    # (`--effort`) before changing it.
+    LLM_EFFORT: Literal["low", "medium", "high"] | None = None
+
     # Bearer token that opens GET /api/v1/metrics. Unset: the endpoint does not exist (404).
     METRICS_TOKEN: SecretStr | None = None
 

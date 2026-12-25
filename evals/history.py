@@ -25,6 +25,7 @@ class Entry:
     invoice_accuracy: float
     field_accuracy: float
     cost_usd: str
+    effort: str | None = None  # None: the default of the model
     cases: dict[str, float] = field(default_factory=dict)  # case id -> share of runs passed
 
     def to_json(self) -> str:
@@ -78,10 +79,15 @@ def compare(old: Entry, new: Entry) -> Comparison:
     )
 
 
+def _setup(entry: Entry) -> str:
+    effort = f", effort {entry.effort}" if entry.effort else ""
+    return f"{entry.model}, {entry.mode}{effort}"
+
+
 def format_comparison(old: Entry, new: Entry) -> str:
     result = compare(old, new)
     lines = [
-        f"{old.run_at} ({old.model}, {old.mode}) -> {new.run_at} ({new.model}, {new.mode})",
+        f"{old.run_at} ({_setup(old)}) -> {new.run_at} ({_setup(new)})",
         f"Invoices fully correct: {old.invoice_accuracy:.1%} -> {new.invoice_accuracy:.1%} "
         f"({result.invoice_accuracy_change:+.1%})",
         f"Estimated cost of the run: ${old.cost_usd} -> ${new.cost_usd}",

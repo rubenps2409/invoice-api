@@ -2,6 +2,7 @@
 
     uv run python -m evals.runner            # one run
     uv run python -m evals.runner --runs 5   # repeat, to measure consistency
+    uv run python -m evals.runner --model claude-sonnet-5-6 --prices 2,10   # compare a model
 
 It calls the REAL model, so it needs ANTHROPIC_API_KEY and costs a few cents.
 Current models have no temperature setting, so two runs can differ: a single
@@ -14,7 +15,7 @@ import json
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Protocol
 
@@ -24,6 +25,10 @@ from evals.scoring import CaseScore, Summary, score_case, summarize
 from invoice_api.config import settings
 from invoice_api.services.extraction import Attempt, ExtractionError, ExtractionResult
 from invoice_api.services.llm_usage import estimate_cost_usd
+
+# Cases asked at the same time. A few, so that a run takes seconds and stays far from any
+# rate limit.
+_CONCURRENCY = 8
 
 RESULTS_FILE = Path(__file__).parent / "results" / "latest.json"
 
@@ -52,24 +57,32 @@ class EvalReport:
         return data
 
 
+async def _score(extractor: Extractor, case: EvalCase) -> CaseScore:
+    attempts: list[Attempt]
+    try:
+        result = await extractor.extract(case.text, case.categories)
+        outcome, attempts = result.invoice, result.attempts
+    except ExtractionError as exc:
+        outcome, attempts = exc, exc.attempts
+    return score_case(
+        case,
+        outcome,
+        attempts=len(attempts),
+        input_tokens=sum(a.input_tokens for a in attempts),
+        output_tokens=sum(a.output_tokens for a in attempts),
+    )
+
+
 async def run_eval(extractor: Extractor, cases: tuple[EvalCase, ...] = CASES) -> EvalReport:
-    scores: list[CaseScore] = []
-    for case in cases:
-        attempts: list[Attempt]
-        try:
-            result = await extractor.extract(case.text, case.categories)
-            outcome, attempts = result.invoice, result.attempts
-        except ExtractionError as exc:
-            outcome, attempts = exc, exc.attempts
-        scores.append(
-            score_case(
-                case,
-                outcome,
-                attempts=len(attempts),
-                input_tokens=sum(a.input_tokens for a in attempts),
-                output_tokens=sum(a.output_tokens for a in attempts),
-            )
-        )
+    slots = asyncio.Semaphore(_CONCURRENCY)
+
+    async def one(case: EvalCase) -> CaseScore:
+        async with slots:
+            return await _score(extractor, case)
+
+    # The first one alone: it writes the prompt cache that the others read.
+    scores = [await one(case) for case in cases[:1]]
+    scores += await asyncio.gather(*(one(case) for case in cases[1:]))
 
     input_tokens = sum(s.input_tokens for s in scores)
     output_tokens = sum(s.output_tokens for s in scores)
@@ -248,7 +261,6 @@ async def run_eval_repeated(
 ) -> RepeatedReport:
     if runs < 1:
         raise ValueError("runs must be at least 1")
-    # One run after the other: the eval measures the model, not its rate limits.
     return RepeatedReport([await run_eval(extractor, cases) for _ in range(runs)])
 
 
@@ -298,6 +310,7 @@ def history_entry(report: EvalReport | RepeatedReport, mode: str) -> history.Ent
         run_at=reports[0].run_at,
         model=report.model,
         mode=mode,
+        effort=settings.LLM_EFFORT,
         runs=len(reports),
         invoice_accuracy=round(mean([r.summary.invoice_accuracy for r in reports]), 4),
         field_accuracy=round(mean([r.summary.overall_field_accuracy for r in reports]), 4),
@@ -324,6 +337,16 @@ def main(argv: list[str] | None = None) -> None:
         help="how the model answers (default: LLM_OUTPUT_MODE); a non-default run is saved "
         "beside latest.json, never over it, so the two can be compared",
     )
+    parser.add_argument("--model", default=None, help="another model (default: LLM_MODEL)")
+    parser.add_argument(
+        "--prices",
+        type=_prices,
+        default=None,
+        help="its price per million tokens, input and output in USD, such as 2,10",
+    )
+    parser.add_argument(
+        "--effort", choices=("low", "medium", "high"), default=None, help="default: LLM_EFFORT"
+    )
     parser.add_argument(
         "--only",
         default=None,
@@ -333,6 +356,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
+    if args.model and not args.prices:
+        parser.error("--model needs --prices: the cost is worked out from them")
     cases = CASES
     if args.only:
         wanted = [name.strip() for name in args.only.split(",") if name.strip()]
@@ -340,20 +365,32 @@ def main(argv: list[str] | None = None) -> None:
         if unknown:
             parser.error(f"unknown case ids: {', '.join(unknown)}")
         cases = tuple(c for c in CASES if c.id in wanted)
-    asyncio.run(_run(args.runs, args.mode, cases))
+    # What differs from the default setup names the file: nothing overwrites latest.json.
+    mode = None if args.mode == "json" else args.mode
+    variant = [part for part in (args.model, args.effort, mode) if part]
+    if args.mode:
+        settings.LLM_OUTPUT_MODE = args.mode
+    if args.effort:
+        settings.LLM_EFFORT = args.effort
+    if args.model:
+        settings.LLM_MODEL = args.model
+        settings.LLM_INPUT_PRICE_PER_MTOK, settings.LLM_OUTPUT_PRICE_PER_MTOK = args.prices
+    results = RESULTS_FILE.with_name("-".join(["latest", *variant]) + ".json")
+    asyncio.run(_run(args.runs, results, cases))
+
+
+def _prices(value: str) -> tuple[Decimal, Decimal]:
+    try:
+        input_price, output_price = (Decimal(part) for part in value.split(","))
+    except (ValueError, InvalidOperation) as exc:
+        raise argparse.ArgumentTypeError("two numbers separated by a comma") from exc
+    return input_price, output_price
 
 
 async def _run(
-    runs: int, mode: str | None = None, cases: tuple[EvalCase, ...] = CASES
+    runs: int, results: Path = RESULTS_FILE, cases: tuple[EvalCase, ...] = CASES
 ) -> None:
     partial = cases is not CASES
-    if mode is not None:
-        settings.LLM_OUTPUT_MODE = mode  # ty: ignore[invalid-assignment]
-    results = (
-        RESULTS_FILE
-        if mode in (None, "json")
-        else RESULTS_FILE.with_name(f"latest-{mode}.json")
-    )
     from invoice_api.services.extraction import (
         ExtractionNotConfigured,
         close_client,
@@ -377,7 +414,7 @@ async def _run(
             print("\nPartial run: nothing saved.")
         else:
             print(f"\nSaved to {save_report(report, results)}")
-            history.append(history_entry(report, mode or settings.LLM_OUTPUT_MODE))
+            history.append(history_entry(report, settings.LLM_OUTPUT_MODE))
     finally:
         await close_client()
 
