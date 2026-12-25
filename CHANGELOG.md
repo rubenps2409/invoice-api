@@ -4,6 +4,17 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### The look of the page (2026-12-25)
+- One scale for the whole page: spacing in steps of 4 px, five text sizes and weights up to 600, kept
+  by a test. The accent marks the action or the section in use; the double rule goes under totals.
+- A status is a dot and a word; only *Overdue* and *Check* are filled. The account page no
+  longer has five filled buttons, and the tools of the invoices list are small ones.
+- Fixed: rows of the lists with broken lines and numbers cut at the hyphen, bars by category that did
+  not share a scale, cards that touched each other, the stretched *Add* button of the suppliers, the
+  privacy note in the accent colour, and on a phone the filters and the names of the suppliers.
+- Labels, hints and empty lists end without a period, in the four languages; the account page calls
+  *Email status* what was a second *Email address*.
+
 ### Security, second part (2026-12-25)
 - **API change**: `POST /api-keys` and `POST /webhooks` need the `password`. New keys expire in 90 days
   unless `expires_in_days` says otherwise (`null`: never). Existing keys and webhooks do not change.

@@ -1,4 +1,7 @@
-/* Invoice API: a quiet, ledger-like interface. System fonts only; numbers in a monospace face. */
+/* Invoice API: a quiet, ledger-like interface. System fonts only; numbers in a monospace face.
+   Spacing on a 4px grid; sizes 12, 13, 14, 16, 20 and the title; weights 400 to 600, with 600 only
+   for titles and totals. The accent marks the action or the section in use, never decoration.
+   The signature is the accountant's double rule: it goes under a total, and nowhere else. */
 
 :root {
   /* Every colour is a pair, light then dark. The system picks one; the theme menu fixes it. */
@@ -20,11 +23,8 @@
   --pending: light-dark(#85580a, #f2c262);
   --pending-bg: light-dark(#fdf0d2, #3a2c0c);
   --paid: light-dark(#14673a, #6fd39a);
-  --paid-bg: light-dark(#dcf2e4, #123123);
   --partially_paid: light-dark(#1d4fa3, #8db4f5);
-  --partially_paid-bg: light-dark(#e0eafb, #14284a);
   --cancelled: light-dark(#535b66, #a4adb9);
-  --cancelled-bg: light-dark(#e7e9ed, #262e38);
   --danger: light-dark(#b0231a, #ff9486);
   --danger-bg: light-dark(#fde8e5, #3b1814);
   --notice-bg: light-dark(#fdf0d2, #3a2c0c);
@@ -33,6 +33,9 @@
   --overdue-bg: light-dark(#fde8e8, #3a1c1c);
 
   --chart: light-dark(#00897b, #1aa896);
+
+  --control: 2.5rem;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root[data-theme="light"] {
@@ -62,20 +65,30 @@ body {
 }
 
 h1,
-h2 {
+h2,
+h3 {
+  font-weight: 600;
   line-height: 1.2;
-  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
 h1 {
-  font-size: clamp(1.5rem, 2.6vw + 0.9rem, 2rem);
+  font-size: clamp(1.5rem, 2.6vw + 0.9rem, 1.75rem);
   margin: 0 0 0.5rem;
 }
 
 h2 {
   font-size: 1.25rem;
   margin: 0;
+}
+
+h3 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+strong {
+  font-weight: 600;
 }
 
 p {
@@ -119,7 +132,7 @@ p {
 }
 
 .strong {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* ---- notice (server waking up) ---- */
@@ -130,10 +143,10 @@ p {
   z-index: 20;
   margin-left: calc(-1 * max(16px, env(safe-area-inset-left, 0px)));
   margin-right: calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
-  padding: 0.6rem max(16px, env(safe-area-inset-left, 0px));
+  padding: 0.5rem max(16px, env(safe-area-inset-left, 0px));
   background: var(--notice-bg);
   color: var(--notice-ink);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   text-align: center;
 }
 
@@ -146,9 +159,8 @@ p {
 .wordmark {
   margin: 0;
   font-family: var(--mono);
-  font-weight: 700;
-  font-size: 1.05rem;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  font-size: 1rem;
 }
 
 .wordmark span {
@@ -175,7 +187,7 @@ p {
 }
 
 .auth-card h1 {
-  font-size: 1.35rem;
+  font-size: 1.25rem;
   margin: 1rem 0 1.25rem;
 }
 
@@ -186,19 +198,20 @@ p {
   padding: 4px;
   margin-bottom: 1.25rem;
   background: var(--surface-2);
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 .seg {
   font: inherit;
-  font-weight: 600;
-  font-size: 0.92rem;
+  font-weight: 500;
+  font-size: 0.875rem;
   padding: 0.5rem;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
+  transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
 }
 
 .seg[aria-pressed="true"] {
@@ -209,7 +222,7 @@ p {
 
 .fine {
   margin: 1.25rem 0 0;
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -217,9 +230,9 @@ p {
 
 label {
   display: block;
-  margin: 0 0 0.35rem;
-  font-size: 0.88rem;
-  font-weight: 600;
+  margin: 0 0 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 
 input,
@@ -231,12 +244,16 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 0.6rem 0.75rem;
+  padding: 0.5rem 0.75rem;
 }
 
 input,
 select {
-  height: 2.75rem;
+  height: var(--control);
+}
+
+input {
+  accent-color: var(--accent);
 }
 
 input[type="checkbox"] {
@@ -262,15 +279,15 @@ form > label:not(:first-child) {
 
 textarea {
   font-family: var(--mono);
-  font-size: 0.84rem;
+  font-size: 0.8125rem;
   line-height: 1.55;
   min-height: 15rem;
   resize: vertical;
 }
 
 .hint {
-  margin: 0.4rem 0 0;
-  font-size: 0.82rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -279,13 +296,18 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
+  min-height: var(--control);
   font: inherit;
-  font-weight: 600;
-  padding: 0.6rem 1.1rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  padding: 0.25rem 1rem;
   border: 1px solid transparent;
   border-radius: 8px;
   cursor: pointer;
   text-decoration: none;
+  transition: color 0.15s var(--ease), background-color 0.15s var(--ease), border-color 0.15s var(--ease),
+  transform 0.15s var(--ease);
 }
 
 .btn.primary {
@@ -294,7 +316,7 @@ textarea {
 }
 
 .btn.ghost {
-  background: transparent;
+  background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
 }
@@ -306,16 +328,17 @@ textarea {
 .btn.danger {
   background: transparent;
   color: var(--danger);
-  border-color: var(--danger);
+  border-color: var(--line);
 }
 
 .btn.primary:hover {
-  filter: brightness(1.08);
+  background: color-mix(in oklab, var(--accent), var(--ink) 12%);
 }
 
 .btn.small {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.85rem;
+  min-height: 2rem;
+  padding: 0.125rem 0.75rem;
+  font-size: 0.8125rem;
 }
 
 .btn.block {
@@ -323,17 +346,27 @@ textarea {
   margin-top: 1.25rem;
 }
 
+.btn.danger:hover {
+  background: var(--danger-bg);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
 .btn:disabled {
-  opacity: 0.55;
+  background: var(--surface-2);
+  color: var(--muted);
+  border-color: transparent;
   cursor: not-allowed;
 }
 
 .alert,
 .info {
   margin: 1rem 0 0;
-  padding: 0.7rem 0.85rem;
+  padding: 0.75rem 0.75rem;
   border-radius: 8px;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 
 .alert {
@@ -363,7 +396,7 @@ textarea {
 }
 
 .bar {
-  max-width: 1040px;
+  max-width: 1080px;
   margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -380,8 +413,8 @@ textarea {
   display: grid;
   grid-template-columns: auto auto;
   align-items: center;
-  gap: 0 0.6rem;
-  font-size: 0.8rem;
+  gap: 0 0.5rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -394,9 +427,9 @@ textarea {
 .meter {
   grid-column: 1 / -1;
   height: 4px;
-  margin-top: 0.3rem;
-  background: var(--surface-2);
-  border-radius: 99px;
+  margin-top: 0.25rem;
+  background: var(--line);
+  border-radius: 2px;
   overflow: hidden;
 }
 
@@ -405,7 +438,6 @@ textarea {
   height: 100%;
   width: 0;
   background: var(--accent);
-  border-radius: 99px;
 }
 
 .meter.high .meter-fill {
@@ -420,7 +452,7 @@ textarea {
 }
 
 .who-email {
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -429,7 +461,7 @@ textarea {
 }
 
 .tabs {
-  max-width: 1040px;
+  max-width: 1080px;
   margin: 0 auto;
   display: flex;
   gap: 0.25rem;
@@ -439,13 +471,14 @@ textarea {
 }
 
 .tabs a {
-  padding: 0.6rem 0.9rem;
+  padding: 0.5rem 1rem;
   color: var(--muted);
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
   text-decoration: none;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
   white-space: nowrap;
+  transition: color 0.15s var(--ease);
 }
 
 .tabs a:hover {
@@ -453,12 +486,12 @@ textarea {
 }
 
 .tabs a[aria-current="page"] {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .main {
-  max-width: 1040px;
+  max-width: 1080px;
   margin: 0 auto;
   padding-block: 1.75rem 4rem;
 }
@@ -490,7 +523,7 @@ textarea {
 
 .counter {
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -507,20 +540,20 @@ textarea {
 .working {
   display: flex;
   align-items: center;
-  gap: 0.9rem;
-  padding: 1rem 1.1rem;
+  gap: 1rem;
+  padding: 1rem 1rem;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
 }
 
 .working .hint {
-  margin: 0.1rem 0 0;
+  margin: 0.125rem 0 0;
 }
 
 .spinner {
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 1.5rem;
+  height: 1.5rem;
   flex: none;
   border: 3px solid var(--line);
   border-top-color: var(--accent);
@@ -546,7 +579,7 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 1.25rem 1.4rem 1.4rem;
+  padding: 1.25rem 1.5rem 1.5rem;
 }
 
 .slip-head {
@@ -559,24 +592,22 @@ textarea {
 }
 
 .eyebrow {
-  margin: 0 0 0.2rem;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: var(--accent);
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .facts {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 0.4rem 1.5rem;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
   margin: 1rem 0;
 }
 
 .facts dt {
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.875rem;
 }
 
 .facts dd {
@@ -599,7 +630,8 @@ textarea {
 
 .amounts th {
   text-align: left;
-  font-weight: 500;
+  font-size: 0.875rem;
+  font-weight: 400;
   color: var(--muted);
 }
 
@@ -613,8 +645,8 @@ textarea {
 .amounts .total th,
 .amounts .total td {
   color: var(--ink);
-  font-weight: 700;
-  font-size: 1.1rem;
+  font-weight: 600;
+  font-size: 1.25rem;
   padding-top: 0.75rem;
 }
 
@@ -624,45 +656,56 @@ textarea {
 
 .checked {
   margin: 1rem 0;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 
 .checked::before {
   content: "✓ ";
   color: var(--paid);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* ---- badges ---- */
 
 .badge {
-  display: inline-block;
-  padding: 0.12rem 0.55rem;
-  border-radius: 99px;
-  font-size: 0.76rem;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
 
-.badge.pending {
-  color: var(--pending);
-  background: var(--pending-bg);
+/* A status is a dot and a word. Only what asks for something, overdue or to check, is filled. */
+.badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cancelled);
 }
 
-.badge.paid {
-  color: var(--paid);
-  background: var(--paid-bg);
+.badge.pending::before {
+  background: var(--pending);
 }
 
-.badge.partially_paid {
-  color: var(--partially_paid);
-  background: var(--partially_paid-bg);
+.badge.paid::before {
+  background: var(--paid);
 }
 
-.badge.cancelled {
-  color: var(--cancelled);
-  background: var(--cancelled-bg);
+.badge.partially_paid::before {
+  background: var(--partially_paid);
+}
+
+.badge.overdue,
+.badge.review {
+  padding: 0 0.5rem;
+  border-radius: 6px;
+}
+
+.badge.overdue::before,
+.badge.review::before {
+  content: none;
 }
 
 /* ---- invoices ---- */
@@ -677,21 +720,43 @@ textarea {
 .grid {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .grid th,
 .grid td {
-  padding: 0.65rem 0.8rem;
+  padding: 0.5rem 0.75rem;
   text-align: left;
   border-bottom: 1px solid var(--line);
-  vertical-align: baseline;
+  vertical-align: middle;
+}
+
+.grid td {
+  height: 3.5rem;
+}
+
+.chart-table .grid td {
+  height: 2.25rem;
+}
+
+.grid .link {
+  padding: 0;
+  color: var(--ink);
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.grid .link:hover {
+  color: var(--accent);
+  text-decoration-color: currentcolor;
 }
 
 .grid thead th {
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  padding-block: 0.5rem;
+  font-family: var(--font);
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--muted);
   background: var(--surface-2);
   white-space: nowrap;
@@ -702,6 +767,7 @@ textarea {
 }
 
 .grid .num {
+  font-size: 0.8125rem;
   text-align: right;
   white-space: nowrap;
 }
@@ -718,11 +784,13 @@ textarea {
 
 .inline-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
   gap: 0.5rem;
 }
 
 .inline-row input {
-  flex: 1;
+  flex: 1 1 12rem;
 }
 
 .chips {
@@ -737,27 +805,30 @@ textarea {
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.3rem 0.4rem 0.3rem 0.85rem;
+  gap: 0.5rem;
+  min-height: var(--control);
+  padding: 0.25rem 0.25rem 0.25rem 0.75rem;
+  font-size: 0.875rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 99px;
+  border-radius: 8px;
 }
 
 .chip-btn {
   font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  padding: 0.15rem 0.6rem;
+  font-size: 0.8125rem;
+  padding: 0.25rem 0.5rem;
   border: 0;
-  border-radius: 99px;
-  background: var(--surface-2);
+  border-radius: 4px;
+  background: transparent;
   color: var(--muted);
   cursor: pointer;
+  transition: color 0.15s var(--ease), background-color 0.15s var(--ease);
 }
 
 .chip-btn:hover {
   color: var(--ink);
+  background: var(--surface-2);
 }
 
 .chip-btn.armed {
@@ -775,6 +846,10 @@ textarea {
 
   .facts dd {
     margin-bottom: 0.5rem;
+  }
+
+  :root {
+    --control: 2.75rem;
   }
 
   .who-email {
@@ -800,7 +875,7 @@ textarea {
 
 .subhead {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1rem;
 }
 
 /* Hidden but still focusable: the label next to it is the visible control. */
@@ -821,16 +896,16 @@ textarea {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.35rem;
+  gap: 0.25rem;
   min-height: 7rem;
   margin-top: 0.75rem;
   padding: 1rem;
   text-align: center;
   cursor: pointer;
   background: var(--surface);
-  border: 2px dashed var(--line);
-  border-radius: 10px;
-  transition: border-color 0.15s, background-color 0.15s;
+  border: 1px dashed var(--muted);
+  border-radius: 12px;
+  transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease);
 }
 
 .dropzone:hover,
@@ -847,7 +922,7 @@ textarea {
 
 .file-name {
   font-family: var(--mono);
-  font-size: 0.82rem;
+  font-size: 0.8125rem;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -866,7 +941,7 @@ textarea {
   text-align: left;
   background: none;
   border: 0;
-  padding: 0.4rem 0;
+  padding: 0.5rem 0;
   color: var(--accent);
   text-decoration: underline;
   cursor: pointer;
@@ -874,10 +949,10 @@ textarea {
 
 .banner {
   margin: 0;
-  padding: 0.55rem 1rem;
+  padding: 0.5rem 1rem;
   background: var(--notice-bg);
   color: var(--notice-ink);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .banner a {
@@ -885,13 +960,18 @@ textarea {
   font-weight: 600;
 }
 
-.privacy,
+.privacy {
+  margin-bottom: 1.5rem;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
 /* --- review ---------------------------------------------------------------------------- */
 
 .badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
+  gap: 0.25rem;
   align-items: center;
 }
 
@@ -901,16 +981,20 @@ textarea {
 }
 
 .review-box {
-  border: 1px solid var(--pending);
+  border: 1px solid var(--line);
   background: var(--pending-bg);
   color: var(--ink);
-  border-radius: 10px;
-  padding: 0.8rem 1rem;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
   margin: 1rem 0;
 }
 
 .review-box p {
-  margin: 0 0 0.4rem;
+  margin: 0 0 0.5rem;
+}
+
+.list-body {
+  margin-top: 1rem;
 }
 
 tr.flagged td:first-child {
@@ -928,7 +1012,7 @@ tr.flagged td:first-child {
 }
 
 .filters > .check {
-  min-height: 2.75rem;
+  min-height: var(--control);
 }
 
 .filters .grow {
@@ -938,7 +1022,7 @@ tr.flagged td:first-child {
 .check {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.5rem;
 }
 
 .check input {
@@ -947,6 +1031,50 @@ tr.flagged td:first-child {
 
 .check label {
   margin: 0;
+}
+
+@media (max-width: 640px) {
+  .filters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .filters > .grow,
+  .filters > .choices {
+    grid-column: 1 / -1;
+  }
+
+  .filters > .btn {
+    justify-self: start;
+  }
+
+  /* A row to edit does not fit: the name takes a line, and the rest the next one. */
+  .stacked thead {
+    display: none;
+  }
+
+  .stacked tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stacked tr:last-child {
+    border-bottom: 0;
+  }
+
+  .stacked td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+
+  .stacked td:first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .title-row {
@@ -959,9 +1087,6 @@ tr.flagged td:first-child {
 
 .sort-btn {
   font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  font-weight: 600;
   background: none;
   border: 0;
   padding: 0;
@@ -971,7 +1096,11 @@ tr.flagged td:first-child {
 
 .sort-mark {
   color: var(--accent);
-  margin-left: 0.2rem;
+  margin-left: 0.25rem;
+}
+
+.pager .actions {
+  align-items: center;
 }
 
 .pager {
@@ -982,20 +1111,17 @@ tr.flagged td:first-child {
   gap: 0.75rem;
   margin-top: 1rem;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .row-actions {
   display: flex;
-  gap: 0.4rem;
+  gap: 0.5rem;
   flex-wrap: wrap;
 }
 
 .inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  align-items: flex-end;
+  margin-bottom: 1.5rem;
 }
 
 .num-input {
@@ -1015,8 +1141,8 @@ tr.flagged td:first-child {
   width: min(42rem, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 1.25rem;
+  border-radius: 16px;
+  padding: 1.5rem;
   background: var(--surface);
   color: var(--ink);
 }
@@ -1039,7 +1165,7 @@ tr.flagged td:first-child {
 }
 
 .detail-form .field {
-  margin-bottom: 0.7rem;
+  margin-bottom: 0.75rem;
 }
 
 .grid-2 {
@@ -1070,24 +1196,42 @@ tr.flagged td:first-child {
   margin-bottom: 1rem;
 }
 
-.card.block > :last-child,
-.card.block > :last-child > :last-child {
-  margin-bottom: 0;
-}
-
 .card.block .hint {
-  margin-bottom: 0.9rem;
+  margin-bottom: 1rem;
 }
 
 .card.block h2 {
-  margin-bottom: 0.4rem;
+  margin-bottom: 0.5rem;
 }
 
 .card.block .field {
-  margin-bottom: 0.9rem;
+  margin-bottom: 1rem;
 }
 
 .card.block form + :not([hidden]) {
+  margin-top: 1rem;
+}
+
+/* The last thing that shows: after it there may be a message that is still hidden. */
+.card.block > :nth-last-child(1 of :not([hidden])),
+.card.block > :nth-last-child(1 of :not([hidden])) > :last-child {
+  margin-bottom: 0;
+}
+
+.card.block h2 + form {
+  margin-top: 1rem;
+}
+
+.history {
+  margin-top: 1rem;
+}
+
+.panel > h1 + .card {
+  margin-top: 1.5rem;
+}
+
+.summary-card + .summary-card,
+.summary-body > .hint + .summary-card {
   margin-top: 1rem;
 }
 
@@ -1107,57 +1251,65 @@ tr.flagged td:first-child {
 
 .stat {
   background: var(--surface-2);
-  border-radius: 10px;
-  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
 }
 
 .stat dt {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
+  font-weight: 400;
   color: var(--muted);
 }
 
 .stat dd {
-  margin: 0.15rem 0 0;
-  font-size: 1.1rem;
+  margin: 0.25rem 0 0;
+  font-size: 1rem;
 }
 
 .stat.strong dd {
-  font-weight: 700;
-  color: var(--accent);
+  width: fit-content;
+  font-weight: 600;
+  border-bottom: 4px double var(--ink);
 }
 
 .bars {
   list-style: none;
-  margin: 0.5rem 0 1rem;
+  margin: 0.5rem 0 0;
   padding: 0;
   display: grid;
-  gap: 0.45rem;
+  grid-template-columns: minmax(6rem, max-content) 1fr auto auto;
+  gap: 0.5rem 0.75rem;
 }
 
+/* The rows share their columns: bars that start or end at different places cannot be compared. */
 .bar-row {
   display: grid;
-  grid-template-columns: minmax(6rem, 10rem) 1fr auto auto;
-  gap: 0.6rem;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
+}
+
+.bar-value,
+.bar-count {
+  text-align: right;
 }
 
 .bar-track {
   background: var(--surface-2);
-  border-radius: 999px;
-  height: 0.6rem;
+  border-radius: 2px;
+  height: 0.5rem;
   overflow: hidden;
 }
 
 .bar-fill {
   display: block;
   height: 100%;
-  background: var(--accent);
-  border-radius: 999px;
+  background: var(--muted);
 }
 
 .usage-label {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 
@@ -1166,7 +1318,7 @@ tr.flagged td:first-child {
     grid-template-columns: 1fr;
   }
 
-  .bar-row {
+  .bars {
     grid-template-columns: 1fr auto;
   }
 
@@ -1182,31 +1334,64 @@ tr.flagged td:first-child {
 
 /* Security section: secrets and keys are shown to be copied. */
 .secret {
-  padding: 0.6rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   border: 1px dashed var(--line);
   border-radius: 6px;
   overflow-wrap: anywhere;
   user-select: all;
 }
 
-.keys li,
 .recovery li {
   padding: 0.25rem 0;
 }
 
-.tags {
+/* Rows of something with its button, or of a date and what happened. */
+.keys li {
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.card.block .field .hint {
+  margin-bottom: 0;
+}
+
+.keys .key-row .hint {
+  margin: 0.25rem 0 0;
+}
+
+.events li {
   display: flex;
   flex-wrap: wrap;
+  gap: 0 1rem;
+  padding: 0.25rem 0;
+  font-size: 0.875rem;
+}
+
+.events .muted {
+  min-width: 11rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tags {
+  display: flex;
   gap: 0.25rem;
-  margin-top: 0.2rem;
+  margin-top: 0.125rem;
 }
 
 .tag {
   white-space: nowrap;
-  padding: 0 0.4rem;
+  padding: 0 0.25rem;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: 4px;
   font-size: 0.75rem;
+  line-height: 1rem;
   color: var(--muted);
 }
 
@@ -1216,19 +1401,19 @@ tr.flagged td:first-child {
 }
 
 .trash li {
-  padding: 0.35rem 0;
+  padding: 0.25rem 0;
 }
 
 /* --- loading, options, dialogs --------------------------------------------------------- */
 
 .loading {
   display: grid;
-  gap: 0.6rem;
+  gap: 0.5rem;
   padding: 0.75rem 0;
 }
 
 .skeleton {
-  height: 1.1rem;
+  height: 1rem;
   border-radius: 6px;
   background: var(--surface-2);
   animation: pulse 1.2s ease-in-out infinite alternate;
@@ -1248,32 +1433,36 @@ tr.flagged td:first-child {
   .skeleton {
     animation: none;
   }
+
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 .alert p {
-  margin: 0 0 0.6rem;
+  margin: 0 0 0.5rem;
 }
 
 .small-select {
   width: auto;
-  height: auto;
-  padding: 0.25rem 0.4rem;
-  font-size: 0.78rem;
+  height: 2rem;
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
 summary {
   width: fit-content;
-  padding: 0.3rem 0;
-  font-weight: 600;
-  font-size: 0.92rem;
+  padding: 0.25rem 0;
+  font-weight: 500;
+  font-size: 0.875rem;
   cursor: pointer;
 }
 
 .choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem 1rem;
+  gap: 0.25rem 1rem;
   margin: 0;
   padding: 0;
   border: 0;
@@ -1285,9 +1474,9 @@ form .choices {
 
 .choices legend {
   padding: 0;
-  margin-bottom: 0.35rem;
-  font-size: 0.88rem;
-  font-weight: 600;
+  margin-bottom: 0.25rem;
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 
 .break {
@@ -1296,11 +1485,11 @@ form .choices {
 
 kbd {
   display: inline-block;
-  min-width: 1.7rem;
-  padding: 0.05rem 0.4rem;
+  min-width: 1.75rem;
+  padding: 0.125rem 0.5rem;
   text-align: center;
   font-family: var(--mono);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--ink);
   background: var(--surface-2);
   border: 1px solid var(--line);
@@ -1321,19 +1510,19 @@ kbd {
 
 .batch-results {
   margin: 0;
-  padding-left: 1.4rem;
+  padding-left: 1.5rem;
   display: grid;
-  gap: 0.6rem;
+  gap: 0.5rem;
 }
 
 .ok {
   color: var(--paid);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .failed > span {
   color: var(--danger);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 /* --- chart ------------------------------------------------------------------------------- */
@@ -1382,9 +1571,9 @@ kbd {
   position: absolute;
   transform: translateX(-50%);
   display: grid;
-  padding: 0.35rem 0.6rem;
+  padding: 0.25rem 0.5rem;
   white-space: nowrap;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);

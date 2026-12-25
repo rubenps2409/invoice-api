@@ -41,7 +41,9 @@ The project uses a `src` layout:
     the Content-Security-Policy and the other security headers that `main.py`
     sends with the page (they must not cover `/docs`, which loads code from a
     CDN), no inline scripts or styles, no third-party URLs, never test a key
-    with `in` (use `Object.hasOwn`), all UI text in `strings.js`.
+    with `in` (use `Object.hasOwn`), all UI text in `strings.js`. Its look follows the rules at the
+    top of `styles.css` (4px steps, five sizes, weights up to 600, accent only for the action or the
+    section in use, the double rule only under totals); labels, hints and titles have no final period.
 -   `src/invoice_api/security.py` and `dependencies.py`: token/password
     security and shared request dependencies. The app is async end to end
     (`AsyncSession`, `AsyncAnthropic`): endpoints, dependencies and services are

@@ -90,7 +90,7 @@ function passwordForm(ctx) {
   const error = alertBox();
   const current = h("input", { id: "pw-current", type: "password", autocomplete: "current-password", required: true, maxLength: 128 });
   const next = h("input", { id: "pw-new", type: "password", autocomplete: "new-password", required: true, minLength: 8, maxLength: 128 });
-  const submit = h("button", { class: "btn primary", type: "submit" }, text.account.changePassword);
+  const submit = h("button", { class: "btn ghost", type: "submit" }, text.account.changePassword);
 
   async function onSubmit(event) {
     event.preventDefault();

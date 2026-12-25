@@ -33,7 +33,7 @@ function twoFactor(ctx) {
 
   function disabledView() {
     const box = h("div");
-    const start = h("button", { class: "btn primary", type: "button", onclick: onStart }, text.security.enable);
+    const start = h("button", { class: "btn ghost", type: "button", onclick: onStart }, text.security.enable);
 
     async function onStart() {
       show(error, "");
@@ -181,15 +181,15 @@ function apiKeys() {
           keys.map((key) =>
             h(
               "li",
-              null,
-              h("strong", null, key.name),
-              " ",
-              h("span", { class: "mono" }, `${key.prefix}…`),
-              " · ",
-              named(text.security.scopes, key.scope),
-              " · ",
-              keyState(key),
-              " ",
+              { class: "key-row" },
+              h(
+                "div",
+                null,
+                h("strong", null, key.name),
+                " ",
+                h("span", { class: "mono" }, `${key.prefix}…`),
+                h("p", { class: "hint" }, named(text.security.scopes, key.scope), " · ", keyState(key)),
+              ),
               key.revoked_at
                 ? null
                 : confirmButton({
@@ -253,7 +253,7 @@ function apiKeys() {
       field(text.security.keyScope, scope),
       field(text.security.keyLife, life),
       field(text.account.currentPassword, password),
-      h("button", { class: "btn primary", type: "submit" }, text.security.createKey),
+      h("button", { class: "btn ghost", type: "submit" }, text.security.createKey),
     ),
     created,
     error,
@@ -266,11 +266,16 @@ async function recentEvents() {
   if (events.length === 0) return h("p", { class: "muted" }, text.security.noActivity);
   return h(
     "ul",
-    { class: "plain" },
+    { class: "plain events" },
     events
       .slice(0, 20)
       .map((event) =>
-        h("li", null, dateTime(event.created_at), " · ", named(text.security.events, event.event), event.detail ? ` (${event.detail})` : ""),
+        h(
+          "li",
+          null,
+          h("span", { class: "muted" }, dateTime(event.created_at)),
+          h("span", null, named(text.security.events, event.event), event.detail ? ` (${event.detail})` : ""),
+        ),
       ),
   );
 }

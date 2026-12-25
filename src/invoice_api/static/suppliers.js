@@ -61,7 +61,7 @@ export function suppliersView() {
       null,
       h("td", null, editName),
       h("td", null, editTax),
-      h("td", { class: "row-actions" }, save, confirmButton({ label: text.common.delete, onConfirm: onDelete })),
+      h("td", null, h("div", { class: "row-actions" }, save, confirmButton({ label: text.common.delete, onConfirm: onDelete }))),
     );
   }
 
@@ -74,7 +74,7 @@ export function suppliersView() {
     list.append(
       h(
         "table",
-        { class: "grid" },
+        { class: "grid stacked" },
         h("caption", { class: "sr-only" }, text.suppliers.title),
         h(
           "thead",

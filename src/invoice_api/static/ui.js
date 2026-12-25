@@ -69,7 +69,7 @@ export function reviewBox(invoice, onConfirm) {
     h("strong", null, text.review.title),
     h("p", null, text.review.explain),
     h("p", { class: "hint" }, reasonsText(invoice.review_reasons)),
-    h("button", { class: "btn small", type: "button", onclick: onConfirm }, text.review.confirm),
+    h("button", { class: "btn ghost small", type: "button", onclick: onConfirm }, text.review.confirm),
   );
 }
 

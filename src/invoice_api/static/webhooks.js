@@ -108,7 +108,7 @@ export function webhooksSection() {
         boxes.map((box) => check(box, text.webhooks.events[box.value])),
       ),
       field(text.account.currentPassword, password),
-      h("button", { class: "btn primary", type: "submit" }, text.webhooks.add),
+      h("button", { class: "btn ghost", type: "submit" }, text.webhooks.add),
     ),
     created,
     info,

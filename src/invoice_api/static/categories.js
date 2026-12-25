@@ -91,8 +91,12 @@ export function categoriesView() {
     h(
       "form",
       { class: "inline-form", onsubmit: add },
-      h("label", { for: "category-name" }, text.categories.label),
-      h("div", { class: "inline-row" }, input, h("button", { class: "btn primary", type: "submit" }, text.categories.add)),
+      h(
+        "div",
+        { class: "inline-row" },
+        h("div", { class: "grow" }, h("label", { for: "category-name" }, text.categories.label), input),
+        h("button", { class: "btn primary", type: "submit" }, text.categories.add),
+      ),
     ),
     message,
     alert,

@@ -272,6 +272,32 @@ def test_the_page_stays_light():
     assert compressed < 70_000
 
 
+# --- look -----------------------------------------------------------------------------
+
+
+def test_the_styles_keep_to_their_scale():
+    """The rules at the top of styles.css. Without a check, one more 0.35rem or one more
+    bold label is always reasonable by itself, and a year later nothing lines up."""
+    css = (_STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+    spacing = re.findall(r"^\s*(?:margin|padding|gap)[\w-]*:.*;$", css, re.M)
+    steps = {float(n) for line in spacing for n in re.findall(r"(\d*\.?\d+)rem", line)}
+    weights = {int(n) for n in re.findall(r"font-weight: (\d+)", css)}
+    sizes = set(re.findall(r"font-size: ([\d.]+rem);", css))
+
+    assert spacing
+    assert [step for step in steps if step != 0.125 and step % 0.25] == []
+    assert weights <= {400, 500, 600}
+    assert sizes <= {"0.75rem", "0.8125rem", "0.875rem", "1rem", "1.25rem"}
+    assert "uppercase" not in css
+    assert "letter-spacing" not in css
+
+
+def test_every_colour_the_styles_use_is_defined_and_used():
+    css = (_STATIC_DIR / "styles.css").read_text(encoding="utf-8")
+
+    assert set(re.findall(r"(--[\w-]+):", css)) == set(re.findall(r"var\((--[\w-]+)", css))
+
+
 def test_every_text_key_the_scripts_use_exists():
     tables = _dump_tables()["en"]
     # `text.a.b.c`, stopping before a call or a dynamic part

@@ -75,13 +75,13 @@ export function invoicesView(ctx) {
     text.invoices.reset,
   );
   const exportButton = (label, file) => {
-    const button = h("button", { class: "btn ghost", type: "button", onclick: () => exportAs(file, button) }, label);
+    const button = h("button", { class: "btn ghost small", type: "button", onclick: () => exportAs(file, button) }, label);
     return button;
   };
   const showDetail = (invoice) => openDetail(invoice, { onSaved: fetchPage });
   const actions = [
-    h("button", { class: "btn ghost", type: "button", onclick: () => openDuplicates({ onOpen: showDetail }) }, text.duplicates.button),
-    h("button", { class: "btn ghost", type: "button", onclick: () => openTrash({ onChange: fetchPage }) }, text.invoices.trash),
+    h("button", { class: "btn ghost small", type: "button", onclick: () => openDuplicates({ onOpen: showDetail }) }, text.duplicates.button),
+    h("button", { class: "btn ghost small", type: "button", onclick: () => openTrash({ onChange: fetchPage }) }, text.invoices.trash),
     exportButton(text.invoices.exportCsv, "invoices.csv"),
     exportButton(text.invoices.exportJson, "invoices.json"),
   ];
@@ -355,9 +355,9 @@ export function invoicesView(ctx) {
       { class: "filters" },
       h("div", { class: "grow" }, h("label", { for: "f-q" }, text.invoices.search), search),
       h("div", null, h("label", { for: "f-status" }, text.invoices.status), status),
+      h("div", null, h("label", { for: "f-tag" }, text.invoices.tag), tag),
       h("div", null, h("label", { for: "f-from" }, text.invoices.from), from),
       h("div", null, h("label", { for: "f-to" }, text.invoices.to), to),
-      h("div", null, h("label", { for: "f-tag" }, text.invoices.tag), tag),
       check(review, text.invoices.onlyReview),
       check(overdue, text.invoices.onlyOverdue),
       reset,
