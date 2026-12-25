@@ -753,6 +753,9 @@ async def test_changing_the_password_switches_the_webhooks_off(client, headers_b
     assert await active_webhooks(db) == 1  # the one of the other user
 
 
+_INTRUDERS = "a-password-for-the-tests-7"
+
+
 async def test_a_change_of_password_that_was_running_cannot_undo_a_reset(
     client, mailer, db, monkeypatch
 ):
@@ -764,18 +767,18 @@ async def test_a_change_of_password_that_was_running_cannot_undo_a_reset(
     real_hash = auth.hash_password_async
 
     async def reset_meanwhile(password):
-        if password == "the-intruders-choice-1":
+        if password == _INTRUDERS:
             monkeypatch.setattr(auth, "hash_password_async", real_hash)
             assert (await reset(client, mailer.last_secret())).status_code == 204
         return await real_hash(password)
 
     monkeypatch.setattr(auth, "hash_password_async", reset_meanwhile)
 
-    response = await change(client, intruder, new="the-intruders-choice-1")
+    response = await change(client, intruder, new=_INTRUDERS)
 
     assert response.status_code == 401
     assert (await login(client, password=NEW_PASSWORD)).status_code == 200
-    assert (await login(client, password="the-intruders-choice-1")).status_code == 401
+    assert (await login(client, password=_INTRUDERS)).status_code == 401
 
 
 async def test_nothing_is_added_for_a_session_that_has_just_ended(client, db, monkeypatch):

@@ -4,7 +4,10 @@
 
 1. A commit lands on `main`. GitHub Actions runs the tests, the linters, the type checker, the
    migrations, a `docker compose up`, the browser smoke test and the security scans.
-2. Render waits for those checks (`autoDeployTrigger: checksPass`) and builds the image.
+2. Render waits for those checks (`autoDeployTrigger: checksPass`) and builds the image. That holds
+   for a service that follows the Blueprint. One made by hand ignores `render.yaml`: in its panel, set
+   *Auto-Deploy* to *After CI Checks Pass* and add the variables of the file. If the deployment of a
+   commit starts before its checks end, it is the second case.
 3. The container's entrypoint runs `alembic upgrade head` and then starts uvicorn. If a migration
    fails the container does not start, and Render keeps the previous version serving.
 4. Look at `/api/v1/health/ready` (it asks the database) and open the page once.
