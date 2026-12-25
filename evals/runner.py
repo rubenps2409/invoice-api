@@ -348,7 +348,7 @@ async def _run(
 ) -> None:
     partial = cases is not CASES
     if mode is not None:
-        settings.LLM_OUTPUT_MODE = mode  # type: ignore[assignment]
+        settings.LLM_OUTPUT_MODE = mode  # ty: ignore[invalid-assignment]
     results = (
         RESULTS_FILE
         if mode in (None, "json")
@@ -366,12 +366,13 @@ async def _run(
         raise SystemExit("Set ANTHROPIC_API_KEY in .env to run the eval.") from None
 
     try:
-        report = (
-            await run_eval(extractor, cases)
-            if runs == 1
-            else await run_eval_repeated(extractor, runs, cases)
-        )
-        print(format_report(report) if runs == 1 else format_repeated(report))
+        report: EvalReport | RepeatedReport
+        if runs == 1:
+            report = await run_eval(extractor, cases)
+            print(format_report(report))
+        else:
+            report = await run_eval_repeated(extractor, runs, cases)
+            print(format_repeated(report))
         if partial:
             print("\nPartial run: nothing saved.")
         else:
