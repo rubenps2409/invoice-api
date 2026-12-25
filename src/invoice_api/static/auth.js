@@ -4,6 +4,10 @@ import { text } from "./strings.js";
 import { features } from "./features.js";
 import { alertBox, infoBox, show } from "./ui.js";
 
+// What the API says (in English, always) when the account has a second factor.
+const TWO_FACTOR_REQUIRED = "Two-factor code required";
+const TWO_FACTOR_INVALID = "Invalid two-factor code";
+
 function wordmark() {
   return h("p", { class: "wordmark" }, text.brand, h("span", null, text.brandSuffix));
 }
@@ -41,6 +45,15 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
     autocomplete: "current-password",
   });
   const hint = h("p", { class: "hint", id: "password-hint", hidden: true }, text.auth.passwordHint);
+  // Shown only when the API says the account has a second factor.
+  const otp = h("input", {
+    id: "otp",
+    name: "otp",
+    autocomplete: "one-time-code",
+    maxLength: 20,
+    spellcheck: false,
+  });
+  const otpField = h("div", { class: "field", hidden: true }, h("label", { for: "otp" }, text.auth.otp), otp);
   const submit = h("button", { class: "btn primary block", type: "submit" }, text.auth.signIn);
   const forgot = h(
     "button",
@@ -69,6 +82,8 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
     password.autocomplete = mode === "signin" ? "current-password" : "new-password";
     hint.hidden = mode === "signin";
     forgot.hidden = mode !== "signin" || !features.email_enabled;
+    otpField.hidden = true;
+    otp.value = "";
     error.hidden = true;
     info.hidden = true;
   }
@@ -77,6 +92,7 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
     submit.disabled = busy;
     email.disabled = busy;
     password.disabled = busy;
+    otp.disabled = busy;
     if (busy) submit.textContent = text.auth.working;
     else submit.textContent = mode === "signin" ? text.auth.signIn : text.auth.register;
   }
@@ -91,15 +107,26 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
       if (mode === "register") {
         await request("POST", "/auth/register", { json: credentials, auth: false });
       }
-      const token = await request("POST", "/auth/login", {
-        form: { username: credentials.email, password: credentials.password },
-        auth: false,
-      });
+      const form = { username: credentials.email, password: credentials.password };
+      if (!otpField.hidden) form.otp = otp.value.trim();
+      const token = await request("POST", "/auth/login", { form, auth: false });
       session.save(token.access_token);
       onSignedIn(token);
     } catch (failure) {
-      show(error, explain(failure, { action: mode === "signin" ? "login" : "register" }));
       setBusy(false);
+      if (mode === "signin" && failure?.status === 401 && failure.detail === TWO_FACTOR_REQUIRED) {
+        otpField.hidden = false;
+        info.textContent = text.auth.otpAsk;
+        info.hidden = false;
+        otp.focus();
+        return;
+      }
+      if (mode === "signin" && failure?.status === 401 && failure.detail === TWO_FACTOR_INVALID) {
+        show(error, text.auth.otpInvalid);
+        otp.focus();
+        return;
+      }
+      show(error, explain(failure, { action: mode === "signin" ? "login" : "register" }));
       password.focus();
     }
   }
@@ -122,6 +149,7 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
         h("label", { for: "password" }, text.auth.password),
         password,
         hint,
+        otpField,
         error,
         submit,
         forgot,

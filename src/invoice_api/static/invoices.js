@@ -22,7 +22,7 @@ function canMoveTo(from, to) {
 }
 
 export function invoicesView(ctx) {
-  const filters = { q: "", status: "", needsReview: false, from: "", to: "" };
+  const filters = { q: "", status: "", needsReview: false, overdue: false, tag: "", from: "", to: "" };
   const sorting = { sort: "issue_date", order: "desc" };
   let items = [];
   let total = 0;
@@ -48,6 +48,15 @@ export function invoicesView(ctx) {
     Object.entries(text.statuses).map(([value, label]) => h("option", { value }, label)),
   );
   const review = h("input", { id: "f-review", type: "checkbox", onchange: () => reload() });
+  const overdue = h("input", { id: "f-overdue", type: "checkbox", onchange: () => reload() });
+  const tag = h("input", {
+    id: "f-tag",
+    type: "text",
+    maxLength: 30,
+    placeholder: text.invoices.tagPlaceholder,
+    autocomplete: "off",
+    onchange: () => reload(),
+  });
   const from = h("input", { id: "f-from", type: "date", onchange: () => reload() });
   const to = h("input", { id: "f-to", type: "date", onchange: () => reload() });
   const reset = h(
@@ -59,6 +68,8 @@ export function invoicesView(ctx) {
         search.value = "";
         status.value = "";
         review.checked = false;
+        overdue.checked = false;
+        tag.value = "";
         from.value = "";
         to.value = "";
         reload();
@@ -67,6 +78,7 @@ export function invoicesView(ctx) {
     text.invoices.reset,
   );
   const exporting = h("button", { class: "btn ghost", type: "button", onclick: () => exportCsv() }, text.invoices.exportCsv);
+  const trashButton = h("button", { class: "btn ghost", type: "button", onclick: () => openTrash() }, text.invoices.trash);
   const body = h("div", { class: "list-body", "aria-live": "polite" });
   const exportError = alertBox();
 
@@ -74,17 +86,21 @@ export function invoicesView(ctx) {
     filters.q = search.value.trim();
     filters.status = status.value;
     filters.needsReview = review.checked;
+    filters.overdue = overdue.checked;
+    filters.tag = tag.value.trim();
     filters.from = from.value;
     filters.to = to.value;
   }
 
-  const anyFilter = () => Boolean(filters.q || filters.status || filters.needsReview || filters.from || filters.to);
+  const anyFilter = () => Boolean(filters.q || filters.status || filters.needsReview || filters.overdue || filters.tag || filters.from || filters.to);
 
   function query(extra = {}) {
     return {
       q: filters.q,
       status: filters.status,
       needs_review: filters.needsReview ? "true" : "",
+      overdue: filters.overdue ? "true" : "",
+      tag: filters.tag,
       date_from: filters.from,
       date_to: filters.to,
       sort: sorting.sort,
@@ -128,6 +144,15 @@ export function invoicesView(ctx) {
     );
   }
 
+  // Past its due date and still owed (the API applies the same rule to the overdue filter).
+  function isOverdue(invoice) {
+    return (
+      invoice.due_date !== null &&
+      invoice.due_date < new Date().toISOString().slice(0, 10) &&
+      (invoice.status === "pending" || invoice.status === "partially_paid")
+    );
+  }
+
   function row(invoice) {
     const cur = invoice.currency;
     return h(
@@ -138,6 +163,9 @@ export function invoicesView(ctx) {
         "td",
         { class: "mono" },
         h("button", { class: "link", type: "button", onclick: () => openDetail(invoice) }, invoice.number),
+        invoice.tags.length > 0
+          ? h("div", { class: "tags" }, invoice.tags.map((name) => h("span", { class: "tag" }, name)))
+          : null,
       ),
       h("td", null, store.supplierName(invoice.supplier_id)),
       h("td", null, store.categoryName(invoice.category_id) ?? h("span", { class: "muted" }, "—")),
@@ -151,7 +179,13 @@ export function invoicesView(ctx) {
           : money(negate(invoice.withholding_amount), cur),
       ),
       h("td", { class: "num strong" }, money(invoice.total_amount, cur)),
-      h("td", null, h("div", { class: "badges" }, statusBadge(invoice.status), reviewBadge(invoice))),
+      h("td", null, h(
+          "div",
+          { class: "badges" },
+          statusBadge(invoice.status),
+          isOverdue(invoice) ? h("span", { class: "badge overdue", title: text.invoices.due(isoDate(invoice.due_date)) }, text.invoices.overdue) : null,
+          reviewBadge(invoice),
+        )),
     );
   }
 
@@ -263,6 +297,94 @@ export function invoicesView(ctx) {
     fetchPage();
   }
 
+  // --- the trash: deleted invoices, restorable for a while ---------------------------------
+
+  async function openTrash() {
+    const dialog = h("dialog", { class: "dialog", "aria-labelledby": "trash-title" });
+    const error = alertBox();
+    const list = h("div", { "aria-live": "polite" });
+
+    async function refreshTrash() {
+      try {
+        const deleted = await request("GET", "/invoices/trash");
+        clear(list);
+        if (deleted.length === 0) {
+          list.append(h("p", { class: "muted" }, text.invoices.trashEmpty));
+          return;
+        }
+        list.append(
+          h(
+            "ul",
+            { class: "plain trash" },
+            deleted.map((item) =>
+              h(
+                "li",
+                null,
+                h("strong", { class: "mono" }, item.number),
+                " · ",
+                store.supplierName(item.supplier_id),
+                " · ",
+                money(item.total_amount, item.currency),
+                " · ",
+                text.invoices.expires(isoDate(item.expires_at.slice(0, 10))),
+                " ",
+                h("button", { class: "btn ghost small", type: "button", onclick: () => onRestore(item.id) }, text.invoices.restore),
+                confirmButton({
+                  label: text.invoices.deleteForever,
+                  confirmLabel: text.invoices.deleteForeverConfirm,
+                  onConfirm: () => onForget(item.id),
+                }),
+              ),
+            ),
+          ),
+        );
+      } catch (failure) {
+        show(error, explain(failure));
+      }
+    }
+
+    async function onRestore(id) {
+      show(error, "");
+      try {
+        await request("POST", `/invoices/trash/${encodeURIComponent(id)}/restore`);
+        await refreshTrash();
+        await fetchPage();
+      } catch (failure) {
+        show(error, explain(failure));
+      }
+    }
+
+    async function onForget(id) {
+      show(error, "");
+      try {
+        await request("DELETE", `/invoices/trash/${encodeURIComponent(id)}`);
+        await refreshTrash();
+      } catch (failure) {
+        show(error, explain(failure));
+      }
+    }
+
+    dialog.append(
+      h(
+        "div",
+        { class: "detail-form" },
+        h(
+          "header",
+          { class: "dialog-head" },
+          h("h2", { id: "trash-title" }, text.invoices.trashTitle),
+          h("button", { class: "btn ghost small", type: "button", onclick: () => dialog.close(), "aria-label": text.common.close }, "✕"),
+        ),
+        h("p", { class: "hint" }, text.invoices.trashLead(30)),
+        error,
+        list,
+      ),
+    );
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    await refreshTrash();
+  }
+
   // --- the detail of one invoice ---------------------------------------------------------
 
   function openDetail(invoice) {
@@ -270,6 +392,8 @@ export function invoicesView(ctx) {
     const inputs = {
       number: h("input", { id: "d-number", type: "text", maxLength: 100, value: invoice.number, required: true }),
       issue_date: h("input", { id: "d-date", type: "date", value: invoice.issue_date, required: true }),
+      due_date: h("input", { id: "d-due", type: "date", value: invoice.due_date ?? "" }),
+      tags: h("input", { id: "d-tags", type: "text", value: invoice.tags.join(", "), autocomplete: "off" }),
       currency: h("input", { id: "d-currency", type: "text", maxLength: 3, value: invoice.currency, required: true, class: "mono" }),
       supplier_id: h(
         "select",
@@ -315,6 +439,8 @@ export function invoicesView(ctx) {
       return {
         number: inputs.number.value.trim(),
         issue_date: inputs.issue_date.value,
+        due_date: inputs.due_date.value === "" ? null : inputs.due_date.value,
+        tags: [...new Set(inputs.tags.value.split(",").map((t) => t.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))].sort(),
         currency: inputs.currency.value.trim().toUpperCase(),
         supplier_id: Number(inputs.supplier_id.value),
         category_id: inputs.category_id.value === "" ? null : Number(inputs.category_id.value),
@@ -329,7 +455,9 @@ export function invoicesView(ctx) {
       const out = {};
       for (const [name, value] of Object.entries(now)) {
         const before = invoice[name];
-        const same = AMOUNT_FIELDS.includes(name) ? Number(value) === Number(before) && value !== "" : value === before;
+        const same = name === "tags"
+          ? value.join("\u0000") === [...before].sort().join("\u0000")
+          : AMOUNT_FIELDS.includes(name) ? Number(value) === Number(before) && value !== "" : value === before;
         if (!same) out[name] = value;
       }
       return out;
@@ -409,6 +537,7 @@ export function invoicesView(ctx) {
           { class: "grid-2" },
           field(text.fields.number, inputs.number, { id: "d-number" }),
           field(text.fields.issued, inputs.issue_date, { id: "d-date" }),
+          field(text.fields.due, inputs.due_date, { id: "d-due" }),
           field(text.fields.supplier, inputs.supplier_id, { id: "d-supplier" }),
           field(text.fields.category, inputs.category_id, { id: "d-category" }),
           field(text.fields.base, inputs.base_amount, { id: "d-base_amount" }),
@@ -417,6 +546,7 @@ export function invoicesView(ctx) {
           field(text.fields.total, inputs.total_amount, { id: "d-total_amount" }),
           field(text.fields.currency, inputs.currency, { id: "d-currency" }),
           field(text.fields.status, inputs.status, { id: "d-status" }),
+          field(text.fields.tags, inputs.tags, { id: "d-tags", hint: text.fields.tagsHint }),
         ),
         h("p", { class: "hint" }, text.detail.checkHint),
         error,
@@ -446,7 +576,7 @@ export function invoicesView(ctx) {
       "div",
       { class: "title-row" },
       h("h1", { id: "invoices-title" }, text.invoices.title),
-      exporting,
+      h("div", { class: "actions" }, trashButton, exporting),
     ),
     exportError,
     h(
@@ -456,7 +586,9 @@ export function invoicesView(ctx) {
       h("div", null, h("label", { for: "f-status" }, text.invoices.status), status),
       h("div", null, h("label", { for: "f-from" }, text.invoices.from), from),
       h("div", null, h("label", { for: "f-to" }, text.invoices.to), to),
+      h("div", null, h("label", { for: "f-tag" }, text.invoices.tag), tag),
       h("div", { class: "check" }, review, h("label", { for: "f-review" }, text.invoices.onlyReview)),
+      h("div", { class: "check" }, overdue, h("label", { for: "f-overdue" }, text.invoices.onlyOverdue)),
       reset,
     ),
     body,

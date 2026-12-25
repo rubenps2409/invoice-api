@@ -4,6 +4,7 @@ import { text } from "./strings.js";
 import { dateTime, integer } from "./format.js";
 import { features } from "./features.js";
 import { confirmButton, field, alertBox, infoBox, show } from "./ui.js";
+import { securitySections } from "./security.js";
 
 function profile(ctx) {
   const user = ctx.user;
@@ -204,6 +205,7 @@ export function accountView(ctx) {
     profile(ctx),
     quality(),
     passwordForm(ctx),
+    ...securitySections(),
     dataSection(ctx),
   );
 }

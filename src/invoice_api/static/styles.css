@@ -1213,3 +1213,48 @@ tr.flagged td:first-child {
     display: none;
   }
 }
+
+/* Security section: secrets and keys are shown to be copied. */
+.secret {
+  padding: 0.6rem 0.75rem;
+  border: 1px dashed var(--line, currentColor);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.keys li,
+.recovery li {
+  padding: 0.25rem 0;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.2rem;
+}
+
+.tag {
+  padding: 0 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--muted, inherit);
+}
+
+.badge.overdue {
+  background: #fde8e8;
+  color: #8a1c1c;
+}
+
+@media (prefers-color-scheme: dark) {
+  .badge.overdue {
+    background: #3a1c1c;
+    color: #f3b4b4;
+  }
+}
+
+.trash li {
+  padding: 0.35rem 0;
+}
