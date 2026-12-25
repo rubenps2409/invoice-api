@@ -106,7 +106,9 @@ only when calls are 5 to 60 minutes apart, for a prompt that costs 0.02 cents un
 **Why "evidence" flags instead of model confidence scores?**
 Models are poorly calibrated about their own certainty; a check against the source text is
 not. Each amount and identifier is compared with the figures printed in the text, and anything
-not found is flagged. Run offline over the 51 text invoices of the eval, it flags two: one whose
+not found is flagged. So is the issue date, whose parts have to be together: the year alone is often
+in the invoice number too. The only two mistakes of the last eval were a year read wrong, and this
+finds both. Run offline over the 51 text invoices of the eval, it flags two: one whose
 items share a rate, so its figures by rate are sums, and one whose text also names another currency.
 
 **How would you stop a compromised app from wrecking the database?**

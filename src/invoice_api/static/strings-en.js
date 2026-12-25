@@ -120,6 +120,7 @@ export const en = {
       withholding_not_printed: "the withholding is not printed in the source",
       tax_breakdown_inconsistent: "the tax by rate does not add up or is not its rate of the base: check it",
       tax_breakdown_not_printed: "a figure of the tax by rate is not printed in the source",
+      date_not_printed: "the issue date was not found in the source",
       date_implausible: "the issue date looks implausible",
       currency_mismatch: "the currency is not the one the text names",
       possible_duplicate: "another invoice of this supplier has the same total a few days apart",

@@ -9,6 +9,7 @@ import pytest
 from evals.cases import CASES, CATEGORIES
 from evals.scans import SCANS
 from invoice_api.config import settings
+from invoice_api.normalization import date_is_printed
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.schemas.invoice import check_amounts
 from invoice_api.services.extraction import FEW_SHOT_EXAMPLES, SYSTEM_PROMPT
@@ -131,6 +132,16 @@ def test_the_expected_breakdown_is_usable_and_each_tax_is_its_rate(case):
         assert abs(line.base_amount * line.rate / 100 - line.tax_amount) <= Decimal("0.01")
         printed = f"{line.rate}".replace(".", "[.,]")
         assert not line.rate or re.search(rf"(?<!\d){printed}\s?%", case.text)
+
+
+@pytest.mark.parametrize("case", EXTRACTION_CASES, ids=lambda c: c.id)
+def test_the_issue_date_is_found_in_every_case_and_another_year_is_not(case):
+    """The mistake the model made in the eval: the right day and month of another year."""
+    issued = ExtractedInvoice.model_validate(case.expected).issue_date
+
+    assert date_is_printed(case.text, issued)
+    for years in (-1, 1):
+        assert not date_is_printed(case.text, issued.replace(year=issued.year + years))
 
 
 def test_the_dataset_covers_several_rates_and_an_exempt_part():

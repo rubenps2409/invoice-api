@@ -50,9 +50,9 @@ def test_a_number_that_is_not_in_the_text_is_flagged():
 
 @pytest.mark.parametrize("printed", ["A 1", "a-1", "Nº A/1", "A.1"])
 def test_punctuation_and_case_do_not_hide_a_printed_number(printed):
-    assert (
-        reasons(text=f"Factura {printed} base 100,00 iva 21,00 total 121,00 B12345678") == []
-    )
+    text = f"Factura {printed} 15/03/2026 base 100,00 iva 21,00 total 121,00 B12345678"
+
+    assert reasons(text=text) == []
 
 
 def test_a_tax_id_that_is_not_in_the_text_is_flagged():
@@ -60,9 +60,9 @@ def test_a_tax_id_that_is_not_in_the_text_is_flagged():
 
 
 def test_a_tax_id_printed_with_separators_still_matches():
-    assert (
-        reasons(text="Factura A-1 CIF B-123.456.78 Base 100,00 IVA 21,00 Total 121,00") == []
-    )
+    text = "Factura A-1 15/03/2026 CIF B-123.456.78 Base 100,00 IVA 21,00 Total 121,00"
+
+    assert reasons(text=text) == []
 
 
 def test_an_amount_that_is_not_printed_is_flagged():
@@ -79,7 +79,8 @@ def test_a_summed_tax_is_flagged_and_a_printed_withholding_is_not():
         total_amount="848.00",
     )
     text = (
-        "Factura A-1 NIF B12345678 Base 800,00 IVA 100,00 IVA 68,00 IRPF -120,00 Total 848,00"
+        "Factura A-1 15/03/2026 NIF B12345678 Base 800,00 IVA 100,00 IVA 68,00 IRPF -120,00"
+        " Total 848,00"
     )
 
     assert reasons(invoice, text=text) == [ReviewReason.TAX_NOT_PRINTED]
@@ -100,7 +101,9 @@ def test_an_implausible_date_is_flagged(issued):
 
 @pytest.mark.parametrize("issued", ["2000-01-01", "2026-06-02", "2026-06-03"])
 def test_the_first_date_and_two_days_ahead_are_tolerated(issued):
-    assert reasons(extracted(issue_date=issued)) == []
+    text = TEXT.replace("15/03/2026", issued)
+
+    assert reasons(extracted(issue_date=issued), text=text) == []
 
 
 # --- the tax by rate ----------------------------------------------------------------------
@@ -115,8 +118,8 @@ TWO_RATES = {
     ],
 }
 TWO_RATES_TEXT = (
-    "Factura A-1 NIF B12345678 Base 21%: 100,00 cuota 21,00 Base 10%: 50,00 cuota 5,00"
-    " Total 176,00"
+    "Factura A-1 15/03/2026 NIF B12345678 Base 21%: 100,00 cuota 21,00"
+    " Base 10%: 50,00 cuota 5,00 Total 176,00"
 )
 
 
@@ -145,7 +148,7 @@ def test_a_figure_of_a_rate_that_is_not_printed_is_flagged_with_the_sums():
 
 def test_a_breakdown_does_not_explain_a_withholding():
     invoice = extracted(
-        **{**TWO_RATES, "withholding_amount": "15.00", "total_amount": "161.00"}
+        **{**TWO_RATES, "withholding_amount": "17.00", "total_amount": "159.00"}
     )
 
     assert reasons(invoice, text=TWO_RATES_TEXT) == [ReviewReason.WITHHOLDING_NOT_PRINTED]
@@ -154,7 +157,7 @@ def test_a_breakdown_does_not_explain_a_withholding():
 @pytest.mark.parametrize("printed", ["21%", "21 %", "21,00 %", "21.0%"])
 def test_a_single_rate_only_has_to_be_printed(printed):
     invoice = extracted(tax_lines=[{"rate": 21, "base_amount": 100, "tax_amount": 21}])
-    text = f"Factura A-1 NIF B12345678 Base 100,00 IVA {printed} cuota 21,00 Total 121,00"
+    text = f"Factura A-1 15/03/2026 B12345678 Base 100,00 IVA {printed} 21,00 Total 121,00"
 
     assert reasons(invoice, text=text) == []
 
@@ -166,7 +169,7 @@ def test_a_rate_that_is_not_printed_is_flagged():
         total_amount="110.00",
         tax_lines=[{"rate": 10, "base_amount": 100, "tax_amount": 10}],
     )
-    text = "Factura A-1 NIF B12345678 Base 100,00 IVA 11,00 Total 110,00 IVA 9,00"
+    text = "Factura A-1 15/03/2026 NIF B12345678 Base 100,00 IVA 11,00 Total 110,00 IVA 9,00"
 
     assert ReviewReason.TAX_BREAKDOWN_NOT_PRINTED in reasons(invoice, text=text)
 
@@ -178,7 +181,9 @@ def test_an_exempt_base_does_not_need_its_zero_printed():
         tax_lines=[{"rate": 0, "base_amount": 100, "tax_amount": 0}],
     )
 
-    assert reasons(invoice, text="Factura A-1 B12345678 Exenta 100,00 Total 100,00") == []
+    text = "Factura A-1 15/03/2026 B12345678 Exenta 100,00 Total 100,00"
+
+    assert reasons(invoice, text=text) == []
 
 
 @pytest.mark.parametrize(
@@ -198,10 +203,27 @@ def test_a_breakdown_that_was_dropped_is_flagged():
     assert reasons(invoice) == [ReviewReason.TAX_BREAKDOWN_INCONSISTENT]
 
 
+def test_a_year_that_is_not_the_printed_one_is_flagged():
+    text = TEXT.replace("A-1", "A-1/2025")
+
+    assert reasons(extracted(issue_date="2025-03-15"), text=text) == [
+        ReviewReason.DATE_NOT_PRINTED
+    ]
+
+
+def test_the_date_of_a_scan_cannot_be_looked_up():
+    assert ReviewReason.DATE_NOT_PRINTED not in reasons(text=None)
+
+
 def test_several_reasons_come_together():
     found = reasons(extracted(invoice_number="Z-9", issue_date="1990-01-01"), retried=True)
 
-    assert found == ["retried", "number_not_printed", "date_implausible"]
+    assert found == [
+        "retried",
+        "number_not_printed",
+        "date_not_printed",
+        "date_implausible",
+    ]
 
 
 # --- through the API ----------------------------------------------------------------------

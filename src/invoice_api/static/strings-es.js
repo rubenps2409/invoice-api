@@ -121,6 +121,7 @@ export const es = {
       withholding_not_printed: "la retención no aparece impresa en el origen",
       tax_breakdown_inconsistent: "el impuesto por tipo no cuadra o no corresponde a su porcentaje de la base: revísalo",
       tax_breakdown_not_printed: "alguna cifra del impuesto por tipo no aparece impresa en el origen",
+      date_not_printed: "la fecha de emisión no se ha encontrado en el origen",
       date_implausible: "la fecha de emisión parece poco verosímil",
       currency_mismatch: "la moneda no es la que nombra el texto",
       possible_duplicate: "otra factura de este proveedor tiene el mismo total con pocos días de diferencia",

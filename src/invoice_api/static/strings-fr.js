@@ -120,6 +120,7 @@ export const fr = {
       withholding_not_printed: "la retenue n'est pas imprimée dans la source",
       tax_breakdown_inconsistent: "la taxe par taux ne correspond pas aux totaux ou au pourcentage de sa base : vérifiez-la",
       tax_breakdown_not_printed: "un montant de la taxe par taux n'est pas imprimé dans la source",
+      date_not_printed: "la date d'émission n'a pas été trouvée dans la source",
       date_implausible: "la date d'émission semble peu plausible",
       currency_mismatch: "la devise n'est pas celle que nomme le texte",
       possible_duplicate: "une autre facture de ce fournisseur a le même total à quelques jours près",

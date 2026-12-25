@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
-from invoice_api.normalization import printed_amounts
+from invoice_api.normalization import date_is_printed, printed_amounts
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.schemas.tax_line import TaxLine
 
@@ -42,6 +42,7 @@ class ReviewReason(StrEnum):
     TAX_BREAKDOWN_INCONSISTENT = "tax_breakdown_inconsistent"
     # A rate, or a figure of an invoice with several, is not in the text.
     TAX_BREAKDOWN_NOT_PRINTED = "tax_breakdown_not_printed"
+    DATE_NOT_PRINTED = "date_not_printed"
     DATE_IMPLAUSIBLE = "date_implausible"
     # The text names a currency (a code or a symbol) and it is not the one returned.
     CURRENCY_MISMATCH = "currency_mismatch"
@@ -122,6 +123,8 @@ def review_reasons(
             reasons.append(ReviewReason.NUMBER_NOT_PRINTED)
         if invoice.supplier_tax_id and _alphanumeric(invoice.supplier_tax_id) not in printed:
             reasons.append(ReviewReason.TAX_ID_NOT_PRINTED)
+        if not date_is_printed(text, invoice.issue_date):
+            reasons.append(ReviewReason.DATE_NOT_PRINTED)
         if currency_contradicts(text, invoice.currency):
             reasons.append(ReviewReason.CURRENCY_MISMATCH)
         figures = printed_amounts(text)

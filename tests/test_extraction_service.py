@@ -696,7 +696,7 @@ async def test_a_number_the_text_does_not_contain_is_flagged():
     client = FakeClient(reply(VALID))
 
     result = await make_extractor(client).extract(
-        "Factura sin numero. Base 100,00 Tax 21,00 Total 121,00"
+        "Factura sin numero, 15/03/2026. Base 100,00 Tax 21,00 Total 121,00"
     )
 
     assert result.review_reasons == ("number_not_printed",)

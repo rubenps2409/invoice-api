@@ -120,6 +120,7 @@ export const pt = {
       withholding_not_printed: "a retenção não aparece impressa na origem",
       tax_breakdown_inconsistent: "o imposto por taxa não bate certo ou não corresponde à sua percentagem da base: confirme",
       tax_breakdown_not_printed: "algum valor do imposto por taxa não aparece impresso na origem",
+      date_not_printed: "a data de emissão não foi encontrada na origem",
       date_implausible: "a data de emissão parece pouco plausível",
       currency_mismatch: "a moeda não é a que o texto indica",
       possible_duplicate: "outra fatura deste fornecedor tem o mesmo total com poucos dias de diferença",

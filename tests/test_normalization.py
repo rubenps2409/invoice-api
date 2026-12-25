@@ -1,8 +1,11 @@
+import time
+from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from invoice_api.normalization import (
+    date_is_printed,
     normalize_tax_id,
     printed_amounts,
     supplier_name_key,
@@ -151,3 +154,65 @@ def test_repeated_separators_have_a_single_reading():
 
 def test_printed_amounts_of_a_text_without_numbers_is_empty():
     assert printed_amounts("No amounts here") == set()
+
+
+# --- dates --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Fecha: 05/03/2026",
+        "Fecha: 5/3/2026.",
+        "Datum: 05.03.2026",
+        "Factuurdatum: 05-03-2026",
+        "Fecha: 05 / 03 / 2026",
+        "Fecha\n05\n03\n2026",
+        "Fecha: 05/03/26",
+        "Date: 03/05/2026",  # month first
+        "Date: 2026-03-05T10:00",
+        "2026年3月5日",
+        "Madrid, 5 de marzo de 2026",
+        "a 5 de marzo del año 2026",
+        "Invoice date: 5 March 2026",
+        "the 5th of March, 2026",
+        "Le 5 févr. 2026",
+        "Rechnungsdatum 5. März 2026",
+        "05-mar-2026",
+        "05-MAR-26",
+        "05MAR2026",
+        "March 5, 2026",
+        "Mar. 5th 2026",
+    ],
+)
+def test_a_date_is_found_however_it_is_printed(text):
+    assert date_is_printed(text, date(2026, 3, 5))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "Factura 2026/0388 - Fecha: 05/03/2025",  # the year is in the number, not the date
+        "Factura 05-2026 del 05/03/2025",
+        "INV-2026-0305\nDate: March 5, 2025",
+        "Fecha: 15/03/2026",
+        "Fecha: 05/03/20261",
+        "Fecha: 6 de marzo de 2026",
+        "Fecha: 05/03",
+        "5 licencias a 26,00 EUR. Fecha: 05/03/2025",
+        "Factura 5\nVencimiento 2026",
+    ],
+)
+def test_another_date_or_loose_figures_are_not_that_date(text):
+    assert not date_is_printed(text, date(2026, 3, 5))
+
+
+@pytest.mark.parametrize("piece", ["5" + " " * 50, "05/", "5 a ", "a 5 ", " a", "年月"])
+def test_looking_for_a_date_takes_time_in_proportion_to_the_text(piece):
+    text = piece * (200_000 // len(piece))
+
+    started = time.perf_counter()
+    date_is_printed(text, date(2026, 5, 5))
+
+    assert time.perf_counter() - started < 1

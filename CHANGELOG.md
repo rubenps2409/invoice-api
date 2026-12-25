@@ -4,6 +4,10 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### The issue date is looked up too (2026-12-25)
+- A new review reason, `date_not_printed`: the issue date is not in the text, in figures or with the
+  month in words. It finds a year read wrong, which the check of plausible dates let through.
+
 ### Invoices with several tax rates, scans in the eval (2026-12-25)
 - An invoice can say how its base and its tax split by rate: `tax_lines`, a list of `rate`,
   `base_amount` and `tax_amount` (table `invoice_tax_lines`). It is optional, and when it is there it

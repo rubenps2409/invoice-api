@@ -1,8 +1,9 @@
 """Normalisation of tax ids and supplier names (to recognise the same supplier
-written in different ways) and reading of the amounts printed in an invoice."""
+written in different ways) and reading of the amounts and dates printed in an invoice."""
 
 import re
 import unicodedata
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from invoice_api.models.supplier import SUPPLIER_TAX_ID_MAX_LENGTH
@@ -113,3 +114,33 @@ def printed_amounts(text: str) -> set[Decimal]:
                 # (the columns hold 10 digits), and one such token must not fail the request.
                 continue
     return amounts
+
+
+# What goes between the parts of a date. Bounded, so a long blank costs nothing.
+_DATE_SEPARATOR = r"[\s./\-年月]{1,5}"
+_WORD = r"[^\W\d_]{1,12}"
+_WORD_GAP = r"(?:[^\S\n]|[.,'’/\-]){1,4}"
+
+
+def date_is_printed(text: str, day: date) -> bool:
+    """Whether the text has this date, in figures or with the month as a word.
+
+    The parts have to be together: the year alone is often in the invoice number too. In
+    figures any usual order counts, and a month in words is not read (it can be in any
+    language), so what this finds is a wrong day or a wrong year.
+    """
+    d, m, long_year = rf"0?{day.day}", rf"0?{day.month}", str(day.year)
+    short_year = f"{day.year % 100:02d}"
+    year = f"(?:{long_year}|{short_year})"
+    sep = _DATE_SEPARATOR
+    forms = (
+        f"{d}{sep}{m}{sep}{year}",
+        f"{m}{sep}{d}{sep}{year}",
+        f"{year}{sep}{m}{sep}{d}",
+        # "12 de marzo de 2026", "3rd of March 2026", "12-mar-2026"
+        f"{d}(?:{_WORD_GAP})?{_WORD}(?:{_WORD_GAP}{_WORD}){{0,3}}(?:{_WORD_GAP})?{long_year}",
+        f"{d}-{_WORD}-{short_year}",
+        # "March 3, 2026"
+        rf"{_WORD}{_WORD_GAP}{d}(?:st|nd|rd|th)?[\s,.]{{1,3}}{long_year}",
+    )
+    return re.search(rf"(?<!\d)(?:{'|'.join(forms)})(?!\d)", text) is not None
