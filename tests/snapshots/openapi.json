@@ -3486,7 +3486,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 200,
+                  "maxLength": 1000,
                   "type": "string"
                 },
                 {
@@ -5706,7 +5706,7 @@
     },
     "/api/v1/users/me/export": {
       "get": {
-        "description": "Everything the service holds about the user, as one JSON document (the right of\naccess and of portability). Passwords and tokens are not part of it.",
+        "description": "Everything the service holds about the user, as one JSON document (the right of\naccess and of portability). Passwords, keys and tokens are not part of it: only their\nnames and dates.",
         "operationId": "export_my_data_api_v1_users_me_export_get",
         "responses": {
           "200": {

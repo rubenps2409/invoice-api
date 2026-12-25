@@ -8,7 +8,7 @@ from fastapi import Depends, Query, status
 from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import InvoiceStatus
 from invoice_api.models.invoice import INVOICE_MAX_TAGS
-from invoice_api.schemas.common import DbId, Money
+from invoice_api.schemas.common import DbId, Money, NoNul
 from invoice_api.schemas.invoice import normalize_tag
 from invoice_api.services.invoice_queries import InvoiceFilter, SortField, SortOrder
 
@@ -30,7 +30,7 @@ def _filters(
     ] = None,
     needs_review: bool | None = None,
     tag: Annotated[
-        list[str] | None,
+        list[NoNul] | None,
         Query(max_length=INVOICE_MAX_TAGS, description="Repeat it to require several tags"),
     ] = None,
     overdue: Annotated[
@@ -42,7 +42,7 @@ def _filters(
     min_total: Annotated[Money | None, Query(description="total_amount >= this")] = None,
     max_total: Annotated[Money | None, Query(description="total_amount <= this")] = None,
     q: Annotated[
-        str | None,
+        NoNul | None,
         Query(max_length=_SEARCH_MAX_LENGTH, description="Number or supplier name"),
     ] = None,
 ) -> InvoiceFilter:

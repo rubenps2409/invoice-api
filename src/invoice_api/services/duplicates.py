@@ -9,6 +9,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date, timedelta
+from operator import itemgetter
 
 from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +20,14 @@ WINDOW = timedelta(days=7)
 MAX_PAIRS = 100
 # Invoices compared, the oldest first, among those that share supplier, currency and total.
 _MAX_COMPARED = 10_000
+
+
+def _window(day: date) -> tuple[date, date]:
+    """The first and the last day that are near this one, within what a date can be."""
+    return (
+        max(day, date.min + WINDOW) - WINDOW,
+        min(day, date.max - WINDOW) + WINDOW,
+    )
 
 
 async def find_similar(
@@ -37,9 +46,12 @@ async def find_similar(
         Invoice.currency == currency,
         Invoice.total_amount == total_amount,
         Invoice.status != InvoiceStatus.CANCELLED,
-        Invoice.issue_date.between(issue_date - WINDOW, issue_date + WINDOW),
+        Invoice.issue_date.between(*_window(issue_date)),
     )
     return list((await db.scalars(stmt.order_by(Invoice.id))).all())
+
+
+_day = itemgetter(0)
 
 
 def _pair_up(rows: Sequence[Row]) -> list[tuple[int, int]]:
@@ -56,10 +68,9 @@ def _pair_up(rows: Sequence[Row]) -> list[tuple[int, int]]:
     pairs: list[tuple[int, int]] = []
     for id_, issued, *group in rows:
         members = groups[tuple(group)]
+        first, last = _window(issued)
         near = members[
-            bisect_left(members, (issued - WINDOW, 0)) : bisect_right(
-                members, (issued + WINDOW + timedelta(days=1), 0)
-            )
+            bisect_left(members, first, key=_day) : bisect_right(members, last, key=_day)
         ]
         pairs += [(id_, other) for other in sorted(o for _, o in near if o > id_)]
         if len(pairs) >= MAX_PAIRS:
@@ -92,4 +103,5 @@ async def find_pairs(db: AsyncSession, user_id: int) -> list[tuple[Invoice, Invo
     pairs = _pair_up(rows.all())
     ids = {id_ for pair in pairs for id_ in pair}
     found = {i.id: i for i in await db.scalars(select(Invoice).where(Invoice.id.in_(ids)))}
-    return [(found[a], found[b]) for a, b in pairs]
+    # One may have been deleted since the pairs were read.
+    return [(found[a], found[b]) for a, b in pairs if a in found and b in found]

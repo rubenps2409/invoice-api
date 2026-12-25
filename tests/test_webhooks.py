@@ -619,3 +619,82 @@ async def test_guessing_the_password_with_webhooks_is_limited(client, headers_a,
     ]
 
     assert statuses == [422, 429]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://[notanip]/x",
+        "https://[abc/",
+        "https://exa\u2100mple.com/",
+        "https://hooks.example.com/\0",
+        "https://hooks.example.com/a b",
+        "https://hooks.example.com:70000/",
+        "https://hooks.example.com\\@127.0.0.1/",
+    ],
+)
+async def test_an_address_that_cannot_be_read_is_422(client, headers_a, sender, url):
+    sender.resolves = {"%5Babc": []}
+    response = await register(client, headers_a, url=url)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "webhook_url_refused"
+
+
+async def test_a_name_in_other_letters_is_looked_up_and_told_in_ascii(monkeypatch):
+    seen = {}
+
+    def answer(request):
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers["host"]
+        seen["sni"] = request.extensions["sni_hostname"]
+        return httpx2.Response(204)
+
+    real = httpx2.AsyncClient
+    monkeypatch.setattr(
+        webhooks.httpx2,
+        "AsyncClient",
+        lambda **kwargs: real(transport=httpx2.MockTransport(answer), **kwargs),
+    )
+    url = "https://münchen.example:8443/añadir?q=1"
+
+    assert webhooks.check_url_shape(url) == ("xn--mnchen-3ya.example", 8443)
+    assert await HttpSender().post(url, "2606:4700::1", {}, b"{}") == 204
+    assert seen == {
+        "url": "https://[2606:4700::1]:8443/a%C3%B1adir?q=1",
+        "host": "xn--mnchen-3ya.example:8443",
+        "sni": "xn--mnchen-3ya.example",
+    }
+
+
+async def test_the_addresses_keep_the_order_of_the_system(monkeypatch):
+    def found(*args, **kwargs):
+        return [(0, 0, 0, "", (a, 443)) for a in ("34.120.5.6", "2600:1901::1", "34.120.5.6")]
+
+    monkeypatch.setattr(webhooks.socket, "getaddrinfo", found)
+
+    assert await HttpSender().resolve("example.com", 443) == ["34.120.5.6", "2600:1901::1"]
+
+
+async def test_the_next_address_is_tried_when_one_cannot_be_reached(client, headers_a, sender):
+    sender.resolves = {"hooks.example.com": ["2600:1901::1", PUBLIC_IP]}
+    created = await hook(client, headers_a)
+    sender.statuses = [httpx2.ConnectError("no route"), 204]
+
+    response = await client.post(f"{URL}/{created['id']}/test", headers=headers_a)
+
+    assert response.json() == {"delivered": True, "status_code": 204}
+    assert [address for _, address, _, _ in sender.posts] == ["2600:1901::1", PUBLIC_IP]
+
+
+async def test_a_delivery_that_may_have_arrived_is_not_sent_to_the_next_address(
+    client, headers_a, sender
+):
+    sender.resolves = {"hooks.example.com": ["2600:1901::1", PUBLIC_IP]}
+    created = await hook(client, headers_a)
+    sender.statuses = [httpx2.ReadTimeout("slow"), 204]
+
+    response = await client.post(f"{URL}/{created['id']}/test", headers=headers_a)
+
+    assert response.json()["delivered"] is False
+    assert len(sender.posts) == 1

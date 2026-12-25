@@ -25,7 +25,6 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
-from urllib.parse import urlsplit
 
 import httpx2
 from fastapi import BackgroundTasks
@@ -87,19 +86,28 @@ def sign(secret: str, timestamp: int, body: bytes) -> str:
     return f"t={timestamp},v1={mac.hexdigest()}"
 
 
+_MAX_PORT = 65_535
+_NOT_FOUND = "The host does not resolve"
+
+
 def check_url_shape(url: str) -> tuple[str, int]:
-    """The host and port of an acceptable address, or UnsafeUrl."""
-    parts = urlsplit(url)
+    """The host and port of an acceptable address, or UnsafeUrl. Read by the client that will
+    connect, so that what is checked is where it goes, and the host is in its ASCII form."""
+    if not url.isprintable() or " " in url:
+        raise UnsafeUrl("The address has a character that is not allowed")
+    try:
+        parts = httpx2.URL(url)
+    except httpx2.InvalidURL as exc:
+        raise UnsafeUrl("The address is not valid") from exc
     allowed = {"https", "http"} if settings.WEBHOOK_ALLOW_HTTP else {"https"}
     if parts.scheme not in allowed:
         raise UnsafeUrl("The address must start with https://")
-    if not parts.hostname or parts.username or parts.password:
+    if not parts.host or parts.userinfo:
         raise UnsafeUrl("The address needs a host and no user or password")
-    try:
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError as exc:
-        raise UnsafeUrl("The port is not valid") from exc
-    return parts.hostname, port
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    if port > _MAX_PORT:
+        raise UnsafeUrl("The port is not valid")
+    return parts.raw_host.decode(), port
 
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
@@ -122,7 +130,7 @@ def _embedded_ipv4(
 
 def check_public(addresses: list[str]) -> None:
     if not addresses:
-        raise UnsafeUrl("The host does not resolve")
+        raise UnsafeUrl(_NOT_FOUND)
     for address in addresses:
         try:
             ip = ipaddress.ip_address(address)
@@ -150,26 +158,23 @@ class HttpSender:
             infos = await asyncio.get_running_loop().run_in_executor(_lookups, look_up)
         except (OSError, UnicodeError):  # UnicodeError: a label too long for DNS
             return []
-        return sorted({str(info[4][0]) for info in infos})
+        # In the order the system prefers: it knows whether this machine has IPv6.
+        return list(dict.fromkeys(str(info[4][0]) for info in infos))
 
     async def post(self, url: str, address: str, headers: dict[str, str], body: bytes) -> int:
-        parts = urlsplit(url)
-        host = parts.hostname or ""
-        literal = f"[{address}]" if ":" in address else address
-        netloc = literal + (f":{parts.port}" if parts.port else "")
-        target = parts._replace(netloc=netloc).geturl()
+        named = httpx2.URL(url)
         # The connection goes to the address that was checked; the name is still what the
         # certificate is checked against and what the server is told.
-        request_headers = {**headers, "Host": parts.netloc.rpartition("@")[2]}
+        request_headers = {**headers, "Host": named.netloc.decode()}
         async with httpx2.AsyncClient(
             timeout=settings.WEBHOOK_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False
         ) as client:
             request = client.build_request(
                 "POST",
-                target,
+                named.copy_with(host=address),
                 content=body,
                 headers=request_headers,
-                extensions={"sni_hostname": host},
+                extensions={"sni_hostname": named.raw_host.decode()},
             )
             response = await client.send(request, stream=True)
             await response.aclose()
@@ -191,7 +196,7 @@ async def validate_url(sender: Sender, url: str) -> None:
             async with asyncio.timeout(settings.WEBHOOK_TIMEOUT_SECONDS):
                 addresses = await sender.resolve(host, port)
         except TimeoutError as exc:
-            raise UnsafeUrl("The host does not resolve") from exc
+            raise UnsafeUrl(_NOT_FOUND) from exc
     if settings.WEBHOOK_ALLOW_HTTP:
         return  # local trials need loopback addresses
     check_public(addresses)
@@ -236,6 +241,8 @@ async def _attempt(sender: Sender, target: Target, event: str, body: bytes) -> i
         addresses = [host]
     except ValueError:
         addresses = await sender.resolve(host, port)
+    if not addresses:
+        raise UnsafeUrl(_NOT_FOUND)
     if not settings.WEBHOOK_ALLOW_HTTP:
         check_public(addresses)  # checked again: a name can change what it points to
     timestamp = int(time.time())
@@ -245,7 +252,12 @@ async def _attempt(sender: Sender, target: Target, event: str, body: bytes) -> i
         "X-Webhook-Event": event,
         SIGNATURE_HEADER: sign(secret_for(target.id, target.salt), timestamp, body),
     }
-    return await sender.post(target.url, addresses[0], headers, body)
+    for address in addresses[:-1]:
+        try:
+            return await sender.post(target.url, address, headers, body)
+        except httpx2.ConnectError:
+            continue  # nothing was sent: the host may have another address that answers
+    return await sender.post(target.url, addresses[-1], headers, body)
 
 
 async def ping(sender: Sender, target: Target) -> int | None:

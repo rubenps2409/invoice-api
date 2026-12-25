@@ -974,3 +974,34 @@ async def test_only_one_export_at_a_time_each(client, headers_a, headers_b, monk
     assert somebody_else.status_code == 200
     assert (await first).status_code == 200
     assert (await client.get("/api/users/me/export", headers=headers_a)).status_code == 200
+
+
+async def test_the_export_holds_the_trash_the_history_and_the_names_of_the_keys(
+    client, headers_a, headers_b, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a, "Acme")
+    kept = await make_invoice(headers_a, supplier["id"], number="KEPT")
+    await client.patch(
+        f"/api/invoices/{kept['id']}", json={"number": "NEW"}, headers=headers_a
+    )
+    gone = await make_invoice(headers_a, supplier["id"], number="GONE")
+    await client.delete(f"/api/invoices/{gone['id']}", headers=headers_a)
+    key = await client.post(
+        "/api/api-keys", json={"password": PASSWORD, "name": "script"}, headers=headers_a
+    )
+
+    body = (await client.get("/api/users/me/export", headers=headers_a)).json()
+    others = (await client.get("/api/users/me/export", headers=headers_b)).json()
+
+    assert [t["invoice"]["number"] for t in body["trash"]] == ["GONE"]
+    (change,) = body["invoice_changes"]
+    assert (change["invoice_id"], change["old_value"], change["new_value"]) == (
+        kept["id"],
+        "KEPT",
+        "NEW",
+    )
+    assert [k["name"] for k in body["api_keys"]] == ["script"]
+    assert "api_key_created" in {e["event"] for e in body["audit_trail"]}
+    assert body["webhooks"] == []
+    assert key.json()["key"] not in str(body) and "key_hash" not in str(body)
+    assert others["trash"] == others["invoice_changes"] == others["api_keys"] == []

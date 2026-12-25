@@ -17,7 +17,8 @@ async def find_owned[T: _Owned](
 ) -> T | None:
     stmt = select(model).where(model.id == row_id, model.user_id == user_id)
     if lock:
-        stmt = stmt.with_for_update()
+        # Read again even if the session already has it: a lock on old values is no lock.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     return await db.scalar(stmt)
 
 

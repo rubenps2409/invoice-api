@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from invoice_api.config import settings
 from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import Category, Invoice, InvoiceTrash, Supplier
+from invoice_api.services.trash import purge_expired
 
 _Stored = type[Category] | type[Invoice] | type[InvoiceTrash] | type[Supplier]
 
@@ -24,10 +25,17 @@ def _refuse(detail: str) -> ApiError:
     return ApiError(status.HTTP_409_CONFLICT, Problem(ErrorCode.STORAGE_LIMIT, detail))
 
 
-async def ensure_room_for_invoice(db: AsyncSession, user_id: int) -> None:
+async def _count_invoices(db: AsyncSession, user_id: int) -> int:
     # The trash counts, or creating and deleting in a loop would have no limit.
-    stored = await _count(db, user_id, Invoice) + await _count(db, user_id, InvoiceTrash)
-    if stored >= settings.MAX_INVOICES_PER_USER:
+    return await _count(db, user_id, Invoice) + await _count(db, user_id, InvoiceTrash)
+
+
+async def ensure_room_for_invoice(db: AsyncSession, user_id: int) -> None:
+    if await _count_invoices(db, user_id) < settings.MAX_INVOICES_PER_USER:
+        return
+    # What expired in the trash is only removed when somebody uses the trash.
+    await purge_expired(db, user_id)
+    if await _count_invoices(db, user_id) >= settings.MAX_INVOICES_PER_USER:
         raise _refuse("Too many invoices stored: delete some and remove them from the trash")
 
 

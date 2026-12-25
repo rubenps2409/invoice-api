@@ -1,7 +1,9 @@
 """Search, sort, total count, summary and CSV export of the invoices."""
 
+import base64
 import csv
 import io
+import json
 import time
 from itertools import product
 from string import ascii_uppercase
@@ -522,3 +524,60 @@ async def test_the_summary_of_many_currencies_reads_each_row_once(monkeypatch):
         len(c.by_month) == len(c.by_category) == len(c.by_tax_rate) == 1
         for c in summary.currencies
     )
+
+
+async def test_every_page_can_be_reached_whatever_the_numbers_are_written_in(
+    client, headers_a, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a)
+    numbers = {
+        "請" * 99 + "1",
+        "請" * 100,
+        "б" * 100,
+        "\U0001f9fe" * 100,
+        'a"\\' * 33,
+        "z" * 100,
+    }
+    for number in numbers:
+        await make_invoice(headers_a, supplier["id"], number=number)
+
+    seen, after = [], None
+    while after is not None or not seen:
+        params = {"sort": "number", "limit": 1} | ({"after": after} if after else {})
+        page = await client.get("/api/invoices", params=params, headers=headers_a)
+        assert page.status_code == 200, page.text
+        seen += [i["number"] for i in page.json()]
+        after = page.headers.get("X-Next-Cursor")
+
+    assert len(seen) == len(numbers) and set(seen) == numbers
+
+
+@pytest.mark.parametrize(
+    ("sort", "value", "last_id"),
+    [
+        ("number", "a\0b", 1),
+        ("total_amount", "1E+999999", 1),
+        ("total_amount", "NaN", 1),
+        ("total_amount", "1.00", 10**30),
+        ("total_amount", "1.00", "x"),
+        ("issue_date", "31/12/2026", 1),
+        ("created_at", "2026-12-31T00:00:00", 1),
+        ("number", None, 1),
+    ],
+)
+async def test_a_made_up_cursor_is_refused(client, headers_a, sort, value, last_id):
+    raw = json.dumps([sort, "desc", value, last_id]).encode()
+    cursor = base64.urlsafe_b64encode(raw).decode()
+
+    response = await client.get(
+        "/api/invoices", params={"sort": sort, "after": cursor}, headers=headers_a
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_cursor"
+
+
+async def test_a_long_search_is_still_refused(client, headers_a):
+    response = await client.get("/api/invoices", params={"q": "x" * 101}, headers=headers_a)
+
+    assert response.status_code == 422

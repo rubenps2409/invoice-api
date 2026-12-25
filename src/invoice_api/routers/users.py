@@ -1,24 +1,32 @@
 import asyncio
 import json
 from collections.abc import Sequence
+from typing import Any
 
 from fastapi import APIRouter, Response, status
-from sqlalchemy import delete, select, update
+from pydantic import BaseModel
+from sqlalchemy import Select, delete, select, update
 
 from invoice_api.db_helpers import read_in_parts
 from invoice_api.dependencies import DbSession, OneExport, SessionUser, lock_account
 from invoice_api.models import (
+    ApiKey,
     AuditEvent,
     Category,
     Invoice,
+    InvoiceChange,
+    InvoiceTrash,
     LlmCall,
     OneTimeToken,
     Supplier,
     User,
+    Webhook,
 )
 from invoice_api.routers.auth import check_current_password
-from invoice_api.schemas.invoice import InvoiceRead
+from invoice_api.schemas.api_key import ApiKeyRead
+from invoice_api.schemas.invoice import InvoiceChangeRead, InvoiceRead
 from invoice_api.schemas.user import AuditEventRead, PasswordConfirmation, UserRead
+from invoice_api.schemas.webhook import WebhookRead
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -38,16 +46,28 @@ async def read_audit_trail(user: SessionUser, db: DbSession) -> Sequence[AuditEv
     return events.all()
 
 
+def _as(schema: type[BaseModel], row: object) -> dict[str, Any]:
+    return schema.model_validate(row).model_dump(mode="json")
+
+
 def _account_document(user: User, found: dict[str, list]) -> bytes:
     document = {
-        "user": UserRead.model_validate(user).model_dump(mode="json"),
+        "user": _as(UserRead, user),
         "categories": [{"id": c.id, "name": c.name} for c in found["categories"]],
         "suppliers": [
             {"id": s.id, "name": s.name, "tax_id": s.tax_id} for s in found["suppliers"]
         ],
-        "invoices": [
-            InvoiceRead.model_validate(i).model_dump(mode="json") for i in found["invoices"]
+        "invoices": [_as(InvoiceRead, i) for i in found["invoices"]],
+        "invoice_changes": [
+            {"invoice_id": c.invoice_id} | _as(InvoiceChangeRead, c) for c in found["changes"]
         ],
+        "trash": [
+            {"deleted_at": t.deleted_at.isoformat(), "invoice": t.payload}
+            for t in found["trash"]
+        ],
+        "api_keys": [_as(ApiKeyRead, k) for k in found["api_keys"]],
+        "webhooks": [_as(WebhookRead, w) for w in found["webhooks"]],
+        "audit_trail": [_as(AuditEventRead, e) for e in found["audit"]],
         "extraction_calls": [
             {
                 "created_at": c.created_at.isoformat(),
@@ -66,19 +86,31 @@ def _account_document(user: User, found: dict[str, list]) -> bytes:
 @router.get("/me/export", dependencies=[OneExport])
 async def export_my_data(user: SessionUser, db: DbSession) -> Response:
     """Everything the service holds about the user, as one JSON document (the right of
-    access and of portability). Passwords and tokens are not part of it."""
+    access and of portability). Passwords, keys and tokens are not part of it: only their
+    names and dates."""
     tables = {
         "categories": Category,
         "suppliers": Supplier,
         "invoices": Invoice,
+        "trash": InvoiceTrash,
+        "api_keys": ApiKey,
+        "webhooks": Webhook,
+        "audit": AuditEvent,
         "calls": LlmCall,
     }
+    wanted: dict[str, Select] = {
+        name: select(model).where(model.user_id == user.id).order_by(model.id)
+        for name, model in tables.items()
+    }
+    wanted["changes"] = (
+        select(InvoiceChange)
+        .join(Invoice, Invoice.id == InvoiceChange.invoice_id)
+        .where(Invoice.user_id == user.id)
+        .order_by(InvoiceChange.id)
+    )
     found: dict[str, list] = {}
-    for name, model in tables.items():
-        rows = await read_in_parts(
-            db, select(model).where(model.user_id == user.id).order_by(model.id)
-        )
-        found[name] = [row for (row,) in rows]
+    for name, stmt in wanted.items():
+        found[name] = [row for (row,) in await read_in_parts(db, stmt)]
     content = await asyncio.to_thread(_account_document, user, found)
     return Response(content, media_type="application/json")
 
@@ -92,7 +124,7 @@ async def delete_account(data: PasswordConfirmation, user: SessionUser, db: DbSe
     """
     user_id, token_version = user.id, user.token_version
     await check_current_password(db, user, data.password)
-    await lock_account(db, user_id, token_version)
+    await lock_account(db, user_id, token_version, deleting=True)
     # Invoices first: they point at suppliers and categories.
     await db.execute(delete(Invoice).where(Invoice.user_id == user_id))
     await db.execute(delete(Supplier).where(Supplier.user_id == user_id))

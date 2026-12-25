@@ -3,6 +3,7 @@
 import re
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -145,3 +146,24 @@ def test_the_output_mode_is_json_or_tool_only():
             SECRET_KEY="k" * 40,
             LLM_OUTPUT_MODE="xml",  # ty: ignore[invalid-argument-type]
         )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "REGISTER_MAX_PER_IP",
+        "LOGIN_MAX_FAILURES_PER_IP",
+        "LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL",
+        "EMAIL_MAX_PER_IP",
+        "PASSWORD_CHECK_MAX_FAILURES",
+    ],
+)
+def test_a_limit_of_zero_is_refused_at_the_start(name):
+    values: dict[str, Any] = {
+        "_env_file": None,
+        "DATABASE_URL": "postgresql://x",
+        "SECRET_KEY": "a" * 32,
+        name: 0,
+    }
+    with pytest.raises(ValidationError, match=name):
+        Settings(**values)

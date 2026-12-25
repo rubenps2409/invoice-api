@@ -4,7 +4,7 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 
 from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, IdPath, SessionUser, lock_account
@@ -90,7 +90,7 @@ async def list_webhooks(user: SessionUser, db: DbSession) -> Sequence[Webhook]:
 
 @router.delete("/{webhook_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession) -> None:
-    row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
+    row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND, lock=True)
     await db.delete(row)
     await audit.record(db, user.id, AuditEventType.WEBHOOK_DELETED, _host_of(row.url))
     await db.commit()
@@ -99,14 +99,12 @@ async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession) -
 @router.post("/{webhook_id}/enable", response_model=WebhookRead)
 async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession) -> Webhook:
     """Switch a webhook back on after it was disabled for failing too often."""
-    row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
-    await db.execute(
-        update(Webhook)
-        .where(Webhook.id == row.id)
-        .values(disabled_at=None, consecutive_failures=0)
-    )
+    user_id = user.id
+    await lock_account(db, user_id, user.token_version)
+    row = await get_owned(db, Webhook, webhook_id, user_id, _NOT_FOUND, lock=True)
+    row.disabled_at = None
+    row.consecutive_failures = 0
     await db.commit()
-    await db.refresh(row)
     return row
 
 

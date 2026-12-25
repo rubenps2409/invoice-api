@@ -8,6 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from invoice_api.main import app
+from invoice_api.services import duplicates
 from invoice_api.services.duplicates import MAX_PAIRS, WINDOW, _pair_up
 from invoice_api.services.extraction import get_extractor
 from tests.test_extract_endpoint import FakeExtractor, succeed
@@ -152,3 +153,35 @@ def test_thousands_of_look_alikes_are_searched_quickly(step):
 
     assert len(pairs_found) == (MAX_PAIRS if step == 0 else 0)
     assert time.perf_counter() - started < 1
+
+
+@pytest.mark.parametrize("day", ["0001-01-01", "0001-01-07", "9999-12-25", "9999-12-31"])
+async def test_dates_at_the_ends_of_the_calendar_are_compared_too(
+    client, headers_a, supplier, make_invoice, day
+):
+    for number in ("1", "2"):
+        await make_invoice(headers_a, supplier["id"], number=number, issue_date=day)
+
+    assert await pairs(client, headers_a) == [("1", "2")]
+
+
+async def test_an_extraction_with_an_impossible_date_is_stored_and_flagged(client, headers_a):
+    app.dependency_overrides[get_extractor] = lambda: FakeExtractor(
+        succeed(issue_date="9999-12-31")
+    )
+
+    response = await client.post(
+        f"{URL}/extract", json={"text": "Factura 31/12/9999"}, headers=headers_a
+    )
+
+    assert response.status_code == 201, response.text
+
+
+async def test_an_invoice_deleted_while_the_pairs_are_read_is_left_out(
+    client, headers_a, supplier, make_invoice, monkeypatch
+):
+    for number in ("1", "2"):
+        await make_invoice(headers_a, supplier["id"], number=number)
+    monkeypatch.setattr(duplicates, "_pair_up", lambda rows: [(rows[0].id, 999_999)])
+
+    assert await pairs(client, headers_a) == []

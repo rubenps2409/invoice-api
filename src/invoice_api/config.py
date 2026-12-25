@@ -215,21 +215,21 @@ class Settings(BaseSettings):
     # A deleted invoice can be restored for this long, then it is gone for good.
     TRASH_RETENTION_DAYS: int = Field(30, ge=1)
 
-    LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL: int = 5
-    LOGIN_MAX_FAILURES_PER_IP: int = 20
+    LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL: int = Field(5, ge=1)
+    LOGIN_MAX_FAILURES_PER_IP: int = Field(20, ge=1)
     # Sign-ins of any kind, right or wrong: each one costs a deliberately slow hash.
     LOGIN_MAX_PER_IP: int = Field(100, ge=1)
     LOGIN_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     # Password-reset and verification emails: per IP, and per account for the resend.
-    EMAIL_MAX_PER_IP: int = 5
+    EMAIL_MAX_PER_IP: int = Field(5, ge=1)
     # Per mailbox and kind of email, whoever asks: past it nothing is sent, and the answer
     # does not say so.
     EMAIL_MAX_PER_ADDRESS: int = Field(5, ge=1)
     EMAIL_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     # Wrong current passwords when changing a password or deleting an account, per user.
-    PASSWORD_CHECK_MAX_FAILURES: int = 5
+    PASSWORD_CHECK_MAX_FAILURES: int = Field(5, ge=1)
     PASSWORD_CHECK_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
-    REGISTER_MAX_PER_IP: int = 5
+    REGISTER_MAX_PER_IP: int = Field(5, ge=1)
     REGISTER_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
 
     @field_validator("METRICS_TOKEN")

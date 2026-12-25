@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
 
+from pydantic import AwareDatetime, TypeAdapter
 from sqlalchemy import (
     Row,
     Select,
@@ -28,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.db_helpers import read_in_parts
 from invoice_api.models import Category, Invoice, InvoiceStatus, InvoiceTaxLine, Supplier
+from invoice_api.schemas.common import DbId, Money, Str100
 from invoice_api.schemas.summary import (
     CategoryTotal,
     CurrencySummary,
@@ -57,12 +59,14 @@ _COLUMNS = {
     SortField.TOTAL_AMOUNT: Invoice.total_amount,
     SortField.NUMBER: Invoice.number,
 }
-_CURSOR_PARSERS = {
-    SortField.ISSUE_DATE: date.fromisoformat,
-    SortField.CREATED_AT: datetime.fromisoformat,
-    SortField.TOTAL_AMOUNT: Decimal,
-    SortField.NUMBER: str,
+# A cursor comes from the client: its values are held to what the columns can hold.
+_CURSOR_VALUES: dict[SortField, TypeAdapter] = {
+    SortField.ISSUE_DATE: TypeAdapter(date),
+    SortField.CREATED_AT: TypeAdapter(AwareDatetime),
+    SortField.TOTAL_AMOUNT: TypeAdapter(Money),
+    SortField.NUMBER: TypeAdapter(Str100),
 }
+_CURSOR_ID = TypeAdapter(DbId)
 
 
 class InvalidCursor(ValueError):
@@ -137,7 +141,8 @@ class InvoiceFilter:
 
 
 def encode_cursor(sort: SortField, order: SortOrder, invoice: Invoice) -> str:
-    raw = json.dumps([sort, order, str(getattr(invoice, sort)), invoice.id])
+    values = [sort, order, str(getattr(invoice, sort)), invoice.id]
+    raw = json.dumps(values, ensure_ascii=False)
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
@@ -148,10 +153,13 @@ def decode_cursor(
     try:
         padded = cursor + "=" * (-len(cursor) % 4)
         got_sort, got_order, value, last_id = json.loads(base64.urlsafe_b64decode(padded))
-        if (got_sort, got_order) != (sort, order) or not isinstance(last_id, int):
+        if (got_sort, got_order) != (sort, order):
             raise ValueError
-        return _CURSOR_PARSERS[sort](value), last_id
-    except (ValueError, TypeError, KeyError, ArithmeticError):
+        return (
+            _CURSOR_VALUES[sort].validate_python(value),
+            _CURSOR_ID.validate_python(last_id),
+        )
+    except (ValueError, TypeError):
         raise InvalidCursor from None
 
 

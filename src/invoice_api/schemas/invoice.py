@@ -12,7 +12,14 @@ from pydantic import (
 )
 
 from invoice_api.models.invoice import INVOICE_MAX_TAGS, INVOICE_TAG_MAX_LENGTH, InvoiceStatus
-from invoice_api.schemas.common import TOTALS_TOLERANCE, Currency, DbId, Money, Str100
+from invoice_api.schemas.common import (
+    TOTALS_TOLERANCE,
+    Currency,
+    DbId,
+    Money,
+    Str100,
+    reject_nul,
+)
 from invoice_api.schemas.tax_line import TaxLine, TaxLines, check_tax_lines
 
 _NULLABLE = {"category_id", "due_date"}
@@ -23,10 +30,18 @@ def normalize_tag(tag: str) -> str:
     return " ".join(tag.casefold().split())
 
 
+def _stored_tag(tag: str) -> str:
+    # Lower case can be longer ("ß" is "ss"), and PostgreSQL would cut it without a word.
+    stored = normalize_tag(reject_nul(tag))
+    if len(stored) > INVOICE_TAG_MAX_LENGTH:
+        raise ValueError(f"must have at most {INVOICE_TAG_MAX_LENGTH} characters")
+    return stored
+
+
 Tag = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=INVOICE_TAG_MAX_LENGTH),
-    AfterValidator(normalize_tag),
+    AfterValidator(_stored_tag),
 ]
 
 

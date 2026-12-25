@@ -28,6 +28,7 @@ from invoice_api.schemas.user import (
     UserCreate,
     UserRead,
     is_the_email,
+    stored_email,
 )
 from invoice_api.security import (
     SessionInfo,
@@ -255,7 +256,7 @@ async def login(
         Form(max_length=20, description="Two-factor code, if the account has one"),
     ] = None,
 ) -> Token:
-    email = form.username.strip().lower()
+    email = stored_email(form.username)
     # Failures are counted per IP+email and per IP. Counting by email alone would
     # let anyone lock somebody else out by failing on purpose with their email.
     window = _minutes(settings.LOGIN_WINDOW_MINUTES)
@@ -276,7 +277,10 @@ async def login(
         Limit(hash_key(ip), settings.LOGIN_MAX_FAILURES_PER_IP, window),
     )
 
-    user = await db.scalar(select(User).where(User.email == email))
+    # PostgreSQL refuses a text with NUL, so nobody has such an address.
+    user = None
+    if "\x00" not in email:
+        user = await db.scalar(select(User).where(User.email == email))
 
     hashed_password = user.hashed_password if user else _DUMMY_HASH
     # The hash may wait for its turn: do not hold a database connection meanwhile.

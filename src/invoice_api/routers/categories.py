@@ -57,7 +57,7 @@ async def get_category(category_id: IdPath, db: DbSession, user_id: CurrentUserI
 async def update_category(
     category_id: IdPath, data: CategoryUpdate, db: DbSession, user_id: CurrentUserId
 ) -> Category:
-    category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
+    category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND, lock=True)
     category.name = data.name
     await commit_or_conflict(db, unique=_DUPLICATE)
     return category
@@ -65,6 +65,6 @@ async def update_category(
 
 @router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId) -> None:
-    category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
+    category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND, lock=True)
     await db.delete(category)
     await commit_or_conflict(db, unique=_IN_USE, foreign_key=_IN_USE)

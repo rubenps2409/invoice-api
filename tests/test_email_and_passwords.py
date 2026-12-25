@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import smtplib
 from unittest.mock import MagicMock, patch
 
 import httpx2
@@ -209,3 +210,17 @@ def test_the_list_only_holds_passwords_the_policy_would_accept_by_length():
     assert all(len(p) >= PASSWORD_MIN_LENGTH for p in COMMON_PASSWORDS)
     assert all(p == p.casefold() for p in COMMON_PASSWORDS)
     assert len(COMMON_PASSWORDS) > 100
+
+
+async def test_a_refused_address_is_not_written_to_the_log(smtp_settings, caplog):
+    refused = smtplib.SMTPRecipientsRefused(
+        {"secret-name@example.com": (550, b"no such user")}
+    )
+    smtp = MagicMock()
+    smtp.__enter__.return_value = smtp
+    smtp.send_message.side_effect = refused
+    with patch.object(email_module.smtplib, "SMTP", return_value=smtp):
+        await SmtpMailer().send(Email("secret-name@example.com", "s", "b"))
+
+    assert "SMTPRecipientsRefused" in caplog.text
+    assert "secret-name" not in caplog.text

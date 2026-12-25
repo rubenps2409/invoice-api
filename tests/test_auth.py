@@ -317,3 +317,22 @@ async def test_login_requires_form_data_not_json(client):
     )
 
     assert response.status_code == 422
+
+
+async def test_a_name_with_nul_is_a_wrong_login_like_any_other(client):
+    response = await client.post(
+        "/api/auth/login", data={"username": "a\0b@example.com", "password": "x"}
+    )
+
+    assert response.status_code == 401
+    assert response.json()["code"] == "invalid_credentials"
+
+
+@pytest.mark.parametrize(
+    "typed", ["Ana@xn--mnchen-3ya.de", "ana@MÜNCHEN.de", " ana@münchen.de "]
+)
+async def test_an_address_is_found_however_its_domain_is_written(client, typed):
+    created = await create_user(client, "ana@xn--mnchen-3ya.de")
+    assert created["email"] == "ana@münchen.de"
+
+    assert await login_headers(client, typed)

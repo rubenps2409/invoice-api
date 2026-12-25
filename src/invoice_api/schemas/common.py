@@ -12,23 +12,26 @@ from invoice_api.models.invoice import (
 from invoice_api.normalization import normalize_tax_id
 
 
-def _reject_nul(value: str) -> str:
+def reject_nul(value: str) -> str:
     # PostgreSQL text cannot contain NUL
     if "\x00" in value:
         raise ValueError("must not contain NUL characters")
     return value
 
 
+# Any text that ends in a query
+NoNul = Annotated[str, AfterValidator(reject_nul)]
+
 # Required text: stripped, no NUL, 1..N characters
 Str100 = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
-    AfterValidator(_reject_nul),
+    AfterValidator(reject_nul),
 ]
 Str255 = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=255),
-    AfterValidator(_reject_nul),
+    AfterValidator(reject_nul),
 ]
 
 

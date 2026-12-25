@@ -67,7 +67,7 @@ async def get_supplier(supplier_id: IdPath, db: DbSession, user_id: CurrentUserI
 async def update_supplier(
     supplier_id: IdPath, data: SupplierUpdate, db: DbSession, user_id: CurrentUserId
 ) -> Supplier:
-    supplier = await get_owned(db, Supplier, supplier_id, user_id, _NOT_FOUND)
+    supplier = await get_owned(db, Supplier, supplier_id, user_id, _NOT_FOUND, lock=True)
     supplier.name = data.name
     # Omitted means "leave as is"; an explicit null clears it.
     if "tax_id" in data.model_fields_set:
@@ -78,6 +78,6 @@ async def update_supplier(
 
 @router.delete("/{supplier_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_supplier(supplier_id: IdPath, db: DbSession, user_id: CurrentUserId) -> None:
-    supplier = await get_owned(db, Supplier, supplier_id, user_id, _NOT_FOUND)
+    supplier = await get_owned(db, Supplier, supplier_id, user_id, _NOT_FOUND, lock=True)
     await db.delete(supplier)
     await commit_or_conflict(db, unique=_IN_USE, foreign_key=_IN_USE)

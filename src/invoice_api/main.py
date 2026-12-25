@@ -23,6 +23,7 @@ from invoice_api.middleware import (
     BodySizeLimitMiddleware,
     RequestLogMiddleware,
     SecurityHeadersMiddleware,
+    security_headers,
 )
 from invoice_api.routers import (
     api_keys,
@@ -226,16 +227,14 @@ _MAX_FIELD_ERRORS = 20
 
 
 async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
-    found = exc.errors()[:_MAX_FIELD_ERRORS]
+    # Without the value that was sent: it can be a password, or something that JSON cannot
+    # write (NaN, half of a surrogate pair), which would turn this answer into a 500.
+    errors = jsonable_encoder(exc.errors()[:_MAX_FIELD_ERRORS], exclude={"input", "ctx"})
     if not _wants_problem(request):
         return JSONResponse(
-            {
-                "detail": jsonable_encoder(found),
-                "code": ErrorCode.VALIDATION_ERROR,
-            },
+            {"detail": errors, "code": ErrorCode.VALIDATION_ERROR},
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-    errors = jsonable_encoder(found, exclude={"input", "ctx"})
     return _problem(
         request,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -258,7 +257,8 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
             "request_id": request_id,
         },
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        headers={"X-Request-ID": request_id},
+        # Starlette answers this one outside the middleware that adds them to the others.
+        headers={**security_headers(hsts=request.app.state.hsts), "X-Request-ID": request_id},
     )
 
 
@@ -303,7 +303,8 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         },
     )
     app.add_middleware(RequestLogMiddleware)
-    app.add_middleware(SecurityHeadersMiddleware, hsts=environment is Environment.PRODUCTION)
+    app.state.hsts = environment is Environment.PRODUCTION
+    app.add_middleware(SecurityHeadersMiddleware, hsts=app.state.hsts)
     app.add_exception_handler(ExtractionNotConfigured, extraction_not_configured)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(Exception, unexpected_error)
     app.add_exception_handler(StarletteHTTPException, http_error)  # ty: ignore[invalid-argument-type]

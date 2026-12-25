@@ -37,8 +37,9 @@ class SmtpMailer:
     async def send(self, email: Email) -> None:
         try:
             await asyncio.to_thread(self._send, email)
-        except Exception:  # a mail failure must never break the request that asked for it
-            logger.exception("email could not be sent (smtp)")
+        except Exception as exc:  # a mail failure must never break the request that asked
+            # Only the kind of error: its message can carry the address it was for.
+            logger.error("email could not be sent (smtp): %s", type(exc).__name__)
 
     @staticmethod
     def _send(email: Email) -> None:

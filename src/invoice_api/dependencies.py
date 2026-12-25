@@ -118,15 +118,20 @@ async def _session_user(claims: TokenClaims, db: AsyncSession) -> User:
     return user
 
 
-async def lock_account(db: AsyncSession, user_id: int, token_version: int) -> None:
+async def lock_account(
+    db: AsyncSession, user_id: int, token_version: int, *, deleting: bool = False
+) -> None:
     """Hold the account's row until the transaction ends, or answer 401 if the session that
     asked (`token_version`) was ended meanwhile.
 
     For what changes how the account can be reached. Without it, a request that was already
     running when the owner reset the password could still set another one, or leave a key or
-    a webhook behind. It also makes counting and adding (keys, webhooks) one step."""
+    a webhook behind. It also makes counting and adding (keys, webhooks) one step.
+    `deleting` also keeps out new rows that point at the account, which would stop it."""
     current = await db.scalar(
-        select(User.token_version).where(User.id == user_id).with_for_update(key_share=True)
+        select(User.token_version)
+        .where(User.id == user_id)
+        .with_for_update(key_share=not deleting)
     )
     if current != token_version:
         raise unauthorized(_BAD_CREDENTIALS)

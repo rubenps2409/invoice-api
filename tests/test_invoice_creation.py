@@ -499,3 +499,23 @@ async def test_a_name_taken_also_with_the_tax_id_appended_gets_a_number(db, user
     assert supplier is not None and supplier.tax_id == "A98765432"
     assert supplier.name.startswith("Acme S.L.")
     assert await count(db, Supplier) == 3
+
+
+async def test_two_new_companies_with_the_same_name_at_the_same_time(db, user, monkeypatch):
+    """The name was free when it was looked at, and then another company took it."""
+    await add_supplier(db, user, "Acme S.L.", tax_id="B12345674")
+    real_free_name = invoice_creation._free_name
+    calls = []
+
+    async def stale_first_look(db_, user_id, name, tax_id):
+        calls.append(name)
+        return name if len(calls) == 1 else await real_free_name(db_, user_id, name, tax_id)
+
+    monkeypatch.setattr(invoice_creation, "_free_name", stale_first_look)
+
+    invoice = await create_invoice_from_extraction(
+        db, user.id, extracted(supplier_tax_id="A58818501")
+    )
+
+    supplier = await db.get(Supplier, invoice.supplier_id)
+    assert supplier.name == "Acme S.L. (A58818501)"

@@ -3,7 +3,7 @@
 import itertools
 from collections.abc import Sequence
 
-from psycopg.errors import UniqueViolation
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,7 @@ from invoice_api.models import Category, Invoice, InvoiceStatus, Supplier
 from invoice_api.models.invoice import INVOICE_NUMBER_UNIQUE
 from invoice_api.models.supplier import SUPPLIER_NAME_MAX_LENGTH
 from invoice_api.normalization import supplier_name_key
+from invoice_api.ownership import find_owned
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services.duplicates import find_similar
 from invoice_api.services.review import ReviewReason
@@ -70,26 +71,34 @@ async def _free_name(db: AsyncSession, user_id: int, name: str, tax_id: str | No
     return candidate
 
 
+# Each new try sees what the one before collided with, so the second is nearly always enough.
+_CREATE_ATTEMPTS = 3
+
+
 async def _create_supplier(
     db: AsyncSession, user_id: int, name: str, tax_id: str | None
 ) -> Supplier:
-    try:
-        # A savepoint, so a lost race only undoes this insert, not the request.
-        async with db.begin_nested():
-            supplier = Supplier(
-                name=await _free_name(db, user_id, name, tax_id),
-                tax_id=tax_id,
-                user_id=user_id,
-            )
-            db.add(supplier)
-    except IntegrityError:
-        # Another request created it between our SELECT and INSERT: reuse it.
-        # If it still is not there, the error was something else: re-raise.
-        existing = await _find_supplier(db, user_id, name, tax_id)
-        if existing is None:
-            raise
-        return existing
-    return supplier
+    attempts = 0
+    while True:
+        attempts += 1
+        try:
+            # A savepoint, so a lost race only undoes this insert, not the request.
+            async with db.begin_nested():
+                supplier = Supplier(
+                    name=await _free_name(db, user_id, name, tax_id),
+                    tax_id=tax_id,
+                    user_id=user_id,
+                )
+                db.add(supplier)
+            return supplier
+        except IntegrityError:
+            # Another request created it between our SELECT and INSERT: reuse it. If it is
+            # not there, that was another company with the same name: this one needs a new one.
+            existing = await _find_supplier(db, user_id, name, tax_id)
+            if existing is not None:
+                return existing
+            if attempts == _CREATE_ATTEMPTS:
+                raise
 
 
 async def _learn_tax_id(db: AsyncSession, supplier: Supplier, tax_id: str) -> Supplier:
@@ -113,12 +122,17 @@ async def _get_or_create_supplier(
     db: AsyncSession, user_id: int, name: str, tax_id: str | None
 ) -> tuple[Supplier, bool]:
     """The supplier, and whether this invoice gave a tax id to one that had none."""
-    supplier = await _find_supplier(db, user_id, name, tax_id)
-    if supplier is None:
-        return await _create_supplier(db, user_id, name, tax_id), False
-    if tax_id is not None and supplier.tax_id is None:
-        return await _learn_tax_id(db, supplier, tax_id), True
-    return supplier, False
+    while True:
+        supplier = await _find_supplier(db, user_id, name, tax_id)
+        if supplier is None:
+            return await _create_supplier(db, user_id, name, tax_id), False
+        if tax_id is None or supplier.tax_id is not None:
+            return supplier, False
+        # Locked and read again: meanwhile another invoice may have given it the tax id of
+        # another company, and then it is not this one. Look again.
+        locked = await find_owned(db, Supplier, supplier.id, user_id, lock=True)
+        if locked is not None and locked.tax_id is None:
+            return await _learn_tax_id(db, locked, tax_id), True
 
 
 async def _find_category_id(db: AsyncSession, user_id: int, name: str | None) -> int | None:
@@ -141,6 +155,23 @@ async def create_invoice_from_extraction(
 
     Raises DuplicateInvoiceError if the number already exists for the supplier.
     """
+    try:
+        return await _store(db, user_id, extracted, source_hash, review_reasons)
+    except IntegrityError as exc:
+        if not isinstance(exc.orig, ForeignKeyViolation):
+            raise
+        # Its supplier or category was deleted after it was found. The model has been paid
+        # for, so look for them again instead of losing what it read.
+        return await _store(db, user_id, extracted, source_hash, review_reasons)
+
+
+async def _store(
+    db: AsyncSession,
+    user_id: int,
+    extracted: ExtractedInvoice,
+    source_hash: str | None,
+    review_reasons: Sequence[str],
+) -> Invoice:
     supplier, learned_tax_id = await _get_or_create_supplier(
         db, user_id, extracted.supplier_name, extracted.supplier_tax_id
     )

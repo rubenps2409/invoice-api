@@ -45,7 +45,8 @@ router = APIRouter(prefix="/invoices", tags=["invoices"])
 
 _NOT_FOUND = "Invoice not found"
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
-_CURSOR_MAX_LENGTH = 200
+# Room for the longest number (100 characters, up to six bytes each) once encoded.
+_CURSOR_MAX_LENGTH = 1_000
 _TOTAL_COUNT_HEADER = "X-Total-Count"
 
 
@@ -190,7 +191,7 @@ async def invoice_history(
     changes = await db.scalars(
         select(InvoiceChange)
         .where(InvoiceChange.invoice_id == invoice.id)
-        .order_by(InvoiceChange.created_at.desc(), InvoiceChange.id.desc())
+        .order_by(InvoiceChange.id.desc())
         .limit(LIST_MAX_ROWS)
     )
     return changes.all()[::-1]

@@ -9,7 +9,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
-from invoice_api.config import Environment, Settings
+from invoice_api.config import Environment, Settings, settings
 from invoice_api.main import create_app
 from invoice_api.middleware import (
     BodySizeLimitMiddleware,
@@ -159,3 +159,59 @@ async def test_a_newline_in_the_path_cannot_fake_a_log_line(caplog):
     (record,) = [r for r in caplog.records if r.name == "invoice_api.request"]
     assert "\n" not in record.getMessage()
     assert "\\x0a" in record.path
+
+
+@pytest.mark.parametrize(
+    ("path", "content_type"),
+    [
+        ("/api/v1/auth/register", "application/json"),
+        ("/api/v1/auth/login", "application/x-www-form-urlencoded"),
+    ],
+)
+async def test_the_real_app_answers_413_to_a_chunked_body_over_the_limit(
+    client, path, content_type
+):
+    async def chunks():
+        for _ in range(settings.MAX_REQUEST_BODY_BYTES // 10_000 + 1):
+            yield b"x" * 10_000
+
+    response = await client.post(
+        path, content=chunks(), headers={"Content-Type": content_type}
+    )
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "request_too_large"
+    assert response.headers["connection"] == "close"
+
+
+async def test_a_chunked_upload_over_the_limit_is_a_413(client, headers_a, monkeypatch):
+    async def chunks():
+        yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="x.pdf"\r\n\r\n'
+        for _ in range(settings.MAX_UPLOAD_BYTES // 100_000 + 5):
+            yield b"x" * 100_000
+
+    response = await client.post(
+        "/api/v1/invoices/extract-file",
+        content=chunks(),
+        headers={**headers_a, "Content-Type": "multipart/form-data; boundary=b"},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "request_too_large"
+
+
+async def test_an_unexpected_error_has_the_security_headers_too():
+    app = create_app(Environment.PRODUCTION)
+
+    @app.get("/api/broken")
+    async def broken():
+        raise RuntimeError
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/broken")
+
+    assert response.status_code == 500
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "strict-transport-security" in response.headers

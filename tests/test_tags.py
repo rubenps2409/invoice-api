@@ -124,3 +124,23 @@ async def test_tags_survive_the_trash(client, headers_a, supplier, make_invoice)
     restored = await client.post(f"{URL}/trash/{item['id']}/restore", headers=headers_a)
 
     assert restored.json()["tags"] == ["keep"]
+
+
+async def test_a_tag_that_grows_in_lower_case_is_refused_and_not_cut(
+    client, headers_a, supplier
+):
+    response = await client.post(
+        "/api/invoices",
+        json={
+            "number": "1",
+            "supplier_id": supplier["id"],
+            "issue_date": "2026-03-15",
+            "base_amount": "1.00",
+            "tax_amount": "0.00",
+            "total_amount": "1.00",
+            "tags": ["großhändler für straßenbau 202"],  # 30 letters, 32 once in lower case
+        },
+        headers=headers_a,
+    )
+
+    assert response.status_code == 422

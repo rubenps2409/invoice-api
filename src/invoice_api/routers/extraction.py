@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from invoice_api.config import settings
 from invoice_api.dependencies import (
@@ -363,6 +364,7 @@ async def extract_batch(
 
 
 _FILE_FIELD = "file"
+_NOT_AN_UPLOAD = Problem(ErrorCode.UPLOAD_INVALID, "Expected a multipart/form-data upload")
 
 
 async def _read_upload(request: Request) -> bytes:
@@ -378,11 +380,12 @@ async def _read_upload(request: Request) -> bytes:
         raise ApiError(
             status.HTTP_408_REQUEST_TIMEOUT, _UPLOAD_TOO_SLOW, headers={"Connection": "close"}
         ) from exc
+    except StarletteHTTPException as exc:
+        if exc.status_code == status.HTTP_413_CONTENT_TOO_LARGE:
+            raise  # from the middleware that counts the bytes
+        raise ApiError(_UNPROCESSABLE, _NOT_AN_UPLOAD) from exc
     except Exception as exc:
-        raise ApiError(
-            _UNPROCESSABLE,
-            Problem(ErrorCode.UPLOAD_INVALID, "Expected a multipart/form-data upload"),
-        ) from exc
+        raise ApiError(_UNPROCESSABLE, _NOT_AN_UPLOAD) from exc
     try:
         upload = form.get(_FILE_FIELD)
         if not isinstance(upload, UploadFile):

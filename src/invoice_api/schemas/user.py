@@ -1,7 +1,15 @@
 from datetime import datetime
 from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+    validate_email,
+)
 
 from invoice_api.models.user import USER_EMAIL_MAX_LENGTH
 
@@ -17,6 +25,15 @@ NewPassword = Annotated[
 CurrentPassword = Annotated[str, Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)]
 
 PASSWORD_IS_EMAIL_DETAIL = "the password must not be the email address"
+
+
+def stored_email(typed: str) -> str:
+    """An address as registering stores it (lower case, the domain in its own letters), so
+    that signing in with what was typed then finds the account."""
+    try:
+        return validate_email(typed)[1].lower()
+    except ValueError:
+        return typed.strip().lower()
 
 
 def is_the_email(password: str, email: str) -> bool:

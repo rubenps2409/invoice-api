@@ -160,3 +160,19 @@ async def test_the_forms_without_an_account_take_small_bodies_only(client, prefi
     response = await client.post(f"{prefix}/auth/{form}", json={"email": "x" * 9_000})
 
     assert response.status_code == 413
+
+
+@pytest.mark.parametrize("accept", ["application/json", "application/problem+json"])
+@pytest.mark.parametrize("password", ['"short"', r'"\ud800 and a long one"', "NaN"])
+async def test_a_refused_value_is_not_sent_back(client, accept, password):
+    response = await client.post(
+        "/api/auth/register",
+        content=f'{{"email": "a@example.com", "password": {password}}}',
+        headers={"Content-Type": "application/json", "Accept": accept},
+    )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "validation_error"
+    (error,) = body["errors"] if "errors" in body else body["detail"]
+    assert set(error) == {"type", "loc", "msg"} and error["loc"] == ["body", "password"]

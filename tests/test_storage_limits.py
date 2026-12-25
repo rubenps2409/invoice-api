@@ -1,10 +1,12 @@
 """Nobody can fill the database of everybody: rows per user and per invoice are limited."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from invoice_api.config import settings
-from invoice_api.models import InvoiceChange, InvoiceCorrection
+from invoice_api.models import InvoiceChange, InvoiceCorrection, InvoiceTrash
 from invoice_api.services import invoice_changes
 from tests.test_extract_endpoint import post as extract
 from tests.test_extract_endpoint import succeed
@@ -108,3 +110,16 @@ async def test_only_the_newest_changes_of_an_invoice_are_kept(
         select(InvoiceChange.new_value).order_by(InvoiceChange.id.desc()).limit(1)
     )
     assert newest == "N-7"
+
+
+async def test_what_expired_in_the_trash_takes_no_room(
+    client, db, headers_a, make_supplier, make_invoice, monkeypatch
+):
+    monkeypatch.setattr(settings, "MAX_INVOICES_PER_USER", 1)
+    supplier = await make_supplier(headers_a)
+    invoice = await make_invoice(headers_a, supplier["id"], number="1")
+    await client.delete(f"/api/invoices/{invoice['id']}", headers=headers_a)
+    long_ago = datetime.now(UTC) - timedelta(days=settings.TRASH_RETENTION_DAYS + 1)
+    await db.execute(update(InvoiceTrash).values(deleted_at=long_ago))
+
+    assert (await new_invoice(client, headers_a, supplier, "2")).status_code == 201
