@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,7 +27,7 @@ from invoice_api.security import (
     hash_password_async,
     verify_password_async,
 )
-from invoice_api.services import one_time_tokens
+from invoice_api.services import one_time_tokens, two_factor
 from invoice_api.services.email import (
     Mailer,
     get_mailer,
@@ -51,6 +51,8 @@ _INVALID_CREDENTIALS = "Incorrect email or password"
 _TOO_MANY_ATTEMPTS = "Too many attempts, try again later"
 _INVALID_LINK = "This link is invalid or has expired"
 _WRONG_PASSWORD = "Incorrect password"
+_SECOND_FACTOR_REQUIRED = "Two-factor code required"
+_INVALID_SECOND_FACTOR = "Invalid two-factor code"
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
@@ -161,7 +163,13 @@ async def register(
     responses={429: {"description": "Too many failed attempts"}},
 )
 async def login(
-    form: Annotated[OAuth2PasswordRequestForm, Depends()], db: DbSession, ip: ClientIp
+    form: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: DbSession,
+    ip: ClientIp,
+    otp: Annotated[
+        str | None,
+        Form(max_length=20, description="Two-factor code, if the account has one"),
+    ] = None,
 ):
     email = form.username.strip().lower()
     # Failures are counted per IP+email and per IP. Counting by email alone would
@@ -187,6 +195,23 @@ async def login(
             _INVALID_CREDENTIALS,
             headers={"WWW-Authenticate": BEARER_SCHEME},
         )
+    if user.totp_enabled_at is not None:
+        # The password was right: asking for the code is not a failed attempt.
+        if not otp:
+            await release(db, ids)
+            await db.commit()
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                _SECOND_FACTOR_REQUIRED,
+                headers={"WWW-Authenticate": BEARER_SCHEME},
+            )
+        if not await two_factor.check_second_factor(db, user, otp):
+            await db.rollback()
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                _INVALID_SECOND_FACTOR,
+                headers={"WWW-Authenticate": BEARER_SCHEME},
+            )
     token = _token_for(user)
     await release(db, ids)
     await db.commit()

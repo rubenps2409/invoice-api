@@ -8,7 +8,7 @@ from invoice_api.models.llm_call import LlmCall
 from invoice_api.models.one_time_token import OneTimeToken, TokenPurpose
 from invoice_api.models.rate_limit_event import RateLimitEvent
 from invoice_api.models.supplier import Supplier
-from invoice_api.models.user import User
+from invoice_api.models.user import RecoveryCode, User
 
 __all__ = [
     "ApiKey",
@@ -21,6 +21,7 @@ __all__ = [
     "InvoiceStatus",
     "InvoiceTrash",
     "Supplier",
+    "RecoveryCode",
     "User",
     "LlmCall",
     "RateLimitEvent",

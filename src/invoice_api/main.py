@@ -37,6 +37,7 @@ from invoice_api.routers import (
     health,
     invoices,
     suppliers,
+    two_factor,
     usage,
     users,
 )
@@ -261,6 +262,7 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         extraction.router,
         invoices.router,
         auth.router,
+        two_factor.router,
         users.router,
         usage.router,
         features.router,
