@@ -1,6 +1,89 @@
 {
   "components": {
     "schemas": {
+      "BatchExtractionRequest": {
+        "additionalProperties": false,
+        "description": "Several invoice texts in one request. The count bounds the cost of a call.",
+        "properties": {
+          "texts": {
+            "items": {
+              "maxLength": 20000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Texts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "texts"
+        ],
+        "title": "BatchExtractionRequest",
+        "type": "object"
+      },
+      "BatchExtractionResult": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItemResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "BatchExtractionResult",
+        "type": "object"
+      },
+      "BatchItemResult": {
+        "description": "What happened to one text: the same outcome its own request would have had.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "invoice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InvoiceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replay": {
+            "default": false,
+            "title": "Replay",
+            "type": "boolean"
+          },
+          "status_code": {
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "status_code"
+        ],
+        "title": "BatchItemResult",
+        "type": "object"
+      },
       "Body_login_api_v1_auth_login_post": {
         "properties": {
           "client_id": {
@@ -2809,6 +2892,46 @@
           }
         ],
         "summary": "Extract Invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/extract-batch": {
+      "post": {
+        "description": "Extract several texts, one after another. The answer is always 200 with one\nresult per text, in order, each carrying the status its own request would have had\n(201 created, 200 replayed, 409, 422, 429...). One failure does not stop the others.",
+        "operationId": "extract_batch_api_v1_invoices_extract_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchExtractionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchExtractionResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Invalid input (too many texts, empty or too long text)"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Extract Batch",
         "tags": [
           "invoices"
         ]

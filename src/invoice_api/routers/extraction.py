@@ -10,7 +10,12 @@ from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, ExtractionUserId
 from invoice_api.http_helpers import retry_later
 from invoice_api.models import Category, Invoice
-from invoice_api.schemas.extraction import ExtractionRequest
+from invoice_api.schemas.extraction import (
+    BatchExtractionRequest,
+    BatchExtractionResult,
+    BatchItemResult,
+    ExtractionRequest,
+)
 from invoice_api.schemas.invoice import InvoiceRead
 from invoice_api.services.concurrency import (
     InFlightLimit,
@@ -166,7 +171,18 @@ async def extract_invoice(
     Sending the same text again returns the invoice it already produced (200, with the
     `Idempotent-Replay` header) instead of calling the model again.
     """
-    source_hash = text_hash(data.text)
+    return await _extract_text(data.text, response, db, user_id, extractor, in_flight)
+
+
+async def _extract_text(
+    text: str,
+    response: Response,
+    db: AsyncSession,
+    user_id: int,
+    extractor: InvoiceExtractor,
+    in_flight: InFlightLimit,
+):
+    source_hash = text_hash(text)
     async with single_flight.guard(user_id, source_hash):
         if (previous := await _replay(db, user_id, source_hash, response)) is not None:
             return previous
@@ -176,9 +192,51 @@ async def extract_invoice(
             user_id,
             extractor,
             in_flight,
-            lambda categories: extractor.extract(data.text, categories),
+            lambda categories: extractor.extract(text, categories),
             source_hash,
         )
+
+
+@router.post(
+    "/extract-batch",
+    response_model=BatchExtractionResult,
+    responses={422: {"description": "Invalid input (too many texts, empty or too long text)"}},
+)
+async def extract_batch(
+    data: BatchExtractionRequest,
+    db: DbSession,
+    user_id: ExtractionUserId,
+    extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
+    in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
+):
+    """Extract several texts, one after another. The answer is always 200 with one
+    result per text, in order, each carrying the status its own request would have had
+    (201 created, 200 replayed, 409, 422, 429...). One failure does not stop the others."""
+    results = []
+    for index, text in enumerate(data.texts):
+        item_response = Response()
+        try:
+            invoice = await _extract_text(
+                text, item_response, db, user_id, extractor, in_flight
+            )
+        except HTTPException as exc:
+            await db.rollback()
+            results.append(
+                BatchItemResult(
+                    index=index, status_code=exc.status_code, detail=str(exc.detail)
+                )
+            )
+            continue
+        replay = item_response.headers.get(_REPLAY_HEADER) == "true"
+        results.append(
+            BatchItemResult(
+                index=index,
+                status_code=status.HTTP_200_OK if replay else status.HTTP_201_CREATED,
+                replay=replay,
+                invoice=InvoiceRead.model_validate(invoice),
+            )
+        )
+    return BatchExtractionResult(results=results)
 
 
 _FILE_FIELD = "file"

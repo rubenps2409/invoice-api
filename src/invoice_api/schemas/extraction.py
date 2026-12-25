@@ -3,19 +3,19 @@ from decimal import Decimal
 from typing import Annotated, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
 from invoice_api.config import settings
 from invoice_api.normalization import normalize_tax_id
 from invoice_api.schemas.common import Currency, Money, Str100, Str255
-from invoice_api.schemas.invoice import check_amounts
+from invoice_api.schemas.invoice import InvoiceRead, check_amounts
 
 
 def _tax_id_or_none(value: object) -> str | None:
@@ -56,23 +56,48 @@ class ExtractedInvoice(BaseModel):
         return self
 
 
+def _reject_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("must not contain NUL characters")
+    return value
+
+
+InvoiceText = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=settings.MAX_INVOICE_TEXT_CHARS
+    ),
+    AfterValidator(_reject_nul),
+]
+
+
 class ExtractionRequest(BaseModel):
     """Body of the extraction endpoint. The size limit bounds the cost of a call."""
 
     model_config = ConfigDict(extra="forbid")
 
-    text: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True,
-            min_length=1,
-            max_length=settings.MAX_INVOICE_TEXT_CHARS,
-        ),
+    text: InvoiceText
+
+
+class BatchExtractionRequest(BaseModel):
+    """Several invoice texts in one request. The count bounds the cost of a call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    texts: Annotated[
+        list[InvoiceText], Field(min_length=1, max_length=settings.MAX_BATCH_ITEMS)
     ]
 
-    @field_validator("text")
-    @classmethod
-    def _reject_nul(cls, value: str) -> str:
-        if "\x00" in value:
-            raise ValueError("must not contain NUL characters")
-        return value
+
+class BatchItemResult(BaseModel):
+    """What happened to one text: the same outcome its own request would have had."""
+
+    index: int
+    status_code: int
+    replay: bool = False
+    invoice: InvoiceRead | None = None
+    detail: str | None = None
+
+
+class BatchExtractionResult(BaseModel):
+    results: list[BatchItemResult]

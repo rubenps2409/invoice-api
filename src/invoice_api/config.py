@@ -119,6 +119,8 @@ class Settings(BaseSettings):
     # PDF upload. The file is read in memory and dropped: it is never stored.
     MAX_UPLOAD_BYTES: int = Field(5 * 1024 * 1024, ge=1024)
     MAX_PDF_PAGES: int = Field(10, ge=1)
+    # Texts one batch extraction accepts (each one is a model call and counts for the budget).
+    MAX_BATCH_ITEMS: int = Field(5, ge=1)
     # A scan has no text, so the whole file goes to the model, which charges per page.
     MAX_SCANNED_PDF_PAGES: int = Field(3, ge=1)
     PDF_PARSE_TIMEOUT_SECONDS: float = Field(10.0, gt=0)
