@@ -445,3 +445,41 @@ def test_plain_http_is_never_allowed_in_production(monkeypatch):
             WEBHOOK_ALLOW_HTTP=True,
             _env_file=None,
         )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "::ffff:127.0.0.1",
+        "::ffff:10.0.0.1",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b::7f00:1",
+        "::127.0.0.1",
+    ],
+)
+def test_ipv4_hidden_inside_an_ipv6_address_is_still_checked(address):
+    with pytest.raises(UnsafeUrl):
+        check_public([address])
+
+
+def test_a_public_ipv4_inside_nat64_is_fine():
+    check_public(["64:ff9b::5db8:d822"])  # 93.184.216.34
+
+
+async def test_the_audit_trail_keeps_only_the_host_of_a_webhook(client, headers_a, sender):
+    await hook(
+        client, headers_a, url="https://hooks.example.com/services/T000/B000/secret-token"
+    )
+
+    trail = (await client.get("/api/users/me/audit", headers=headers_a)).json()
+
+    assert trail[0]["detail"] == "hooks.example.com"
+    assert "secret-token" not in str(trail)
+
+
+async def test_a_test_ping_does_not_hold_the_connection(client, headers_a, sender):
+    created = await hook(client, headers_a)
+
+    response = await client.post(f"{URL}/{created['id']}/test", headers=headers_a)
+
+    assert response.status_code == 200

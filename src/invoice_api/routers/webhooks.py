@@ -1,4 +1,5 @@
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select, update
@@ -14,6 +15,11 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 SenderDep = Annotated[Sender, Depends(webhooks.get_sender)]
+
+
+def _host_of(url: str) -> str:
+    """Only the host goes in the audit trail: the path and query often hold a secret."""
+    return urlsplit(url).hostname or ""
 
 
 async def _owned(db: DbSession, webhook_id: int, user_id: int) -> Webhook:
@@ -52,7 +58,7 @@ async def create_webhook(
         raise HTTPException(status.HTTP_409_CONFLICT, "Too many webhooks, delete one first")
     row = Webhook(user_id=user_id, url=data.url, events=data.events, salt=webhooks.new_salt())
     db.add(row)
-    await audit.record(db, user_id, AuditEventType.WEBHOOK_CREATED, data.url[:100])
+    await audit.record(db, user_id, AuditEventType.WEBHOOK_CREATED, _host_of(data.url))
     await db.commit()
     return WebhookCreated(
         **WebhookRead.model_validate(row).model_dump(),
@@ -72,7 +78,7 @@ async def list_webhooks(user: SessionUser, db: DbSession):
 async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
     row = await _owned(db, webhook_id, user.id)
     await db.delete(row)
-    await audit.record(db, user.id, AuditEventType.WEBHOOK_DELETED, row.url[:100])
+    await audit.record(db, user.id, AuditEventType.WEBHOOK_DELETED, _host_of(row.url))
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -99,6 +105,8 @@ async def test_webhook(
     not touched."""
     row = await _owned(db, webhook_id, user.id)
     target = Target(row.id, row.url, row.salt, row.user_id)
+    # The delivery can take many seconds: do not hold a database connection meanwhile.
+    await db.rollback()
     body = webhooks.build_body(webhooks.PING, {})
     status_code = await webhooks.deliver(sender, target, webhooks.PING, body)
     return WebhookTest(

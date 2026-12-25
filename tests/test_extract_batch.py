@@ -142,3 +142,15 @@ async def test_the_invoices_belong_to_the_caller(client, headers_a, headers_b, u
     await post(client, headers_a, "mine")
 
     assert (await client.get("/api/invoices", headers=headers_b)).json() == []
+
+
+async def test_every_text_of_a_batch_counts_against_the_minute_limit(
+    client, headers_a, use_sequence, monkeypatch
+):
+    monkeypatch.setattr(settings, "EXTRACTIONS_PER_MINUTE_PER_USER", 3)
+    use_sequence(*[succeed(invoice_number=f"R-{i}") for i in range(3)])
+
+    results = (await post(client, headers_a, "a", "b", "c", "d", "e")).json()["results"]
+
+    assert [r["status_code"] for r in results] == [201, 201, 201, 429, 429]
+    assert "Too many extractions" in results[3]["detail"]

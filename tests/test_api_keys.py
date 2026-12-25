@@ -190,3 +190,23 @@ async def test_logging_out_does_not_revoke_a_key(client, headers_a):
     await client.post("/api/auth/logout", headers=headers_a)
 
     assert (await client.get("/api/suppliers", headers=bearer(key))).status_code == 200
+
+
+async def test_resetting_the_password_revokes_the_keys(client, db, headers_a):
+    from invoice_api.models import TokenPurpose
+    from invoice_api.services import one_time_tokens
+    from tests.conftest import user_id_of
+
+    key = await make_key(client, headers_a, scope="full")
+    user_id = await user_id_of(client, headers_a)
+    secret = await one_time_tokens.issue(
+        db, user_id, TokenPurpose.RESET_PASSWORD, timedelta(minutes=30)
+    )
+    await db.commit()
+
+    reset = await client.post(
+        "/api/auth/reset-password", json={"token": secret, "new_password": "a-brand-new-one-9"}
+    )
+
+    assert reset.status_code == 204
+    assert (await client.get("/api/suppliers", headers=bearer(key))).status_code == 401

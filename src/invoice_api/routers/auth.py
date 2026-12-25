@@ -11,7 +11,7 @@ from invoice_api.constants import BEARER_SCHEME
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import ClientIp, DbSession, SessionUser
 from invoice_api.http_helpers import retry_later
-from invoice_api.models import AuditEventType, TokenPurpose, User
+from invoice_api.models import ApiKey, AuditEventType, TokenPurpose, User
 from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import (
     EmailToken,
@@ -329,6 +329,12 @@ async def reset_password(data: ResetPassword, db: DbSession):
             token_version=User.token_version + 1,
             email_verified_at=_now_if_unset(),
         )
+    )
+    # Whoever had the old password may have made a key: they all stop working.
+    await db.execute(
+        update(ApiKey)
+        .where(ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
+        .values(revoked_at=func.now())
     )
     await audit.record(db, user_id, AuditEventType.PASSWORD_RESET)
     await db.commit()

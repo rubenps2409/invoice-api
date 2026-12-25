@@ -7,7 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from invoice_api.config import settings
-from invoice_api.dependencies import DbSession, ExtractionUserId, NotifierDep
+from invoice_api.dependencies import (
+    DbSession,
+    ExtractionUserId,
+    NotifierDep,
+    enforce_extraction_hit,
+)
 from invoice_api.http_helpers import retry_later
 from invoice_api.models import Category, Invoice
 from invoice_api.schemas.extraction import (
@@ -224,6 +229,8 @@ async def extract_batch(
     for index, text in enumerate(data.texts):
         item_response = Response()
         try:
+            if index > 0:  # the request itself counted for the first text
+                enforce_extraction_hit(user_id)
             invoice = await _extract_text(
                 text, item_response, db, user_id, extractor, in_flight, notify
             )

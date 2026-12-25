@@ -89,6 +89,22 @@ def check_url_shape(url: str) -> tuple[str, int]:
     return parts.hostname, port
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address):
+    """The IPv4 address an IPv6 one carries (mapped, NAT64 or compatible), which is where
+    a packet may really end up."""
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    if ip in _NAT64 or ip in _IPV4_COMPATIBLE:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
 def check_public(addresses: list[str]) -> None:
     if not addresses:
         raise UnsafeUrl("The host does not resolve")
@@ -97,9 +113,11 @@ def check_public(addresses: list[str]) -> None:
             ip = ipaddress.ip_address(address)
         except ValueError as exc:
             raise UnsafeUrl("The host did not resolve to an IP address") from exc
+        embedded = _embedded_ipv4(ip)
         # is_global is false for private, loopback, link-local, reserved and shared ranges.
-        if not ip.is_global or ip.is_multicast:
-            raise UnsafeUrl("The address points to a private or reserved network")
+        for candidate in (ip, embedded) if embedded else (ip,):
+            if not candidate.is_global or candidate.is_multicast:
+                raise UnsafeUrl("The address points to a private or reserved network")
 
 
 class Sender(Protocol):
@@ -200,8 +218,17 @@ async def _attempt(sender: Sender, target: Target, event: str, body: bytes) -> i
     return await sender.post(target.url, addresses[0], headers, body)
 
 
+# Deliveries in flight at once, in this process: a slow address cannot pile them up.
+_IN_FLIGHT = asyncio.Semaphore(20)
+
+
 async def deliver(sender: Sender, target: Target, event: str, body: bytes) -> int | None:
     """Up to three attempts. Returns the last status (None if none reached the address)."""
+    async with _IN_FLIGHT:
+        return await _deliver(sender, target, event, body)
+
+
+async def _deliver(sender: Sender, target: Target, event: str, body: bytes) -> int | None:
     status_code: int | None = None
     for attempt, delay in enumerate((0.0, *_RETRY_DELAYS)):
         if delay:
