@@ -17,7 +17,7 @@ served by the API itself, same origin).
 
 | | Threat | Control |
 |---|---|---|
-| **S**poofing | Credential stuffing, guessing | Argon2id; limits per IP and per IP+email checked before hashing; breached-password check; generic login error |
+| **S**poofing | Credential stuffing, guessing | Argon2id; limits per IP and per IP+email checked before hashing; breached-password check; generic login error; optional second factor; the owner is told by email of a lockout or a sign-in from a new place |
 | | Stolen or stale token | short expiry, `ver` claim revoked by logout / password change, `iss`/`aud` checked |
 | | Forged `X-Forwarded-For` to dodge limits | the header is never read in code; only uvicorn's trusted-proxy setting |
 | **T**ampering | Prompt injection in an invoice | delimiters + "data, not instructions", delimiter tags stripped, schema + arithmetic + printed-total validation, review flag |
@@ -28,7 +28,7 @@ served by the API itself, same origin).
 | **I**nformation disclosure | Logs leaking invoice data | log lines carry method, path (control chars escaped), status, duration, request id only |
 | | User enumeration | login, forgot-password and resend answer identically. **Accepted**: registration answers 409 for a taken email |
 | | Sensitive data in caches | `Cache-Control: no-store` on `/api`; page revalidates |
-| | XSS | page builds text nodes only; CSP `default-src 'none'`; no inline code; tests keep the rules |
+| | XSS | page builds text nodes only; CSP `default-src 'none'` whose violations are reported (`/api/v1/csp-report`: directive and host only, bounded in size and rate); no inline code; tests keep the rules |
 | **D**enial of service | Giant bodies, decompression bombs | per-route body limits, page/size/time caps on PDFs |
 | | Model-cost exhaustion | per-user and global daily USD budgets, per-user extraction rate, cap on calls in flight (503), idempotent replay costs nothing |
 | | Slow database queries | `statement_timeout`, bounded pool, bounded list sizes and export rows |

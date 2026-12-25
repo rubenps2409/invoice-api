@@ -13,7 +13,8 @@ cp .env.example .env                                       # then fill in the se
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
-uv run pytest --cov=invoice_api                            # CI requires at least 88%
+uv run ty check src scripts evals tests
+uv run pytest -n 8 --dist worksteal                        # one test database per worker
 uv run alembic upgrade head && uv run alembic check        # after any model change
 for f in src/invoice_api/static/*.js; do node --check "$f"; done
 ```
@@ -29,8 +30,8 @@ Never run `python -m evals.runner` casually: it calls the real model and costs m
 - Every route except the public ones needs authentication (`tests/test_api_contract.py`).
 - Every table of user data is filtered by owner, with a cross-user test.
 - Schema changes go through an Alembic migration, with named constraints from the model file.
-- The page never builds markup from strings and every text it shows is in both
-  `strings-en.js` and `strings-es.js`.
+- The page never builds markup from strings and every text it shows is in the
+  `strings-*.js` of every language.
 - Money is `Decimal`. Tests, evals and examples use synthetic data only.
 
 ## Commits and pull requests

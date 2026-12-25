@@ -55,12 +55,36 @@ Dates are when the work landed on its branch. Nothing below is released under a 
   eval report (`python -m evals.history`), `scripts/backup_db.py` (dump + verified restore),
   CycloneDX SBOM in CI.
 
+- **Stable error codes**: every error body has a `code` next to `detail` (`errors.py`), documented in
+  OpenAPI and translated by the page.
+- **Page**: Portuguese and French; light, dark or system theme; monthly chart in SVG with a table
+  view; batch extraction and several PDFs at once; webhooks, possible duplicates, change history,
+  JSON export, amount range, columns and page size to choose; keyboard shortcuts; loading, error and
+  offline states. Only the language in use is downloaded.
+- **Operations**: CSP violation reports, an email to the owner when failed sign-ins lock an account
+  out, a log line that says why extraction answered 503, `docs/OPERATIONS.md`, `docs/PERFORMANCE.md`.
+- **Pagination**: suppliers and categories have the same cursor as invoices; an index serves the
+  default invoice list (2006 pages read → 23, for a user with 20 000 invoices).
+- **Model**: `LLM_EFFORT`, and eval options to compare models and efforts (`--model`, `--prices`,
+  `--effort`); Claude Haiku 5.5 at its default effort stays the choice (98.6% of 48 invoices).
+- **Tests**: parallel runs with a database per worker (132 s → 24 s), a mutation checker for the amount
+  rules, odd PDFs, a browser test with 40 checks, type checking of the tests, a size limit for the page.
+- Scripts: `load_api.py`, `explain_queries.py`, `mutation_check.py`.
+
 ### Fixed
+- An ascending export ordered invoices of the same date differently from the list on screen.
+- The page's `/` shortcut did not reach the search box from another section.
+- The change history stored tags as a Python list (`['a', 'b']`) instead of `a, b`.
+- The "skip to content" link of the page jumped to another section.
+- Running a migration in the same process silenced the application's loggers.
 - `printed_amounts` crashed on numbers of 27+ digits; supplier keys now fold dotless i and
   compatibility letters (found by the property tests).
 - A quote, proforma or delivery note was stored as an invoice; the prompt now refuses them.
 
 ### Changed
+- The invoices router is split by concern (list and edit, reports, trash) with its queries and rules in
+  services; the duplicated ownership lookups are one function (`ownership.py`).
+- Dependabot opens one grouped pull request a month instead of one per package every week.
 - Extraction rejects a recomputed total that is not printed in the source; the prompt strips
   its own delimiter tags from the invoice text.
 - `llm_calls.user_id` is nullable and set to NULL when the user is deleted (spend history is kept).

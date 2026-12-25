@@ -58,9 +58,17 @@ The project uses a `src` layout:
     (PostgreSQL limits). Endpoints added since the first release: `extract-file`,
     auth refresh/logout/change/reset/verify, `users/me/export`, `invoices/summary`,
     `invoices/export.csv`, `invoices/{id}/review`, `usage/quality`, `features`,
-    `health/live|ready`, `metrics` (token-gated). The documented API is `/api/v1`; `/api` is a hidden alias. Errors are `{detail}` unless `Accept: application/problem+json`. Invoice status moves follow `STATUS_TRANSITIONS` (models/invoice.py), mirrored in `static/invoices.js`. Every response carries `X-Request-ID`.
--   The page is bilingual: text lives in `strings-en.js` and `strings-es.js` (same
-    shape, kept by `tests/test_frontend.py`), chosen by `strings.js`.
+    `health/live|ready`, `metrics` (token-gated). The documented API is `/api/v1`; `/api` is a hidden alias. Errors are `{detail, code}` (also as `application/problem+json`): raise `ApiError(status, Problem(ErrorCode.X, "..."))` from `errors.py` (`unauthorized` for a 401, `retry_later` for a `Retry-After`), never a bare `HTTPException`; a new code needs its sentence in every `strings-*.js` (or a place in `SHOWN_AS_SENT`, `tests/test_frontend.py`). Invoice status moves follow `STATUS_TRANSITIONS` (models/invoice.py), mirrored in `static/invoice-detail.js`. Every response carries `X-Request-ID`.
+-   The page speaks four languages: text lives in `strings-{en,es,pt,fr}.js` (same
+    shape, kept by `tests/test_frontend.py`); `strings.js` loads only the one in use.
+    Shared pieces: `ui.js`, `dialog.js`, `prefs.js` (remembered choices, never secrets),
+    `theme.js` (colours are `light-dark()` pairs in `styles.css`), `shortcuts.js`, `chart.js`.
+-   Invoices are split by concern: `routers/{invoices,invoice_reports,invoice_trash}.py` with
+    the shared parameters in `invoice_params.py`; `services/invoice_queries.py` (filters, cursor,
+    summary) and `services/invoice_changes.py` (edit rules, history). `ownership.py` has the one
+    lookup by owner: use `get_owned` instead of writing the filter again.
+-   `routers/csp_report.py` receives the page's CSP violations. `docs/OPERATIONS.md` is the guide to
+    deploying and incidents, `docs/PERFORMANCE.md` the measurements.
 -   Added later: `routers/{api_keys,two_factor,webhooks}.py`; services `api_keys`, `totp`,
     `two_factor`, `webhooks` (SSRF-safe, bounded), `devices`, `audit`, `trash`, `duplicates`,
     `common_passwords`. Account routes use `SessionUser` (session token only); data routes use
@@ -68,7 +76,7 @@ The project uses a `src` layout:
     `api_keys`, `recovery_codes`, `webhooks`, `login_devices`, `audit_events`, `invoice_trash`,
     `invoice_changes`. Secrets that must be recomputed (TOTP, webhook) derive from `SECRET_KEY`;
     tokens are signed with `JWT_SECRET_KEY` (falls back to `SECRET_KEY`). `scripts/backup_db.py`,
-    `scripts/sbom.py`, `evals/history.py`. The OpenAPI snapshot `tests/snapshots/openapi.json`
+    `scripts/sbom.py`, `scripts/{load_api,explain_queries,mutation_check}.py`, `scripts/e2e_smoke.mjs`, `evals/history.py`. The OpenAPI snapshot `tests/snapshots/openapi.json`
     must be regenerated (`UPDATE_SNAPSHOT=1 uv run pytest tests/test_api_contract.py`) after any
     API change.
 -   `docs/` holds the architecture, threat model and decision notes; `SECURITY.md`
@@ -128,7 +136,7 @@ to use `tests/` and exclude tests marked `eval` by default.
 Use the repository's existing `uv` commands. Typical checks are:
 
 -   `uv run pytest` (`-n 8 --dist worksteal` runs it in parallel, one test database per
-    worker; the tests hash passwords with a cheap Argon2, `test_security.py` pins the real cost)
+    worker; `-m "not db"` runs the ones that need no database; the tests hash passwords with a cheap Argon2, `test_security.py` pins the real cost)
 -   `uv run ruff check .` and `uv run ruff format --check .`
 
 `.github/workflows/ci.yml` runs these on every pull request and push to `main`,
@@ -341,7 +349,7 @@ against official sources before implementing them.
 
 The first release is done and deployed: CRUD and authentication, an async
 extraction service and endpoint with usage/cost recording, daily budgets and
-rate limits, a 35-case synthetic eval, a multi-stage Dockerfile, a Compose file
+rate limits, a 57-case synthetic eval, a multi-stage Dockerfile, a Compose file
 with the API and PostgreSQL, CI on GitHub Actions, a README with screenshots and
 known limitations, and a public demo on Render (free web service, Neon database)
 described by `render.yaml` and deployed only after the CI passes. The

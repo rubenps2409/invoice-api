@@ -33,6 +33,9 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   headers on every API response, a strict Content-Security-Policy on the page (`default-src
   'none'`, no inline code), HSTS in production, log lines that never carry query strings,
   headers, bodies or IPs, and a request id on every response.
+- **Violation reports**: the page's policy reports what it blocks to `/api/v1/csp-report`, an
+  unauthenticated route that accepts 16 KB and 60 reports a minute per process, and logs only the
+  directive and the host.
 - **Privacy**: account export (`GET /api/users/me/export`), account deletion
   (`DELETE /api/users/me`), optional retention for the LLM call log. Invoice text is never
   stored; only extracted fields are.

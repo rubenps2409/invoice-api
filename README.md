@@ -13,7 +13,7 @@ authenticated user.
 > The first request after that took **42 seconds** when measured (Render says about a
 > minute); the following ones answer in about 0.2 s.
 
-![Swagger UI on the live demo: the extraction endpoint turns the text of an invoice into a stored invoice](docs/swagger-extract.png)
+![The web page: the list of invoices with its filters, tags and exports](docs/page-invoices.png)
 
 ## The problem
 
@@ -91,9 +91,10 @@ the secret returned when the webhook was created. Reject calls whose `t` is old.
 ![The interactive docs: every endpoint except the public ones needs a token](docs/swagger-overview.png)
 
 All paths above are shown without the version: the documented API is under `/api/v1/...`, and
-`/api/...` answers the same for older clients. Errors are `{"detail": ...}`, or RFC 9457 problem
-documents when the request has `Accept: application/problem+json`. Invoice lists page with `skip`
-or with a cursor (`after`, from the `X-Next-Cursor` header). Invoice statuses follow a small state
+`/api/...` answers the same for older clients. Errors are `{"detail": ..., "code": ...}`: `detail` is
+a sentence for people and `code` a stable name for programs (`duplicate_invoice`,
+`daily_budget_reached`...). With `Accept: application/problem+json` they are RFC 9457 problem
+documents. Lists page with `skip` or with a cursor (`after`, from the `X-Next-Cursor` header). Invoice statuses follow a small state
 machine (`cancelled` is final; other moves are `409`).
 
 ## Try it
@@ -112,18 +113,29 @@ It returns `201` with base `800.00`, tax `168.00`, withholding `120.00` and tota
 
 ## Web interface
 
-The API ships with a web page (`/`), in Spanish and English: sign in, paste an invoice or drop a
-PDF, see the stored result, search, sort and filter invoices, open one to edit or delete it,
-confirm the extractions flagged for review, see totals by currency, month and category, export a
-CSV, manage suppliers and categories, and handle the account (password, data export, deletion).
+The API ships with a web page (`/`), in English, Spanish, Portuguese and French, light or dark:
+
+- paste an invoice, drop one or several PDFs, or send a batch of texts, and see what was stored;
+- search, sort, filter and tag invoices, choose the columns, export CSV or JSON, find possible
+  duplicates, restore from the trash;
+- open an invoice to edit it, confirm one flagged for review, and see its change history;
+- see totals by currency, month (a chart that also reads as a table) and category;
+- handle suppliers, categories, webhooks, API keys, two-factor sign-in, password, data export and
+  account deletion.
+
+![The summary in the dark theme: totals, a chart by month and the categories](docs/page-summary.png)
+
 It is plain HTML, CSS and JavaScript modules with no build step and no dependencies, served by
 the same FastAPI app, so there is no CORS to configure and nothing else to deploy.
 
 - The page never turns text into HTML (supplier names and invoice text are shown as text nodes),
   the server sends a Content-Security-Policy that only allows the page's own files (plus
   `frame-ancestors 'none'`, `nosniff` and other hardening headers), and the token lives in
-  `sessionStorage`, so it disappears with the tab. Tests keep these rules, and the page was tried
-  in a real browser (headless Chrome over the DevTools protocol) with no console errors.
+  `sessionStorage`, so it disappears with the tab. Tests keep these rules.
+- It works with the keyboard alone (`?` lists the shortcuts, which can be switched off), and an
+  axe-core audit of every section, in both themes, reported no violations.
+- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 40 checks): sign-up, two-factor sign-in,
+  editing, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.
 
@@ -149,27 +161,33 @@ To work on the code instead of running the container: `docker compose up -d db`,
 ```bash
 docker compose up -d db
 docker compose exec db createdb -U invoice invoice_test   # once; use the user from your .env
-uv run pytest            # over a thousand tests: no network, no API cost
-uv run ruff check . && uv run ruff format --check .
+uv run pytest -n 8 --dist worksteal   # about 1,700 tests in half a minute: no network, no API cost
+uv run ruff check . && uv run ruff format --check . && uv run ty check src scripts evals tests
 ```
 
 The suite never calls the model: it swaps the database for a savepoint and the extractor for
 a fake. CI runs the same checks on every pull request, plus the migrations and a
 `docker compose up` smoke test, and the deploy waits for them to pass.
 
-The quality of the model is measured separately, with a real-model **eval** of 44 synthetic
-invoices, five of which must be refused:
+The quality of the model is measured separately, with a real-model **eval** of 57 synthetic
+cases: 48 invoices and 9 documents that must be refused.
 
 ```bash
-uv run python -m evals.runner --runs 5      # needs ANTHROPIC_API_KEY; about $0.05
-uv run python -m evals.runner --mode tool   # the forced-function-call variant, saved separately
+uv run python -m evals.runner --runs 3      # needs ANTHROPIC_API_KEY; about $0.04
+uv run python -m evals.runner --model claude-sonnet-5-6 --prices 2,10   # compare a model
+uv run python -m evals.history              # the last run against the one before
 ```
 
-Last run (5 passes, JSON mode, prompt caching on): 97.4% of invoices fully correct (range
-94.7-100%), 99.7% of fields, 100% of refusals, at an estimated $0.05. The few misses move
-between runs and are almost always the optional category (`None` instead of the expected one).
-The forced tool-call mode scored 84.2% on the same cases, so JSON stays the default. The
-reports hold case ids, scores, tokens and cost, never invoice text.
+| Setup (2026-12-25) | Runs | Invoices fully correct | Refusals | Mean cost per invoice |
+|---|---|---|---|---|
+| **Claude Haiku 5.5** (the default) | 3 | 98.6% (97.9-100%) | 100% | $0.00017 |
+| Claude Haiku 5.5, low effort | 3 | 91.7% | 100% | $0.00013 |
+| Claude Sonnet 5.6, low effort | 1 | 100% | 100% | $0.0023 |
+
+Every miss was the optional category; no amount, date, number or currency was wrong. The reports
+hold case ids, scores, tokens and cost, never invoice text. The tests themselves are checked with
+`scripts/mutation_check.py`, which breaks the amount rules on purpose and counts what goes
+unnoticed.
 
 ## Decisions worth knowing
 
@@ -203,14 +221,13 @@ reports hold case ids, scores, tokens and cost, never invoice text.
 - Extraction is synchronous: a request waits for the model. A scanned PDF costs more tokens and
   cannot be checked against any text, so it is always flagged for review.
 - Email (verification, password reset) is off until SMTP is configured; the demo runs without it.
-- The browser test of the page is a smoke test (`scripts/e2e_smoke.mjs`: sign-up, list, dialog,
-  search, summary, language switch, hostile text, console errors), not a full suite.
+- The browser test covers the main paths in Chrome only; other browsers are not tested. The page
+  needs one from 2024 or later (it uses the CSS function `light-dark()`).
 - The in-memory flood limiter is per process, and by default the app uses a single database role
   (a row-only role is provided in `docker/db-roles.sql`).
   See `SECURITY.md` for the accepted risks, including that registration reveals a taken email.
-- The eval is synthetic and small (44 cases): it catches regressions, it does not promise a
-  percentage on real invoices. One case (`fr_invoice`) had an ambiguous expected category and was
-  reworded after it showed up as unstable.
+- The eval is synthetic and small (57 cases): it catches regressions, it does not promise a
+  percentage on real invoices.
 - Registration is open. The budgets limit the damage, but enough accounts can use up the daily
   cap and pause extraction for everybody until 00:00 UTC.
 - Behind Render's proxy the app sees the proxy's address, not the visitor's, so the login and
@@ -225,6 +242,7 @@ reports hold case ids, scores, tokens and cost, never invoice text.
 
 `SECURITY.md` (policy and accepted risks) · `docs/THREAT_MODEL.md` (STRIDE) ·
 `docs/ARCHITECTURE.md` (diagrams) · `docs/DECISIONS.md` (why things are the way they are) ·
+`docs/OPERATIONS.md` (deploy, watch, incidents) · `docs/PERFORMANCE.md` (measurements) ·
 `CHANGELOG.md` · `CONTRIBUTING.md`. Licensed under the MIT license (`LICENSE`).
 
 ## Layout
@@ -238,6 +256,6 @@ src/invoice_api/
   static/       the web page (HTML, CSS, JavaScript modules)
 migrations/     Alembic
 evals/          synthetic cases, scoring and the runner
-scripts/        demo data (development only) and a load test
+scripts/        demo data, backups, load tests, query plans, mutation check, browser test
 tests/
 ```

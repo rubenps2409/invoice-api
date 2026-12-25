@@ -70,8 +70,22 @@ read from the cache at 0.1x; only the invoice is new). A call that finds the cac
 (`LLM_PROMPT_CACHING`); cached tokens are counted at their price so the budgets stay honest.
 
 **JSON mode or forced tool call?**
-Measured on the 44 synthetic cases, 3 runs each: JSON mode 98.2% of invoices fully correct, tool
+Measured on 44 synthetic cases, 3 runs each: JSON mode 98.2% of invoices fully correct, tool
 mode 84.2% (and 66% more input tokens). Both refuse every bad input. JSON mode stays the default.
+
+**Why the smallest model, and why not a stronger one for the retry?**
+Measured on the 57 cases (2026-12-25): Claude Haiku 5.5 gets 98.6% of invoices fully right and only
+ever misses the optional category; Claude Sonnet 5.6 gets 100% at about 14 times the cost per invoice.
+Haiku needed no retry in any extraction case, so a stronger model for the retry
+(`LLM_FALLBACK_MODEL`) would almost never run: the option exists, is off, and Sonnet is the one to
+put there if real invoices turn out harder than the synthetic ones. Asking Haiku to think less
+(`LLM_EFFORT=low`) saves a quarter of the cost and drops to 91.7%, so the default effort stays.
+
+**Can the cached prefix be tuned further?**
+No. The instructions and the examples come first and never change; the user's categories and the
+invoice come after the last cache mark. The fixed part (about 1,700 tokens) is well above the 512
+tokens the model needs to cache. The one-hour cache would cost 2x per write instead of 1.25x to help
+only when calls are 5 to 60 minutes apart, for a prompt that costs 0.02 cents uncached.
 
 **Why "evidence" flags instead of model confidence scores?**
 Models are poorly calibrated about their own certainty; a check against the source text is
@@ -106,10 +120,31 @@ Rows with the same unique keys cannot coexist, so a `deleted_at` flag on `invoic
 re-entering the number. Moving the row (as JSON) keeps the unique constraint and the queries
 untouched, and restoring re-checks supplier, category and number.
 
+**Why no repository classes, and no hierarchy of domain errors?**
+The queries live in one module per concern (`services/invoice_queries.py`), and `ownership.py` has the
+one lookup that every route needs: find it, but only if it is mine. A class per table would add a
+layer whose methods are called once. Services raise their own small exceptions, routers turn them into
+an `ApiError` with a stable `code`; a shared base class would only be caught where it is raised.
+
+**Why are the settings a flat list?**
+Grouping them into nested models would rename the environment variables of every deployment
+(`LLM__MODEL`) to make one file prettier. The related ones sit together with their reason next to them,
+and the combinations that make no sense are refused at start.
+
+**Why does every error carry a code?**
+The page is translated, and matching English sentences to translate them breaks when somebody improves
+the wording. `code` is the contract; `detail` can change. A test checks that every code has a
+translation or a reason not to.
+
+**Why no charting library for one chart?**
+The policy of the page allows only its own files, and a library is hundreds of kilobytes for one series
+of columns. It is about 150 lines of SVG, reads with the arrow keys, and has the same figures in a
+table below for whoever cannot see it.
+
 **What was deliberately not done?**
 Per-line tax rates (a modelling decision: how to store, show and total several rates, and it
 changes the prompt, which only the paid eval can validate), a released and signed image
-(needs a registry decision), and a full browser test suite (there is a smoke test).
+(needs a registry decision), and tests in browsers other than Chrome.
 
 **What would change at 100× the load?**
 A worker queue for extraction (the endpoint would return 202), Redis or a shared store for the

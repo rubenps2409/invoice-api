@@ -1,0 +1,96 @@
+# Running it: deploy, watch, and what to do when something breaks
+
+## How a change reaches the demo
+
+1. A commit lands on `main`. GitHub Actions runs the tests, the linters, the type checker, the
+   migrations, a `docker compose up`, the browser smoke test and the security scans.
+2. Render waits for those checks (`autoDeployTrigger: checksPass`) and builds the image.
+3. The container's entrypoint runs `alembic upgrade head` and then starts uvicorn. If a migration
+   fails the container does not start, and Render keeps the previous version serving.
+4. Look at `/api/v1/health/ready` (it asks the database) and open the page once.
+
+Settings live in the Render dashboard; `render.yaml` lists them without the secrets. Every setting
+has its default and its reason in `src/invoice_api/config.py`; `.env.example` is the short version.
+
+## Going back
+
+- **Code**: in Render, *Events → Rollback* to the previous deploy, then `git revert` the commit, or
+  the next push brings the problem back.
+- **Schema**: every migration has a tested `downgrade`. Prefer a new migration that repairs; use
+  `alembic downgrade -1` only if the new version stored nothing worth keeping. The previous code must
+  still work with the new schema, so add columns first and remove them one release later.
+
+## What to look at
+
+| Question | Where |
+|---|---|
+| Is it up? Does it reach the database? | `/api/v1/health/live`, `/api/v1/health/ready` |
+| What happened to one request? | its `X-Request-ID` header, in the JSON logs |
+| Error rate and latency per route | `/api/v1/metrics` with `METRICS_TOKEN` (`invoice_api_http_requests_total`, `invoice_api_http_request_duration_seconds`) |
+| Is the page trying to load something it should not? | `invoice_api_csp_violations_total` |
+| What does the model cost? | the `llm_calls` table: one row per attempt, failed ones too |
+
+```sql
+-- Spending and failures by day (UTC)
+SELECT date_trunc('day', created_at) AS day, outcome, count(*), sum(cost_usd)
+FROM llm_calls GROUP BY 1, 2 ORDER BY 1 DESC, 2;
+```
+
+Alerts worth having, in this order: `ready` failing for 5 minutes, any `5xx` above 1% for
+10 minutes, and spending above half of `GLOBAL_DAILY_BUDGET_USD` before noon.
+
+## When something breaks
+
+**Every extraction answers 503.** The body's `code` says which case it is:
+
+- `extraction_not_configured`: `ANTHROPIC_API_KEY` is missing in that environment.
+- `extraction_unavailable`: the budget of the whole service is spent, or too many calls are in
+  flight. The logs tell them apart; the budget starts again at 00:00 UTC. Raise
+  `GLOBAL_DAILY_BUDGET_USD` only after looking in `llm_calls` for who spent it.
+
+**Extractions answer 502 or 504** (`extraction_provider_error`, `extraction_timeout`). The model
+API is failing: check its status page and the key's credit. Everything else keeps working and nothing
+is stored halfway.
+
+**Extractions got worse** (more `422`, more flagged for review). Run the eval
+(`uv run python -m evals.runner --runs 3`, a few cents) and `uv run python -m evals.history` to
+compare it with the last good run before touching the prompt.
+
+**Nobody can sign in, everything is 429.** The login limits count per IP. Behind a proxy that hides
+the visitor's address, everyone shares one: see `FORWARDED_ALLOW_IPS` in the README. Waiting
+15 minutes clears it; so does deleting the rows of `rate_limit_events`.
+
+**The database is unreachable** (`database_unavailable`, `ready` fails). The app recovers by itself
+when the database comes back; a restart is not needed.
+
+**A migration fails on deploy.** The old version is still serving. Reproduce it locally against a
+copy (`scripts/backup_db.py`), fix the migration, push again.
+
+## If a secret leaks
+
+| Secret | Do | Effect |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | revoke it in the Console, set a new one | extraction pauses for a moment |
+| `JWT_SECRET_KEY` | new value there and the old one **not** in `JWT_PREVIOUS_SECRET_KEY` | everyone signs in again |
+| `SECRET_KEY` | new value | also resets two-factor enrolments and webhook secrets: warn the users first |
+| `DATABASE_URL` | change the password in the database, update the setting | a restart |
+| a user's API key | the user revokes it in *Account* | that key stops at once |
+
+For a planned rotation of the signing key, put the old value in `JWT_PREVIOUS_SECRET_KEY`: open
+sessions keep working until they expire, and then it can be removed.
+
+A leaked secret is in the git history for good, even after the commit is removed: always replace it.
+
+## Backups
+
+- Local (Compose): `uv run python scripts/backup_db.py dump backups/invoices.dump`, then
+  `... verify backups/invoices.dump`, which restores it into a scratch database and compares the row
+  counts. A backup that was never restored does not count.
+- Hosted (Neon): point-in-time restore from its dashboard; the free plan keeps a short window, so take
+  a `pg_dump` before a risky migration.
+
+## Data kept, and for how long
+
+Invoice texts and files are never stored. Deleted invoices stay `TRASH_RETENTION_DAYS` (30) in the
+trash; the log of model calls `LLM_CALLS_RETENTION_DAYS` (90); deleting an account removes all its
+data and leaves only anonymous spending rows.

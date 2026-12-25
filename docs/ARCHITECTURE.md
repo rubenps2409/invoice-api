@@ -7,15 +7,16 @@ flowchart LR
 
     subgraph App["FastAPI process (async)"]
         Edge["Middleware<br/>security headers → request log + id → body size limit"]
-        Routers["Routers<br/>auth, users, invoices, suppliers,<br/>categories, extraction, usage, health"]
-        Deps["Dependencies<br/>token + version check, flood limit,<br/>verified user, extraction rate"]
-        Services["Services<br/>extraction, pdf_text, review, idempotency,<br/>invoice_creation, llm_usage, rate_limit,<br/>concurrency, email, passwords"]
+        Routers["Routers<br/>auth, two-factor, users, API keys, extraction,<br/>invoices (+ reports, trash), suppliers,<br/>categories, webhooks, usage, health, CSP reports"]
+        Deps["Dependencies<br/>token or API key, flood limit,<br/>verified user, extraction rate"]
+        Services["Services<br/>extraction, pdf_text, review, idempotency,<br/>invoice_creation, invoice_queries,<br/>invoice_changes, duplicates, trash, llm_usage,<br/>rate_limit, webhooks, two_factor, audit, email"]
         Edge --> Deps --> Routers --> Services
     end
 
-    Services -->|AsyncSession, psycopg| PG[("PostgreSQL<br/>users, invoices, suppliers, categories,<br/>llm_calls, rate_limit_events,<br/>one_time_tokens, invoice_corrections")]
+    Services -->|AsyncSession, psycopg| PG[("PostgreSQL<br/>users, invoices, suppliers, categories,<br/>llm_calls, rate_limit_events, webhooks,<br/>api_keys, invoice_changes, invoice_trash,<br/>audit_events and others")]
     Services -->|"AsyncAnthropic<br/>(slot-limited, no DB connection held)"| LLM["Anthropic API"]
     Services -->|SMTP, optional| Mail["Mail server"]
+    Services -->|"signed POST, public addresses only"| Hooks["User webhooks"]
     Services -->|"k-anonymity range query"| HIBP["Pwned Passwords"]
 ```
 
@@ -55,8 +56,11 @@ sequenceDiagram
 | `routers/` | paths, status codes, dependencies | business rules |
 | `schemas/` | request/response contracts, amount checks | database access |
 | `models/` | tables, constraints, column sizes (named constants) | HTTP |
-| `services/` | extraction, PDF parsing, limits, email | request/response objects |
+| `services/` | extraction, queries, PDF parsing, limits, email | request/response objects |
+| `errors.py`, `ownership.py` | the error body and its codes; "find it only if it is mine" | rules of one resource |
 | `static/` | the page: plain ES modules, no build | any secret |
+
+Every error leaves as `{"detail", "code"}` from one place (`errors.py`), whatever raised it.
 
 ## Data ownership
 
