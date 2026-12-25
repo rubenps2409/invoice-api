@@ -416,3 +416,34 @@ async def test_the_summary_and_the_csv_follow_the_new_filters(client, headers_a,
 
     assert summary["currencies"][0]["count"] == 1
     assert "P-NEG" in csv_text and "P-121" not in csv_text
+
+
+async def test_the_json_export_has_the_names_and_exact_amounts(client, headers_a, seeded):
+    response = await client.get("/api/invoices/export.json", headers=headers_a)
+
+    assert response.status_code == 200
+    assert "attachment" in response.headers["content-disposition"]
+    rows = response.json()
+    assert (
+        len(rows)
+        == len(
+            (await client.get("/api/invoices/export.csv", headers=headers_a))
+            .text.strip()
+            .splitlines()
+        )
+        - 1
+    )
+    assert {"supplier", "supplier_tax_id", "category", "total_amount", "due_date"} <= set(
+        rows[0]
+    )
+    assert isinstance(rows[0]["total_amount"], str)
+
+
+async def test_the_json_export_follows_the_filters_and_needs_a_session(
+    client, headers_a, seeded
+):
+    zeta = (await client.get("/api/invoices/export.json?q=zeta", headers=headers_a)).json()
+    assert zeta and all(
+        "zeta" in r["supplier"].lower() or "zeta" in r["number"].lower() for r in zeta
+    )
+    assert (await client.get("/api/invoices/export.json")).status_code == 401

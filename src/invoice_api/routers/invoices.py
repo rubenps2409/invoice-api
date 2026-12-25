@@ -509,6 +509,43 @@ async def export_invoices_csv(
     )
 
 
+@router.get("/export.json", response_class=Response)
+async def export_invoices_json(
+    db: DbSession,
+    user_id: CurrentUserId,
+    filters: Filters,
+    sort: Annotated[Literal["issue_date", "created_at", "total_amount", "number"], Query()] = (
+        "issue_date"
+    ),
+    order: Annotated[Literal["asc", "desc"], Query()] = "desc",
+):
+    """The matching invoices as a JSON file (at most 10 000), amounts as exact strings."""
+    column = _SORT_COLUMNS[sort]
+    direction = column.asc() if order == "asc" else column.desc()
+    stmt = (
+        filters.apply(
+            select(Invoice, Supplier.name, Supplier.tax_id, Category.name)
+            .join(Supplier, Supplier.id == Invoice.supplier_id)
+            .outerjoin(Category, Category.id == Invoice.category_id),
+            user_id,
+        )
+        .order_by(direction, Invoice.id.desc())
+        .limit(_EXPORT_MAX_ROWS)
+    )
+    rows = []
+    for invoice, supplier_name, tax_id, category_name in (await db.execute(stmt)).all():
+        item = InvoiceRead.model_validate(invoice).model_dump(
+            mode="json", exclude={"extracted", "review_reasons"}
+        )
+        item.update(supplier=supplier_name, supplier_tax_id=tax_id, category=category_name)
+        rows.append(item)
+    return Response(
+        json.dumps(rows, ensure_ascii=False, indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="invoices.json"'},
+    )
+
+
 @router.get("/{invoice_id}", response_model=InvoiceRead)
 async def get_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
     return await _get_owned_invoice(db, invoice_id, user_id)
