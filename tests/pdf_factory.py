@@ -11,11 +11,15 @@ def make_pdf(
     pages: list[list[str]] | None = None,
     *,
     catalog_extra: str = "",
+    page_extra: str = "",
+    extra_objects: tuple[str, ...] = (),
     compress: bool = False,
 ) -> bytes:
     """A valid PDF whose pages hold the given lines of text (Helvetica, Windows-1252).
 
-    `catalog_extra` goes inside the catalog dictionary, for the hostile-file tests.
+    `catalog_extra` goes inside the catalog dictionary, for the hostile-file tests, and
+    `page_extra` inside each page. `extra_objects` are numbered after the pages (with one
+    page, the first of them is object 6).
     An empty page list gives pages without any text (what a scan looks like to a text
     reader).
     """
@@ -46,9 +50,12 @@ def make_pdf(
         page_ids.append(
             add(
                 b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-                b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>" % content_id
+                b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R %s >>"
+                % (content_id, page_extra.encode())
             )
         )
+    for body in extra_objects:
+        add(body.encode())
     kids = " ".join(f"{i} 0 R" for i in page_ids)
     objects[0] = f"<< /Type /Catalog /Pages 2 0 R {catalog_extra} >>".encode()
     objects[1] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode()

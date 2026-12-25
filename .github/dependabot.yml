@@ -1,15 +1,22 @@
 version: 2
+# One pull request a month for each ecosystem instead of one for each package. Security updates
+# do not wait for the schedule.
 updates:
   - package-ecosystem: uv
     directory: /
     schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
+      interval: monthly
+    groups:
+      python:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly

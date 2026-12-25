@@ -1,3 +1,6 @@
+import re
+import time
+
 import pytest
 
 from invoice_api.config import settings
@@ -128,7 +131,6 @@ def test_nul_bytes_in_the_text_are_dropped():
 
 
 def test_a_decompression_bomb_is_refused_quickly():
-    import time
     import zlib
 
     bomb = zlib.compress(b"BT /F1 11 Tf (x) Tj ET " + b" " * (400 * 1024 * 1024), 9)
@@ -166,3 +168,75 @@ def test_every_eval_invoice_keeps_its_printed_amounts_through_a_pdf():
         assert extracted is not None, case.id
         missing = printed_amounts(case.text) - printed_amounts(extracted)
         assert not missing, (case.id, missing)
+
+
+# --- odd files that viewers open ---------------------------------------------------------
+
+
+def test_accents_and_the_euro_sign_are_read():
+    text = read_pdf(make_pdf([["Papelería Peñón, S.L.", "Total a pagar: 1.210,00 €"]])).text
+
+    assert text is not None
+    assert "Papelería Peñón" in text
+    assert "1.210,00 €" in text
+
+
+@pytest.mark.parametrize("degrees", [90, 180, 270])
+def test_a_rotated_page_is_read(degrees):
+    text = read_pdf(make_pdf([INVOICE_LINES], page_extra=f"/Rotate {degrees}")).text
+
+    assert text is not None
+    assert "121,00" in text
+
+
+def test_a_wrong_index_is_rebuilt():
+    # Mail servers and old generators leave the offset of the table wrong; viewers cope.
+    data = re.sub(rb"startxref\n\d+", b"startxref\n7", make_pdf([INVOICE_LINES]))
+
+    text = read_pdf(data).text
+
+    assert text is not None
+    assert "FACTURA A-1" in text
+
+
+def test_text_after_the_end_mark_is_ignored():
+    content = read_pdf(make_pdf([INVOICE_LINES]) + b"\r\n<!-- added by a proxy -->\r\n")
+
+    assert content.text is not None
+    assert "proxy" not in content.text
+
+
+def test_an_image_page_does_not_hide_the_text_of_the_others():
+    content = read_pdf(make_pdf([[], INVOICE_LINES]))
+
+    assert content.pages == 2
+    assert content.text is not None
+    assert "121,00" in content.text
+
+
+# --- odd files that are refused ------------------------------------------------------------
+
+
+def test_a_pdf_without_pages_is_refused():
+    with pytest.raises(PdfRejected):
+        read_pdf(make_pdf([]))
+
+
+def test_scripts_behind_a_reference_are_found():
+    data = make_pdf(
+        [INVOICE_LINES],
+        catalog_extra="/Names 6 0 R",
+        extra_objects=("<< /JavaScript << /Names [] >> >>",),
+    )
+
+    with pytest.raises(PdfRejected, match="scripts"):
+        read_pdf(data)
+
+
+def test_a_page_tree_that_points_to_itself_ends():
+    data = make_pdf([INVOICE_LINES]).replace(b"/Kids [5 0 R]", b"/Kids [2 0 R]")
+    started = time.monotonic()
+
+    with pytest.raises(PdfRejected):
+        read_pdf(data)
+    assert time.monotonic() - started < 5
