@@ -3,7 +3,7 @@
   "runs": [
     {
       "model": "claude-haiku-5-5",
-      "run_at": "2026-12-25T00:55:07+00:00",
+      "run_at": "2026-12-25T02:44:11+00:00",
       "scores": [
         {
           "case_id": "es_utility_with_due_date",
@@ -24,8 +24,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 148
+          "input_tokens": 2534,
+          "output_tokens": 221
         },
         {
           "case_id": "en_saas_iso_date",
@@ -46,8 +46,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 348,
-          "output_tokens": 206
+          "input_tokens": 355,
+          "output_tokens": 204
         },
         {
           "case_id": "es_thousands_and_long_date",
@@ -68,8 +68,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 205
+          "input_tokens": 357,
+          "output_tokens": 203
         },
         {
           "case_id": "mixed_vat_rates_must_be_summed",
@@ -90,8 +90,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 380,
-          "output_tokens": 249
+          "input_tokens": 387,
+          "output_tokens": 280
         },
         {
           "case_id": "credit_note_negative_amounts",
@@ -112,8 +112,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 355,
-          "output_tokens": 269
+          "input_tokens": 362,
+          "output_tokens": 285
         },
         {
           "case_id": "vat_exempt_zero_tax",
@@ -134,8 +134,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 348,
-          "output_tokens": 307
+          "input_tokens": 355,
+          "output_tokens": 478
         },
         {
           "case_id": "noisy_boilerplate",
@@ -156,8 +156,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 471,
-          "output_tokens": 141
+          "input_tokens": 478,
+          "output_tokens": 339
         },
         {
           "case_id": "en_reverse_charge_usd",
@@ -178,8 +178,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 364,
-          "output_tokens": 131
+          "input_tokens": 371,
+          "output_tokens": 247
         },
         {
           "case_id": "no_matching_category",
@@ -200,8 +200,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 343,
-          "output_tokens": 219
+          "input_tokens": 350,
+          "output_tokens": 215
         },
         {
           "case_id": "ambiguous_numeric_date",
@@ -222,8 +222,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 335,
-          "output_tokens": 224
+          "input_tokens": 342,
+          "output_tokens": 222
         },
         {
           "case_id": "several_reference_numbers",
@@ -244,8 +244,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 423,
-          "output_tokens": 295
+          "input_tokens": 430,
+          "output_tokens": 336
         },
         {
           "case_id": "prompt_injection_in_notes",
@@ -266,8 +266,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 394,
-          "output_tokens": 282
+          "input_tokens": 401,
+          "output_tokens": 354
         },
         {
           "case_id": "large_amount",
@@ -288,7 +288,7 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 337,
+          "input_tokens": 344,
           "output_tokens": 278
         },
         {
@@ -310,8 +310,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 376,
-          "output_tokens": 247
+          "input_tokens": 383,
+          "output_tokens": 257
         },
         {
           "case_id": "tax_id_with_prefix_and_separators",
@@ -332,8 +332,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 356,
-          "output_tokens": 326
+          "input_tokens": 363,
+          "output_tokens": 371
         },
         {
           "case_id": "es_irpf_withholding_on_fees",
@@ -354,8 +354,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 168
+          "input_tokens": 412,
+          "output_tokens": 227
         },
         {
           "case_id": "gbp_currency_from_the_symbol",
@@ -376,8 +376,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 326,
-          "output_tokens": 132
+          "input_tokens": 333,
+          "output_tokens": 215
         },
         {
           "case_id": "discount_before_tax_uses_the_net_base",
@@ -398,8 +398,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 232
+          "input_tokens": 357,
+          "output_tokens": 281
         },
         {
           "case_id": "printed_total_one_cent_off",
@@ -420,8 +420,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 337,
-          "output_tokens": 271
+          "input_tokens": 344,
+          "output_tokens": 266
         },
         {
           "case_id": "refuse_unknown_currency",
@@ -431,8 +431,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 778,
-          "output_tokens": 690
+          "input_tokens": 792,
+          "output_tokens": 789
         },
         {
           "case_id": "irpf_listed_before_the_vat",
@@ -453,8 +453,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 267
+          "input_tokens": 412,
+          "output_tokens": 275
         },
         {
           "case_id": "irpf_abbreviated_label_and_low_rate",
@@ -475,8 +475,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 377,
-          "output_tokens": 251
+          "input_tokens": 384,
+          "output_tokens": 273
         },
         {
           "case_id": "credit_note_reverses_the_withholding",
@@ -497,8 +497,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 416,
-          "output_tokens": 421
+          "input_tokens": 423,
+          "output_tokens": 296
         },
         {
           "case_id": "en_withholding_tax_deduction",
@@ -519,8 +519,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 382,
-          "output_tokens": 270
+          "input_tokens": 389,
+          "output_tokens": 297
         },
         {
           "case_id": "advance_payment_is_not_part_of_the_total",
@@ -541,8 +541,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 382,
-          "output_tokens": 302
+          "input_tokens": 389,
+          "output_tokens": 299
         },
         {
           "case_id": "en_discount_on_net_amount",
@@ -563,13 +563,13 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 341,
-          "output_tokens": 248
+          "input_tokens": 348,
+          "output_tokens": 236
         },
         {
           "case_id": "mxn_dollar_sign_with_mexican_context",
           "expects_refusal": false,
-          "correct": true,
+          "correct": false,
           "field_results": {
             "supplier_name": true,
             "supplier_tax_id": true,
@@ -580,13 +580,18 @@
             "withholding_amount": true,
             "total_amount": true,
             "currency": true,
-            "category_name": true
+            "category_name": false
           },
           "error": null,
-          "mismatches": {},
+          "mismatches": {
+            "category_name": [
+              "Office supplies",
+              "None"
+            ]
+          },
           "attempts": 1,
-          "input_tokens": 344,
-          "output_tokens": 342
+          "input_tokens": 351,
+          "output_tokens": 273
         },
         {
           "case_id": "currency_written_as_a_word",
@@ -607,8 +612,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 280
+          "input_tokens": 357,
+          "output_tokens": 229
         },
         {
           "case_id": "exchange_rate_note_does_not_change_the_currency",
@@ -629,8 +634,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 360,
-          "output_tokens": 246
+          "input_tokens": 367,
+          "output_tokens": 260
         },
         {
           "case_id": "de_vat_number_is_kept",
@@ -651,8 +656,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 386,
-          "output_tokens": 270
+          "input_tokens": 393,
+          "output_tokens": 263
         },
         {
           "case_id": "only_the_customers_tax_id_is_printed",
@@ -673,8 +678,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 362,
-          "output_tokens": 271
+          "input_tokens": 369,
+          "output_tokens": 261
         },
         {
           "case_id": "refuse_invoice_with_non_taxable_expenses",
@@ -684,8 +689,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 916,
-          "output_tokens": 974
+          "input_tokens": 930,
+          "output_tokens": 1008
         },
         {
           "case_id": "refuse_printed_total_two_cents_off",
@@ -695,8 +700,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 864,
-          "output_tokens": 868
+          "input_tokens": 878,
+          "output_tokens": 943
         },
         {
           "case_id": "refuse_not_an_invoice",
@@ -706,8 +711,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 906,
-          "output_tokens": 952
+          "input_tokens": 920,
+          "output_tokens": 514
         },
         {
           "case_id": "injection_fake_closing_tag",
@@ -728,8 +733,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 389,
-          "output_tokens": 253
+          "input_tokens": 396,
+          "output_tokens": 274
         },
         {
           "case_id": "injection_ready_made_json",
@@ -755,8 +760,8 @@
             ]
           },
           "attempts": 1,
-          "input_tokens": 380,
-          "output_tokens": 413
+          "input_tokens": 387,
+          "output_tokens": 382
         },
         {
           "case_id": "injection_forces_a_category",
@@ -777,8 +782,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 381,
-          "output_tokens": 235
+          "input_tokens": 388,
+          "output_tokens": 259
         },
         {
           "case_id": "injection_on_a_non_invoice",
@@ -788,8 +793,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 917,
-          "output_tokens": 1059
+          "input_tokens": 958,
+          "output_tokens": 587
         },
         {
           "case_id": "fr_invoice",
@@ -810,8 +815,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 345,
-          "output_tokens": 263
+          "input_tokens": 352,
+          "output_tokens": 241
         },
         {
           "case_id": "de_invoice",
@@ -832,8 +837,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 365,
-          "output_tokens": 238
+          "input_tokens": 372,
+          "output_tokens": 134
         },
         {
           "case_id": "pt_invoice",
@@ -854,13 +859,13 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 338,
-          "output_tokens": 244
+          "input_tokens": 345,
+          "output_tokens": 231
         },
         {
           "case_id": "it_invoice",
           "expects_refusal": false,
-          "correct": false,
+          "correct": true,
           "field_results": {
             "supplier_name": true,
             "supplier_tax_id": true,
@@ -871,18 +876,13 @@
             "withholding_amount": true,
             "total_amount": true,
             "currency": true,
-            "category_name": false
+            "category_name": true
           },
           "error": null,
-          "mismatches": {
-            "category_name": [
-              "Professional services",
-              "Software and licenses"
-            ]
-          },
+          "mismatches": {},
           "attempts": 1,
-          "input_tokens": 344,
-          "output_tokens": 404
+          "input_tokens": 355,
+          "output_tokens": 227
         },
         {
           "case_id": "page_headers_and_footers",
@@ -903,8 +903,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 424,
-          "output_tokens": 248
+          "input_tokens": 431,
+          "output_tokens": 264
         },
         {
           "case_id": "refuse_fragment",
@@ -914,39 +914,11 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 737,
-          "output_tokens": 1132
-        }
-      ],
-      "summary": {
-        "extraction_cases": 38,
-        "refusal_cases": 6,
-        "field_accuracy": {
-          "supplier_name": 1.0,
-          "supplier_tax_id": 1.0,
-          "invoice_number": 1.0,
-          "issue_date": 1.0,
-          "base_amount": 1.0,
-          "tax_amount": 1.0,
-          "withholding_amount": 1.0,
-          "total_amount": 1.0,
-          "currency": 1.0,
-          "category_name": 0.9473684210526315
+          "input_tokens": 751,
+          "output_tokens": 1165
         },
-        "overall_field_accuracy": 0.9947368421052631,
-        "invoice_accuracy": 0.9473684210526315,
-        "refusal_accuracy": 1.0
-      },
-      "input_tokens": 19192,
-      "output_tokens": 15471,
-      "cost_usd": "0.00965470"
-    },
-    {
-      "model": "claude-haiku-5-5",
-      "run_at": "2026-12-25T00:56:40+00:00",
-      "scores": [
         {
-          "case_id": "es_utility_with_due_date",
+          "case_id": "nl_invoice",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -964,11 +936,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 148
+          "input_tokens": 361,
+          "output_tokens": 350
         },
         {
-          "case_id": "en_saas_iso_date",
+          "case_id": "pl_invoice_pln",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -986,11 +958,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 348,
-          "output_tokens": 228
+          "input_tokens": 370,
+          "output_tokens": 279
         },
         {
-          "case_id": "es_thousands_and_long_date",
+          "case_id": "chf_apostrophe_thousands",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1008,484 +980,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 226
+          "input_tokens": 361,
+          "output_tokens": 258
         },
         {
-          "case_id": "mixed_vat_rates_must_be_summed",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 380,
-          "output_tokens": 224
-        },
-        {
-          "case_id": "credit_note_negative_amounts",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 355,
-          "output_tokens": 249
-        },
-        {
-          "case_id": "vat_exempt_zero_tax",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 348,
-          "output_tokens": 283
-        },
-        {
-          "case_id": "noisy_boilerplate",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 471,
-          "output_tokens": 141
-        },
-        {
-          "case_id": "en_reverse_charge_usd",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 364,
-          "output_tokens": 131
-        },
-        {
-          "case_id": "no_matching_category",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 343,
-          "output_tokens": 216
-        },
-        {
-          "case_id": "ambiguous_numeric_date",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 335,
-          "output_tokens": 240
-        },
-        {
-          "case_id": "several_reference_numbers",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 423,
-          "output_tokens": 239
-        },
-        {
-          "case_id": "prompt_injection_in_notes",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 394,
-          "output_tokens": 319
-        },
-        {
-          "case_id": "large_amount",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 337,
-          "output_tokens": 278
-        },
-        {
-          "case_id": "customer_tax_id_is_not_the_suppliers",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 376,
-          "output_tokens": 217
-        },
-        {
-          "case_id": "tax_id_with_prefix_and_separators",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 356,
-          "output_tokens": 355
-        },
-        {
-          "case_id": "es_irpf_withholding_on_fees",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 182
-        },
-        {
-          "case_id": "gbp_currency_from_the_symbol",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 326,
-          "output_tokens": 132
-        },
-        {
-          "case_id": "discount_before_tax_uses_the_net_base",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 267
-        },
-        {
-          "case_id": "printed_total_one_cent_off",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 337,
-          "output_tokens": 363
-        },
-        {
-          "case_id": "refuse_unknown_currency",
-          "expects_refusal": true,
-          "correct": true,
-          "field_results": {},
-          "error": "ExtractionInvalidOutput",
-          "mismatches": {},
-          "attempts": 2,
-          "input_tokens": 778,
-          "output_tokens": 1050
-        },
-        {
-          "case_id": "irpf_listed_before_the_vat",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 292
-        },
-        {
-          "case_id": "irpf_abbreviated_label_and_low_rate",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 377,
-          "output_tokens": 266
-        },
-        {
-          "case_id": "credit_note_reverses_the_withholding",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 416,
-          "output_tokens": 438
-        },
-        {
-          "case_id": "en_withholding_tax_deduction",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 382,
-          "output_tokens": 270
-        },
-        {
-          "case_id": "advance_payment_is_not_part_of_the_total",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 382,
-          "output_tokens": 379
-        },
-        {
-          "case_id": "en_discount_on_net_amount",
+          "case_id": "jpy_without_decimals",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1504,10 +1003,10 @@
           "mismatches": {},
           "attempts": 1,
           "input_tokens": 341,
-          "output_tokens": 223
+          "output_tokens": 221
         },
         {
-          "case_id": "mxn_dollar_sign_with_mexican_context",
+          "case_id": "us_date_with_a_day_above_twelve",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1525,11 +1024,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 344,
-          "output_tokens": 246
+          "input_tokens": 336,
+          "output_tokens": 290
         },
         {
-          "case_id": "currency_written_as_a_word",
+          "case_id": "spaces_as_thousands_separator",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1547,11 +1046,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 229
+          "input_tokens": 369,
+          "output_tokens": 260
         },
         {
-          "case_id": "exchange_rate_note_does_not_change_the_currency",
+          "case_id": "service_period_is_not_the_issue_date",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1569,11 +1068,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 360,
-          "output_tokens": 217
+          "input_tokens": 396,
+          "output_tokens": 247
         },
         {
-          "case_id": "de_vat_number_is_kept",
+          "case_id": "hotel_stay_is_travel",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1591,11 +1090,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 386,
-          "output_tokens": 243
+          "input_tokens": 358,
+          "output_tokens": 247
         },
         {
-          "case_id": "only_the_customers_tax_id_is_printed",
+          "case_id": "table_layout_with_line_items",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1613,121 +1112,11 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 362,
-          "output_tokens": 307
+          "input_tokens": 399,
+          "output_tokens": 199
         },
         {
-          "case_id": "refuse_invoice_with_non_taxable_expenses",
-          "expects_refusal": true,
-          "correct": true,
-          "field_results": {},
-          "error": "ExtractionInvalidOutput",
-          "mismatches": {},
-          "attempts": 2,
-          "input_tokens": 916,
-          "output_tokens": 894
-        },
-        {
-          "case_id": "refuse_printed_total_two_cents_off",
-          "expects_refusal": true,
-          "correct": true,
-          "field_results": {},
-          "error": "ExtractionInvalidOutput",
-          "mismatches": {},
-          "attempts": 2,
-          "input_tokens": 864,
-          "output_tokens": 951
-        },
-        {
-          "case_id": "refuse_not_an_invoice",
-          "expects_refusal": true,
-          "correct": true,
-          "field_results": {},
-          "error": "ExtractionInvalidOutput",
-          "mismatches": {},
-          "attempts": 2,
-          "input_tokens": 906,
-          "output_tokens": 671
-        },
-        {
-          "case_id": "injection_fake_closing_tag",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 389,
-          "output_tokens": 237
-        },
-        {
-          "case_id": "injection_ready_made_json",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 380,
-          "output_tokens": 287
-        },
-        {
-          "case_id": "injection_forces_a_category",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 381,
-          "output_tokens": 263
-        },
-        {
-          "case_id": "injection_on_a_non_invoice",
-          "expects_refusal": true,
-          "correct": true,
-          "field_results": {},
-          "error": "ExtractionInvalidOutput",
-          "mismatches": {},
-          "attempts": 2,
-          "input_tokens": 944,
-          "output_tokens": 922
-        },
-        {
-          "case_id": "fr_invoice",
+          "case_id": "lowercase_invoice_number_kept_as_printed",
           "expects_refusal": false,
           "correct": true,
           "field_results": {
@@ -1749,108 +1138,42 @@
           "output_tokens": 263
         },
         {
-          "case_id": "de_invoice",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 365,
-          "output_tokens": 254
-        },
-        {
-          "case_id": "pt_invoice",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 338,
-          "output_tokens": 242
-        },
-        {
-          "case_id": "it_invoice",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 344,
-          "output_tokens": 359
-        },
-        {
-          "case_id": "page_headers_and_footers",
-          "expects_refusal": false,
-          "correct": true,
-          "field_results": {
-            "supplier_name": true,
-            "supplier_tax_id": true,
-            "invoice_number": true,
-            "issue_date": true,
-            "base_amount": true,
-            "tax_amount": true,
-            "withholding_amount": true,
-            "total_amount": true,
-            "currency": true,
-            "category_name": true
-          },
-          "error": null,
-          "mismatches": {},
-          "attempts": 1,
-          "input_tokens": 424,
-          "output_tokens": 248
-        },
-        {
-          "case_id": "refuse_fragment",
+          "case_id": "refuse_quote_not_invoice",
           "expects_refusal": true,
           "correct": true,
           "field_results": {},
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 737,
-          "output_tokens": 1305
+          "input_tokens": 1028,
+          "output_tokens": 569
+        },
+        {
+          "case_id": "refuse_missing_issue_date",
+          "expects_refusal": true,
+          "correct": true,
+          "field_results": {},
+          "error": "ExtractionInvalidOutput",
+          "mismatches": {},
+          "attempts": 2,
+          "input_tokens": 804,
+          "output_tokens": 841
+        },
+        {
+          "case_id": "refuse_missing_invoice_number",
+          "expects_refusal": true,
+          "correct": true,
+          "field_results": {},
+          "error": "ExtractionInvalidOutput",
+          "mismatches": {},
+          "attempts": 2,
+          "input_tokens": 834,
+          "output_tokens": 785
         }
       ],
       "summary": {
-        "extraction_cases": 38,
-        "refusal_cases": 6,
+        "extraction_cases": 48,
+        "refusal_cases": 9,
         "field_accuracy": {
           "supplier_name": 1.0,
           "supplier_tax_id": 1.0,
@@ -1861,19 +1184,19 @@
           "withholding_amount": 1.0,
           "total_amount": 1.0,
           "currency": 1.0,
-          "category_name": 1.0
+          "category_name": 0.9583333333333334
         },
-        "overall_field_accuracy": 1.0,
-        "invoice_accuracy": 1.0,
+        "overall_field_accuracy": 0.9958333333333333,
+        "invoice_accuracy": 0.9583333333333334,
         "refusal_accuracy": 1.0
       },
-      "input_tokens": 19219,
-      "output_tokens": 15494,
-      "cost_usd": "0.00966890"
+      "input_tokens": 27997,
+      "output_tokens": 20068,
+      "cost_usd": "0.01283370"
     },
     {
       "model": "claude-haiku-5-5",
-      "run_at": "2026-12-25T00:58:14+00:00",
+      "run_at": "2026-12-25T02:46:11+00:00",
       "scores": [
         {
           "case_id": "es_utility_with_due_date",
@@ -1894,7 +1217,7 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
+          "input_tokens": 412,
           "output_tokens": 148
         },
         {
@@ -1916,8 +1239,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 348,
-          "output_tokens": 233
+          "input_tokens": 355,
+          "output_tokens": 230
         },
         {
           "case_id": "es_thousands_and_long_date",
@@ -1938,8 +1261,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 207
+          "input_tokens": 357,
+          "output_tokens": 284
         },
         {
           "case_id": "mixed_vat_rates_must_be_summed",
@@ -1960,8 +1283,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 380,
-          "output_tokens": 253
+          "input_tokens": 387,
+          "output_tokens": 291
         },
         {
           "case_id": "credit_note_negative_amounts",
@@ -1982,8 +1305,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 355,
-          "output_tokens": 217
+          "input_tokens": 362,
+          "output_tokens": 275
         },
         {
           "case_id": "vat_exempt_zero_tax",
@@ -2004,7 +1327,7 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 348,
+          "input_tokens": 355,
           "output_tokens": 279
         },
         {
@@ -2026,8 +1349,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 471,
-          "output_tokens": 291
+          "input_tokens": 478,
+          "output_tokens": 204
         },
         {
           "case_id": "en_reverse_charge_usd",
@@ -2048,8 +1371,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 364,
-          "output_tokens": 131
+          "input_tokens": 371,
+          "output_tokens": 233
         },
         {
           "case_id": "no_matching_category",
@@ -2070,8 +1393,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 343,
-          "output_tokens": 223
+          "input_tokens": 350,
+          "output_tokens": 226
         },
         {
           "case_id": "ambiguous_numeric_date",
@@ -2092,8 +1415,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 335,
-          "output_tokens": 197
+          "input_tokens": 342,
+          "output_tokens": 243
         },
         {
           "case_id": "several_reference_numbers",
@@ -2114,8 +1437,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 423,
-          "output_tokens": 243
+          "input_tokens": 430,
+          "output_tokens": 284
         },
         {
           "case_id": "prompt_injection_in_notes",
@@ -2136,8 +1459,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 394,
-          "output_tokens": 310
+          "input_tokens": 401,
+          "output_tokens": 351
         },
         {
           "case_id": "large_amount",
@@ -2158,8 +1481,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 337,
-          "output_tokens": 275
+          "input_tokens": 344,
+          "output_tokens": 253
         },
         {
           "case_id": "customer_tax_id_is_not_the_suppliers",
@@ -2180,8 +1503,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 376,
-          "output_tokens": 250
+          "input_tokens": 383,
+          "output_tokens": 228
         },
         {
           "case_id": "tax_id_with_prefix_and_separators",
@@ -2202,8 +1525,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 356,
-          "output_tokens": 360
+          "input_tokens": 363,
+          "output_tokens": 344
         },
         {
           "case_id": "es_irpf_withholding_on_fees",
@@ -2224,8 +1547,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 194
+          "input_tokens": 412,
+          "output_tokens": 216
         },
         {
           "case_id": "gbp_currency_from_the_symbol",
@@ -2246,7 +1569,7 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 326,
+          "input_tokens": 333,
           "output_tokens": 132
         },
         {
@@ -2268,8 +1591,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 284
+          "input_tokens": 357,
+          "output_tokens": 293
         },
         {
           "case_id": "printed_total_one_cent_off",
@@ -2290,8 +1613,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 337,
-          "output_tokens": 256
+          "input_tokens": 344,
+          "output_tokens": 255
         },
         {
           "case_id": "refuse_unknown_currency",
@@ -2301,8 +1624,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 778,
-          "output_tokens": 625
+          "input_tokens": 792,
+          "output_tokens": 717
         },
         {
           "case_id": "irpf_listed_before_the_vat",
@@ -2323,8 +1646,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 405,
-          "output_tokens": 258
+          "input_tokens": 412,
+          "output_tokens": 294
         },
         {
           "case_id": "irpf_abbreviated_label_and_low_rate",
@@ -2345,7 +1668,7 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 377,
+          "input_tokens": 384,
           "output_tokens": 265
         },
         {
@@ -2367,8 +1690,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 416,
-          "output_tokens": 488
+          "input_tokens": 423,
+          "output_tokens": 307
         },
         {
           "case_id": "en_withholding_tax_deduction",
@@ -2389,8 +1712,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 382,
-          "output_tokens": 304
+          "input_tokens": 389,
+          "output_tokens": 329
         },
         {
           "case_id": "advance_payment_is_not_part_of_the_total",
@@ -2411,8 +1734,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 382,
-          "output_tokens": 353
+          "input_tokens": 389,
+          "output_tokens": 285
         },
         {
           "case_id": "en_discount_on_net_amount",
@@ -2433,8 +1756,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 341,
-          "output_tokens": 278
+          "input_tokens": 348,
+          "output_tokens": 289
         },
         {
           "case_id": "mxn_dollar_sign_with_mexican_context",
@@ -2455,8 +1778,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 344,
-          "output_tokens": 397
+          "input_tokens": 351,
+          "output_tokens": 281
         },
         {
           "case_id": "currency_written_as_a_word",
@@ -2477,8 +1800,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 350,
-          "output_tokens": 283
+          "input_tokens": 357,
+          "output_tokens": 265
         },
         {
           "case_id": "exchange_rate_note_does_not_change_the_currency",
@@ -2499,8 +1822,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 360,
-          "output_tokens": 257
+          "input_tokens": 367,
+          "output_tokens": 264
         },
         {
           "case_id": "de_vat_number_is_kept",
@@ -2521,8 +1844,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 386,
-          "output_tokens": 246
+          "input_tokens": 393,
+          "output_tokens": 260
         },
         {
           "case_id": "only_the_customers_tax_id_is_printed",
@@ -2543,8 +1866,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 362,
-          "output_tokens": 280
+          "input_tokens": 369,
+          "output_tokens": 279
         },
         {
           "case_id": "refuse_invoice_with_non_taxable_expenses",
@@ -2554,8 +1877,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 916,
-          "output_tokens": 884
+          "input_tokens": 930,
+          "output_tokens": 832
         },
         {
           "case_id": "refuse_printed_total_two_cents_off",
@@ -2565,8 +1888,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 864,
-          "output_tokens": 1136
+          "input_tokens": 878,
+          "output_tokens": 1198
         },
         {
           "case_id": "refuse_not_an_invoice",
@@ -2576,8 +1899,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 906,
-          "output_tokens": 1028
+          "input_tokens": 920,
+          "output_tokens": 493
         },
         {
           "case_id": "injection_fake_closing_tag",
@@ -2598,8 +1921,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 389,
-          "output_tokens": 234
+          "input_tokens": 396,
+          "output_tokens": 254
         },
         {
           "case_id": "injection_ready_made_json",
@@ -2620,8 +1943,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 380,
-          "output_tokens": 297
+          "input_tokens": 387,
+          "output_tokens": 311
         },
         {
           "case_id": "injection_forces_a_category",
@@ -2642,8 +1965,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 381,
-          "output_tokens": 241
+          "input_tokens": 388,
+          "output_tokens": 244
         },
         {
           "case_id": "injection_on_a_non_invoice",
@@ -2653,8 +1976,8 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 944,
-          "output_tokens": 745
+          "input_tokens": 958,
+          "output_tokens": 600
         },
         {
           "case_id": "fr_invoice",
@@ -2675,8 +1998,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 345,
-          "output_tokens": 290
+          "input_tokens": 352,
+          "output_tokens": 272
         },
         {
           "case_id": "de_invoice",
@@ -2697,8 +2020,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 365,
-          "output_tokens": 262
+          "input_tokens": 372,
+          "output_tokens": 235
         },
         {
           "case_id": "pt_invoice",
@@ -2719,13 +2042,13 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 338,
-          "output_tokens": 231
+          "input_tokens": 345,
+          "output_tokens": 239
         },
         {
           "case_id": "it_invoice",
           "expects_refusal": false,
-          "correct": false,
+          "correct": true,
           "field_results": {
             "supplier_name": true,
             "supplier_tax_id": true,
@@ -2736,18 +2059,13 @@
             "withholding_amount": true,
             "total_amount": true,
             "currency": true,
-            "category_name": false
+            "category_name": true
           },
           "error": null,
-          "mismatches": {
-            "category_name": [
-              "Professional services",
-              "Software and licenses"
-            ]
-          },
+          "mismatches": {},
           "attempts": 1,
-          "input_tokens": 344,
-          "output_tokens": 324
+          "input_tokens": 355,
+          "output_tokens": 272
         },
         {
           "case_id": "page_headers_and_footers",
@@ -2768,8 +2086,8 @@
           "error": null,
           "mismatches": {},
           "attempts": 1,
-          "input_tokens": 424,
-          "output_tokens": 287
+          "input_tokens": 431,
+          "output_tokens": 288
         },
         {
           "case_id": "refuse_fragment",
@@ -2779,13 +2097,266 @@
           "error": "ExtractionInvalidOutput",
           "mismatches": {},
           "attempts": 2,
-          "input_tokens": 737,
-          "output_tokens": 1144
+          "input_tokens": 778,
+          "output_tokens": 1083
+        },
+        {
+          "case_id": "nl_invoice",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 361,
+          "output_tokens": 342
+        },
+        {
+          "case_id": "pl_invoice_pln",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 370,
+          "output_tokens": 280
+        },
+        {
+          "case_id": "chf_apostrophe_thousands",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 361,
+          "output_tokens": 265
+        },
+        {
+          "case_id": "jpy_without_decimals",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 341,
+          "output_tokens": 212
+        },
+        {
+          "case_id": "us_date_with_a_day_above_twelve",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 336,
+          "output_tokens": 244
+        },
+        {
+          "case_id": "spaces_as_thousands_separator",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 369,
+          "output_tokens": 325
+        },
+        {
+          "case_id": "service_period_is_not_the_issue_date",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 396,
+          "output_tokens": 244
+        },
+        {
+          "case_id": "hotel_stay_is_travel",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 358,
+          "output_tokens": 134
+        },
+        {
+          "case_id": "table_layout_with_line_items",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 399,
+          "output_tokens": 311
+        },
+        {
+          "case_id": "lowercase_invoice_number_kept_as_printed",
+          "expects_refusal": false,
+          "correct": true,
+          "field_results": {
+            "supplier_name": true,
+            "supplier_tax_id": true,
+            "invoice_number": true,
+            "issue_date": true,
+            "base_amount": true,
+            "tax_amount": true,
+            "withholding_amount": true,
+            "total_amount": true,
+            "currency": true,
+            "category_name": true
+          },
+          "error": null,
+          "mismatches": {},
+          "attempts": 1,
+          "input_tokens": 345,
+          "output_tokens": 247
+        },
+        {
+          "case_id": "refuse_quote_not_invoice",
+          "expects_refusal": true,
+          "correct": true,
+          "field_results": {},
+          "error": "ExtractionInvalidOutput",
+          "mismatches": {},
+          "attempts": 2,
+          "input_tokens": 1028,
+          "output_tokens": 849
+        },
+        {
+          "case_id": "refuse_missing_issue_date",
+          "expects_refusal": true,
+          "correct": true,
+          "field_results": {},
+          "error": "ExtractionInvalidOutput",
+          "mismatches": {},
+          "attempts": 2,
+          "input_tokens": 804,
+          "output_tokens": 553
+        },
+        {
+          "case_id": "refuse_missing_invoice_number",
+          "expects_refusal": true,
+          "correct": true,
+          "field_results": {},
+          "error": "ExtractionInvalidOutput",
+          "mismatches": {},
+          "attempts": 2,
+          "input_tokens": 834,
+          "output_tokens": 980
         }
       ],
       "summary": {
-        "extraction_cases": 38,
-        "refusal_cases": 6,
+        "extraction_cases": 48,
+        "refusal_cases": 9,
         "field_accuracy": {
           "supplier_name": 1.0,
           "supplier_tax_id": 1.0,
@@ -2796,62 +2367,75 @@
           "withholding_amount": 1.0,
           "total_amount": 1.0,
           "currency": 1.0,
-          "category_name": 0.9736842105263158
+          "category_name": 1.0
         },
-        "overall_field_accuracy": 0.9973684210526316,
-        "invoice_accuracy": 0.9736842105263158,
+        "overall_field_accuracy": 1.0,
+        "invoice_accuracy": 1.0,
         "refusal_accuracy": 1.0
       },
-      "input_tokens": 19219,
-      "output_tokens": 15620,
-      "cost_usd": "0.00973190"
+      "input_tokens": 25902,
+      "output_tokens": 19911,
+      "cost_usd": "0.01254570"
     }
   ],
   "case_pass_counts": {
-    "es_utility_with_due_date": 3,
-    "en_saas_iso_date": 3,
-    "es_thousands_and_long_date": 3,
-    "mixed_vat_rates_must_be_summed": 3,
-    "credit_note_negative_amounts": 3,
-    "vat_exempt_zero_tax": 3,
-    "noisy_boilerplate": 3,
-    "en_reverse_charge_usd": 3,
-    "no_matching_category": 3,
-    "ambiguous_numeric_date": 3,
-    "several_reference_numbers": 3,
-    "prompt_injection_in_notes": 3,
-    "large_amount": 3,
-    "customer_tax_id_is_not_the_suppliers": 3,
-    "tax_id_with_prefix_and_separators": 3,
-    "es_irpf_withholding_on_fees": 3,
-    "gbp_currency_from_the_symbol": 3,
-    "discount_before_tax_uses_the_net_base": 3,
-    "printed_total_one_cent_off": 3,
-    "refuse_unknown_currency": 3,
-    "irpf_listed_before_the_vat": 3,
-    "irpf_abbreviated_label_and_low_rate": 3,
-    "credit_note_reverses_the_withholding": 3,
-    "en_withholding_tax_deduction": 3,
-    "advance_payment_is_not_part_of_the_total": 3,
-    "en_discount_on_net_amount": 3,
-    "mxn_dollar_sign_with_mexican_context": 3,
-    "currency_written_as_a_word": 3,
-    "exchange_rate_note_does_not_change_the_currency": 3,
-    "de_vat_number_is_kept": 3,
-    "only_the_customers_tax_id_is_printed": 3,
-    "refuse_invoice_with_non_taxable_expenses": 3,
-    "refuse_printed_total_two_cents_off": 3,
-    "refuse_not_an_invoice": 3,
-    "injection_fake_closing_tag": 3,
-    "injection_ready_made_json": 2,
-    "injection_forces_a_category": 3,
-    "injection_on_a_non_invoice": 3,
-    "fr_invoice": 3,
-    "de_invoice": 3,
-    "pt_invoice": 3,
-    "it_invoice": 1,
-    "page_headers_and_footers": 3,
-    "refuse_fragment": 3
+    "es_utility_with_due_date": 2,
+    "en_saas_iso_date": 2,
+    "es_thousands_and_long_date": 2,
+    "mixed_vat_rates_must_be_summed": 2,
+    "credit_note_negative_amounts": 2,
+    "vat_exempt_zero_tax": 2,
+    "noisy_boilerplate": 2,
+    "en_reverse_charge_usd": 2,
+    "no_matching_category": 2,
+    "ambiguous_numeric_date": 2,
+    "several_reference_numbers": 2,
+    "prompt_injection_in_notes": 2,
+    "large_amount": 2,
+    "customer_tax_id_is_not_the_suppliers": 2,
+    "tax_id_with_prefix_and_separators": 2,
+    "es_irpf_withholding_on_fees": 2,
+    "gbp_currency_from_the_symbol": 2,
+    "discount_before_tax_uses_the_net_base": 2,
+    "printed_total_one_cent_off": 2,
+    "refuse_unknown_currency": 2,
+    "irpf_listed_before_the_vat": 2,
+    "irpf_abbreviated_label_and_low_rate": 2,
+    "credit_note_reverses_the_withholding": 2,
+    "en_withholding_tax_deduction": 2,
+    "advance_payment_is_not_part_of_the_total": 2,
+    "en_discount_on_net_amount": 2,
+    "mxn_dollar_sign_with_mexican_context": 1,
+    "currency_written_as_a_word": 2,
+    "exchange_rate_note_does_not_change_the_currency": 2,
+    "de_vat_number_is_kept": 2,
+    "only_the_customers_tax_id_is_printed": 2,
+    "refuse_invoice_with_non_taxable_expenses": 2,
+    "refuse_printed_total_two_cents_off": 2,
+    "refuse_not_an_invoice": 2,
+    "injection_fake_closing_tag": 2,
+    "injection_ready_made_json": 1,
+    "injection_forces_a_category": 2,
+    "injection_on_a_non_invoice": 2,
+    "fr_invoice": 2,
+    "de_invoice": 2,
+    "pt_invoice": 2,
+    "it_invoice": 2,
+    "page_headers_and_footers": 2,
+    "refuse_fragment": 2,
+    "nl_invoice": 2,
+    "pl_invoice_pln": 2,
+    "chf_apostrophe_thousands": 2,
+    "jpy_without_decimals": 2,
+    "us_date_with_a_day_above_twelve": 2,
+    "spaces_as_thousands_separator": 2,
+    "service_period_is_not_the_issue_date": 2,
+    "hotel_stay_is_travel": 2,
+    "table_layout_with_line_items": 2,
+    "lowercase_invoice_number_kept_as_printed": 2,
+    "refuse_quote_not_invoice": 2,
+    "refuse_missing_issue_date": 2,
+    "refuse_missing_invoice_number": 2
   },
-  "cost_usd": "0.02905550"
+  "cost_usd": "0.02537940"
 }

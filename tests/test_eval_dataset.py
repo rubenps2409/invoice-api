@@ -21,7 +21,7 @@ REFUSAL_CASES = [c for c in CASES if c.expected is None]
 
 
 def test_dataset_has_enough_cases():
-    assert 10 <= len(CASES) <= 50
+    assert 10 <= len(CASES) <= 60  # each pass costs about a cent per ten cases
     assert len(EXTRACTION_CASES) >= 10
     assert len(REFUSAL_CASES) >= 1
 

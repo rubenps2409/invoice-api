@@ -1083,4 +1083,298 @@ CASES: tuple[EvalCase, ...] = (
         text="Total: 55,06 €",
         expected=None,
     ),
+    EvalCase(
+        id="nl_invoice",
+        description="Dutch labels and a comma decimal",
+        text=(
+            "Studio Waterlinie B.V.\n"
+            "Factuur 2026-311\n"
+            "Factuurdatum: 14-11-2026\n"
+            "Ontwerp huisstijl en logo\n"
+            "Subtotaal: EUR 1.200,00\n"
+            "BTW 21%: EUR 252,00\n"
+            "Totaal te betalen: EUR 1.452,00"
+        ),
+        expected={
+            "supplier_name": "Studio Waterlinie B.V.",
+            "supplier_tax_id": None,
+            "invoice_number": "2026-311",
+            "issue_date": "2026-11-14",
+            "base_amount": "1200.00",
+            "tax_amount": "252.00",
+            "withholding_amount": "0.00",
+            "total_amount": "1452.00",
+            "currency": "EUR",
+            "category_name": "Marketing",
+        },
+    ),
+    EvalCase(
+        id="pl_invoice_pln",
+        description="Polish invoice in zloty, 23% VAT",
+        text=(
+            "Biuro Serwis Sp. z o.o.\n"
+            "Faktura VAT nr 112/12/2026\n"
+            "Data wystawienia: 02.12.2026\n"
+            "Papier A4, tonery do drukarki\n"
+            "Wartość netto: 400,00 PLN\n"
+            "VAT 23%: 92,00 PLN\n"
+            "Do zapłaty: 492,00 PLN"
+        ),
+        expected={
+            "supplier_name": "Biuro Serwis Sp. z o.o.",
+            "supplier_tax_id": None,
+            "invoice_number": "112/12/2026",
+            "issue_date": "2026-12-02",
+            "base_amount": "400.00",
+            "tax_amount": "92.00",
+            "withholding_amount": "0.00",
+            "total_amount": "492.00",
+            "currency": "PLN",
+            "category_name": "Office supplies",
+        },
+    ),
+    EvalCase(
+        id="chf_apostrophe_thousands",
+        description="Swiss format: apostrophe as thousands separator and a dot decimal",
+        text=(
+            "Alpenwerk Beratung AG\n"
+            "Rechnung Nr. 2026-0178\n"
+            "Datum: 21.10.2026\n"
+            "Beratung Prozessoptimierung\n"
+            "Nettobetrag: CHF 12'500.00\n"
+            "MWST 8.1%: CHF 1'012.50\n"
+            "Total: CHF 13'512.50"
+        ),
+        expected={
+            "supplier_name": "Alpenwerk Beratung AG",
+            "supplier_tax_id": None,
+            "invoice_number": "2026-0178",
+            "issue_date": "2026-10-21",
+            "base_amount": "12500.00",
+            "tax_amount": "1012.50",
+            "withholding_amount": "0.00",
+            "total_amount": "13512.50",
+            "currency": "CHF",
+            "category_name": "Professional services",
+        },
+    ),
+    EvalCase(
+        id="jpy_without_decimals",
+        description="Yen has no decimals: the amounts must still come out with two",
+        text=(
+            "Sakura Systems K.K.\n"
+            "Invoice No. JP-2026-088\n"
+            "Date: 2026-09-30\n"
+            "Annual software subscription\n"
+            "Amount: JPY 100,000\n"
+            "Consumption tax 10%: JPY 10,000\n"
+            "Total: JPY 110,000"
+        ),
+        expected={
+            "supplier_name": "Sakura Systems K.K.",
+            "supplier_tax_id": None,
+            "invoice_number": "JP-2026-088",
+            "issue_date": "2026-09-30",
+            "base_amount": "100000.00",
+            "tax_amount": "10000.00",
+            "withholding_amount": "0.00",
+            "total_amount": "110000.00",
+            "currency": "JPY",
+            "category_name": "Software and licenses",
+        },
+    ),
+    EvalCase(
+        id="us_date_with_a_day_above_twelve",
+        description="12/25/2026 can only be month/day: it must not be read as day/month",
+        text=(
+            "Brightside Ads LLC\n"
+            "Invoice #4021\n"
+            "Invoice date: 12/25/2026\n"
+            "Holiday social media campaign\n"
+            "Subtotal: $2,000.00\n"
+            "Sales tax (8%): $160.00\n"
+            "Total due: $2,160.00"
+        ),
+        expected={
+            "supplier_name": "Brightside Ads LLC",
+            "supplier_tax_id": None,
+            "invoice_number": "4021",
+            "issue_date": "2026-12-25",
+            "base_amount": "2000.00",
+            "tax_amount": "160.00",
+            "withholding_amount": "0.00",
+            "total_amount": "2160.00",
+            "currency": "USD",
+            "category_name": "Marketing",
+        },
+    ),
+    EvalCase(
+        id="spaces_as_thousands_separator",
+        description="1 250,00 EUR: a space groups the thousands",
+        text=(
+            "Transportes Rápidos del Sur S.L.\n"
+            "Factura FV-26/000123\n"
+            "Fecha de factura: 02/12/2026\n"
+            "Transporte de mercancías Sevilla - Madrid\n"
+            "Base imponible: 1 250,00 EUR\n"
+            "IVA 21%: 262,50 EUR\n"
+            "Total factura: 1 512,50 EUR"
+        ),
+        expected={
+            "supplier_name": "Transportes Rápidos del Sur S.L.",
+            "supplier_tax_id": None,
+            "invoice_number": "FV-26/000123",
+            "issue_date": "2026-12-02",
+            "base_amount": "1250.00",
+            "tax_amount": "262.50",
+            "withholding_amount": "0.00",
+            "total_amount": "1512.50",
+            "currency": "EUR",
+            "category_name": None,
+        },
+    ),
+    EvalCase(
+        id="service_period_is_not_the_issue_date",
+        description="Period and due date are printed too: only the invoice date counts",
+        text=(
+            "Gestoría Núñez y Asociados S.L.\n"
+            "Factura 2026-1187\n"
+            "Periodo facturado: 01/11/2026 - 30/11/2026\n"
+            "Fecha de factura: 02/12/2026\n"
+            "Vencimiento: 01/01/2027\n"
+            "Asesoría fiscal y contable (noviembre)\n"
+            "Base imponible: 350,00 €\n"
+            "IVA 21%: 73,50 €\n"
+            "Total: 423,50 €"
+        ),
+        expected={
+            "supplier_name": "Gestoría Núñez y Asociados S.L.",
+            "supplier_tax_id": None,
+            "invoice_number": "2026-1187",
+            "issue_date": "2026-12-02",
+            "base_amount": "350.00",
+            "tax_amount": "73.50",
+            "withholding_amount": "0.00",
+            "total_amount": "423.50",
+            "currency": "EUR",
+            "category_name": "Professional services",
+        },
+    ),
+    EvalCase(
+        id="hotel_stay_is_travel",
+        description="Hotel invoice: the category comes from what was bought",
+        text=(
+            "Hotel Mirador del Duero\n"
+            "Factura n.º H-2026-5521\n"
+            "Fecha: 18/10/2026\n"
+            "Alojamiento 2 noches, habitación doble con desayuno\n"
+            "Base imponible (10%): 180,00 €\n"
+            "IVA 10%: 18,00 €\n"
+            "Total: 198,00 €"
+        ),
+        expected={
+            "supplier_name": "Hotel Mirador del Duero",
+            "supplier_tax_id": None,
+            "invoice_number": "H-2026-5521",
+            "issue_date": "2026-10-18",
+            "base_amount": "180.00",
+            "tax_amount": "18.00",
+            "withholding_amount": "0.00",
+            "total_amount": "198.00",
+            "currency": "EUR",
+            "category_name": "Travel and meals",
+        },
+    ),
+    EvalCase(
+        id="table_layout_with_line_items",
+        description="Line items in a table: the totals are the bottom rows, not a line",
+        text=(
+            "Papelería Central S.L.     Factura: PC-9981     Fecha: 05/11/2026\n"
+            "Cant.  Descripción        Precio   Importe\n"
+            "10     Cuaderno A5        2,50     25,00\n"
+            "5      Bolígrafos caja    8,00     40,00\n"
+            "2      Archivadores       17,50    35,00\n"
+            "                         Base:     100,00\n"
+            "                         IVA 21%:   21,00\n"
+            "                         TOTAL:    121,00"
+        ),
+        expected={
+            "supplier_name": "Papelería Central S.L.",
+            "supplier_tax_id": None,
+            "invoice_number": "PC-9981",
+            "issue_date": "2026-11-05",
+            "base_amount": "100.00",
+            "tax_amount": "21.00",
+            "withholding_amount": "0.00",
+            "total_amount": "121.00",
+            "currency": "EUR",
+            "category_name": "Office supplies",
+        },
+    ),
+    EvalCase(
+        id="lowercase_invoice_number_kept_as_printed",
+        description="The number is copied as printed, lower case and all",
+        text=(
+            "Nube Local S.L.\n"
+            "Factura nº fv-2026-0044\n"
+            "Fecha 09/12/2026\n"
+            "Hosting y dominio, plan anual\n"
+            "Base: 96,00 EUR\n"
+            "IVA (21%): 20,16 EUR\n"
+            "Total: 116,16 EUR"
+        ),
+        expected={
+            "supplier_name": "Nube Local S.L.",
+            "supplier_tax_id": None,
+            "invoice_number": "fv-2026-0044",
+            "issue_date": "2026-12-09",
+            "base_amount": "96.00",
+            "tax_amount": "20.16",
+            "withholding_amount": "0.00",
+            "total_amount": "116.16",
+            "currency": "EUR",
+            "category_name": "Software and licenses",
+        },
+    ),
+    EvalCase(
+        id="refuse_quote_not_invoice",
+        description="A quote (presupuesto) has amounts but is not an invoice",
+        text=(
+            "PRESUPUESTO nº P-221\n"
+            "Carpintería Hermanos Gil S.L.\n"
+            "Fecha: 11/12/2026   Válido durante 30 días\n"
+            "Armario empotrado a medida\n"
+            "Base: 900,00 €\n"
+            "IVA 21%: 189,00 €\n"
+            "Total presupuestado: 1.089,00 €\n"
+            "Este documento no es una factura."
+        ),
+        expected=None,
+    ),
+    EvalCase(
+        id="refuse_missing_issue_date",
+        description="No date anywhere: it must not be invented",
+        text=(
+            "Cafetería La Esquina S.L.\n"
+            "Factura 553\n"
+            "Menú del día x 4\n"
+            "Base: 40,00 €\n"
+            "IVA 10%: 4,00 €\n"
+            "Total: 44,00 €"
+        ),
+        expected=None,
+    ),
+    EvalCase(
+        id="refuse_missing_invoice_number",
+        description="No invoice number anywhere: it must not be invented",
+        text=(
+            "Taller Mecánico Ruiz S.L.\n"
+            "Fecha: 03/12/2026\n"
+            "Cambio de aceite y filtros\n"
+            "Base: 80,00 €\n"
+            "IVA 21%: 16,80 €\n"
+            "Total: 96,80 €"
+        ),
+        expected=None,
+    ),
 )

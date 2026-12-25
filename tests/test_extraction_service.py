@@ -859,3 +859,10 @@ async def test_a_huge_number_in_the_invoice_text_does_not_break_the_extraction()
     result = await make_extractor(client).extract(f"{'9' * 40} {TEXT}")
 
     assert result.invoice.total_amount == 121
+
+
+def test_the_prompt_says_a_quote_or_a_delivery_note_is_not_an_invoice():
+    from invoice_api.services.extraction import SYSTEM_PROMPT
+
+    for word in ("quote", "proforma", "purchase order", "delivery note"):
+        assert word in SYSTEM_PROMPT

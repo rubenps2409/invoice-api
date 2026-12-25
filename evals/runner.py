@@ -324,13 +324,29 @@ def main(argv: list[str] | None = None) -> None:
         help="how the model answers (default: LLM_OUTPUT_MODE); a non-default run is saved "
         "beside latest.json, never over it, so the two can be compared",
     )
+    parser.add_argument(
+        "--only",
+        default=None,
+        help="comma-separated case ids: run just those (cheaper; the result is not saved "
+        "as latest.json or in the history, because it is not the whole eval)",
+    )
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
-    asyncio.run(_run(args.runs, args.mode))
+    cases = CASES
+    if args.only:
+        wanted = [name.strip() for name in args.only.split(",") if name.strip()]
+        unknown = sorted(set(wanted) - {c.id for c in CASES})
+        if unknown:
+            parser.error(f"unknown case ids: {', '.join(unknown)}")
+        cases = tuple(c for c in CASES if c.id in wanted)
+    asyncio.run(_run(args.runs, args.mode, cases))
 
 
-async def _run(runs: int, mode: str | None = None) -> None:
+async def _run(
+    runs: int, mode: str | None = None, cases: tuple[EvalCase, ...] = CASES
+) -> None:
+    partial = cases is not CASES
     if mode is not None:
         settings.LLM_OUTPUT_MODE = mode  # type: ignore[assignment]
     results = (
@@ -350,16 +366,17 @@ async def _run(runs: int, mode: str | None = None) -> None:
         raise SystemExit("Set ANTHROPIC_API_KEY in .env to run the eval.") from None
 
     try:
-        if runs == 1:
-            report = await run_eval(extractor)
-            print(format_report(report))
+        report = (
+            await run_eval(extractor, cases)
+            if runs == 1
+            else await run_eval_repeated(extractor, runs, cases)
+        )
+        print(format_report(report) if runs == 1 else format_repeated(report))
+        if partial:
+            print("\nPartial run: nothing saved.")
+        else:
             print(f"\nSaved to {save_report(report, results)}")
             history.append(history_entry(report, mode or settings.LLM_OUTPUT_MODE))
-        else:
-            repeated = await run_eval_repeated(extractor, runs)
-            print(format_repeated(repeated))
-            print(f"\nSaved to {save_report(repeated, results)}")
-            history.append(history_entry(repeated, mode or settings.LLM_OUTPUT_MODE))
     finally:
         await close_client()
 
