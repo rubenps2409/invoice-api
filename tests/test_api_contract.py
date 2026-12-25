@@ -1,5 +1,9 @@
 """Guards on the shape of the whole API, so a new route cannot quietly skip a rule."""
 
+import json
+import os
+from pathlib import Path
+
 import pytest
 
 from invoice_api.config import Environment
@@ -138,3 +142,44 @@ async def test_validation_problems_list_the_fields_without_echoing_input(client)
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["errors"][0]["loc"]
     assert all("input" not in error for error in response.json()["errors"])
+
+
+# --- the schema is a contract: a change must be deliberate --------------------------------
+
+SNAPSHOT = Path(__file__).parent / "snapshots" / "openapi.json"
+
+
+def test_the_openapi_schema_matches_the_committed_snapshot(schema):
+    """Fails when the public API changes. If the change is intended, regenerate with
+    `UPDATE_SNAPSHOT=1 uv run pytest tests/test_api_contract.py` and commit the diff."""
+    current = json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    if os.environ.get("UPDATE_SNAPSHOT"):
+        SNAPSHOT.write_text(current, encoding="utf-8", newline="\n")
+    assert SNAPSHOT.read_text(encoding="utf-8") == current
+
+
+# --- every answer of the API, error or not, carries the hardening headers -----------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [
+        ("GET", "/api/v1/health", 200),
+        ("GET", "/api/v1/invoices", 401),
+        ("GET", "/api/v1/does-not-exist", 404),
+        ("POST", "/api/v1/auth/login", 422),
+        ("DELETE", "/api/v1/health", 405),
+    ],
+)
+async def test_every_api_response_has_the_security_headers_and_is_json(
+    client, method, path, status
+):
+    response = await client.request(method, path)
+
+    assert response.status_code == status
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["x-request-id"]
+    assert response.headers["content-type"].startswith("application/json")
+    assert isinstance(response.json(), dict)
