@@ -17,7 +17,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from invoice_api.models.base import Base
@@ -38,6 +38,8 @@ INVOICE_CURRENCY_LENGTH = 3
 INVOICE_SOURCE_HASH_LENGTH = 64  # a hex SHA-256
 INVOICE_SOURCE_HASH_INDEX = "ix_invoices_user_id_source_hash"
 INVOICE_CORRECTION_FIELD_MAX_LENGTH = 30
+INVOICE_TAG_MAX_LENGTH = 30
+INVOICE_MAX_TAGS = 10
 # Amounts: up to 99,999,999.99
 INVOICE_AMOUNT_PRECISION = 10
 INVOICE_AMOUNT_SCALE = 2
@@ -104,6 +106,10 @@ class Invoice(Base):
     currency: Mapped[str] = mapped_column(String(INVOICE_CURRENCY_LENGTH))
     issue_date: Mapped[date] = mapped_column(Date)
     due_date: Mapped[date | None] = mapped_column(Date)
+    # Free labels of the owner, lower case, without repeats.
+    tags: Mapped[list[str]] = mapped_column(
+        ARRAY(String(INVOICE_TAG_MAX_LENGTH)), server_default=text("'{}'")
+    )
     # Set by the API when the status becomes paid, cleared when it leaves paid.
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[InvoiceStatus] = mapped_column(

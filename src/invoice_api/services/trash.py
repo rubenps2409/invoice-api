@@ -23,6 +23,7 @@ _FIELDS = (
     "issue_date",
     "due_date",
     "paid_at",
+    "tags",
     "status",
     "source_hash",
     "extracted",
@@ -54,6 +55,7 @@ def _to_json(invoice: Invoice) -> dict[str, Any]:
 
 def _from_json(payload: dict[str, Any]) -> dict[str, Any]:
     data = dict(payload)
+    data.setdefault("tags", [])
     for field in _DECIMALS:
         data[field] = Decimal(data[field])
     for field in _DATES:

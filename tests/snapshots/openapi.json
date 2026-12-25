@@ -517,6 +517,17 @@
             "title": "Supplier Id",
             "type": "integer"
           },
+          "tags": {
+            "default": [],
+            "items": {
+              "maxLength": 30,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Tags",
+            "type": "array"
+          },
           "tax_amount": {
             "anyOf": [
               {
@@ -662,6 +673,14 @@
           "supplier_id": {
             "title": "Supplier Id",
             "type": "integer"
+          },
+          "tags": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
           },
           "tax_amount": {
             "title": "Tax Amount",
@@ -826,6 +845,23 @@
               }
             ],
             "title": "Supplier Id"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 30,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
           },
           "tax_amount": {
             "anyOf": [
@@ -1109,6 +1145,24 @@
           "name"
         ],
         "title": "SupplierUpdate",
+        "type": "object"
+      },
+      "TagCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "count"
+        ],
+        "title": "TagCount",
         "type": "object"
       },
       "Token": {
@@ -2152,6 +2206,28 @@
             }
           },
           {
+            "description": "Repeat it to require several tags",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeat it to require several tags",
+              "title": "Tag"
+            }
+          },
+          {
             "description": "True: past its due date and not paid or cancelled",
             "in": "query",
             "name": "overdue",
@@ -2498,6 +2574,28 @@
             }
           },
           {
+            "description": "Repeat it to require several tags",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeat it to require several tags",
+              "title": "Tag"
+            }
+          },
+          {
             "description": "True: past its due date and not paid or cancelled",
             "in": "query",
             "name": "overdue",
@@ -2743,6 +2841,28 @@
                 }
               ],
               "title": "Needs Review"
+            }
+          },
+          {
+            "description": "Repeat it to require several tags",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeat it to require several tags",
+              "title": "Tag"
             }
           },
           {
@@ -3129,6 +3249,28 @@
             }
           },
           {
+            "description": "Repeat it to require several tags",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 10,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeat it to require several tags",
+              "title": "Tag"
+            }
+          },
+          {
             "description": "True: past its due date and not paid or cancelled",
             "in": "query",
             "name": "overdue",
@@ -3270,6 +3412,37 @@
           }
         ],
         "summary": "Summarize Invoices",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/tags": {
+      "get": {
+        "description": "Every tag the user has used, with how many invoices carry it.",
+        "operationId": "list_tags_api_v1_invoices_tags_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TagCount"
+                  },
+                  "title": "Response List Tags Api V1 Invoices Tags Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Tags",
         "tags": [
           "invoices"
         ]

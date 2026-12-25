@@ -22,7 +22,7 @@ from invoice_api.models import (
     InvoiceTrash,
     Supplier,
 )
-from invoice_api.models.invoice import STATUS_TRANSITIONS
+from invoice_api.models.invoice import INVOICE_MAX_TAGS, STATUS_TRANSITIONS
 from invoice_api.schemas.common import DbId, Money
 from invoice_api.schemas.invoice import (
     DuplicateCandidates,
@@ -30,9 +30,11 @@ from invoice_api.schemas.invoice import (
     InvoiceCreate,
     InvoiceRead,
     InvoiceUpdate,
+    TagCount,
     TrashedInvoice,
     check_amounts,
     check_due_date,
+    normalize_tag,
 )
 from invoice_api.schemas.summary import (
     CategoryTotal,
@@ -137,6 +139,12 @@ class _Filters:
             Query(alias="status", description="Repeat it to accept several statuses"),
         ] = None,
         needs_review: bool | None = None,
+        tag: Annotated[
+            list[str] | None,
+            Query(
+                max_length=INVOICE_MAX_TAGS, description="Repeat it to require several tags"
+            ),
+        ] = None,
         overdue: Annotated[
             bool | None,
             Query(description="True: past its due date and not paid or cancelled"),
@@ -160,6 +168,7 @@ class _Filters:
         self.min_total = min_total
         self.max_total = max_total
         self.needs_review = needs_review
+        self.tags = sorted({normalize_tag(t) for t in tag}) if tag else None
         self.overdue = overdue
         self.date_from = date_from
         self.date_to = date_to
@@ -179,6 +188,8 @@ class _Filters:
             stmt = stmt.where(Invoice.total_amount <= self.max_total)
         if self.needs_review is not None:
             stmt = stmt.where(Invoice.needs_review == self.needs_review)
+        if self.tags:
+            stmt = stmt.where(Invoice.tags.contains(self.tags))
         if self.overdue is not None:
             is_overdue = and_(
                 Invoice.due_date < datetime.now(UTC).date(),
@@ -363,6 +374,20 @@ async def delete_from_trash(trash_id: IdPath, db: DbSession, user_id: CurrentUse
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.get("/tags", response_model=list[TagCount])
+async def list_tags(db: DbSession, user_id: CurrentUserId):
+    """Every tag the user has used, with how many invoices carry it."""
+    used = (
+        select(func.unnest(Invoice.tags).label("tag"))
+        .where(Invoice.user_id == user_id)
+        .subquery()
+    )
+    rows = await db.execute(
+        select(used.c.tag, func.count()).group_by(used.c.tag).order_by(used.c.tag)
+    )
+    return [TagCount(tag=tag, count=count) for tag, count in rows.all()]
+
+
 @router.get("/duplicates", response_model=list[DuplicateCandidates])
 async def list_possible_duplicates(db: DbSession, user_id: CurrentUserId):
     """Pairs of invoices with the same supplier, currency and total, issued within 7 days of
@@ -482,6 +507,7 @@ async def export_invoices_csv(
             "needs_review",
             "due_date",
             "paid_at",
+            "tags",
         ]
     )
     for invoice, supplier_name, tax_id, category_name in (await db.execute(stmt)).all():
@@ -501,6 +527,7 @@ async def export_invoices_csv(
                 "yes" if invoice.needs_review else "no",
                 invoice.due_date.isoformat() if invoice.due_date else "",
                 invoice.paid_at.isoformat() if invoice.paid_at else "",
+                _csv_text(" ".join(invoice.tags)),
             ]
         )
     # A byte-order mark so a spreadsheet reads the accents as UTF-8.
@@ -605,7 +632,7 @@ async def update_invoice(
         corrected = [
             field
             for field, value in changes.items()
-            if field not in ("status", "paid_at") and getattr(invoice, field) != value
+            if field not in ("status", "paid_at", "tags") and getattr(invoice, field) != value
         ]
         db.add_all(InvoiceCorrection(invoice_id=invoice.id, field=f) for f in corrected)
         if corrected and invoice.needs_review:

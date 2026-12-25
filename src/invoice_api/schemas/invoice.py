@@ -1,10 +1,17 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Self, cast
+from typing import Annotated, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
-from invoice_api.models.invoice import InvoiceStatus
+from invoice_api.models.invoice import INVOICE_MAX_TAGS, INVOICE_TAG_MAX_LENGTH, InvoiceStatus
 from invoice_api.schemas.common import Currency, DbId, Money, Str100
 
 _NULLABLE = {"category_id", "due_date"}
@@ -12,6 +19,24 @@ _DEFAULT_CURRENCY = "EUR"
 # Invoices round their figures line by line, so the printed ones can be a cent
 # apart. The tolerance is applied once, to the final comparison.
 _TOTALS_TOLERANCE = Decimal("0.01")
+
+
+def normalize_tag(tag: str) -> str:
+    return " ".join(tag.casefold().split())
+
+
+Tag = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=INVOICE_TAG_MAX_LENGTH),
+    AfterValidator(normalize_tag),
+]
+
+
+def _unique_tags(tags: list[str]) -> list[str]:
+    return sorted(set(tags))
+
+
+Tags = Annotated[list[Tag], Field(max_length=INVOICE_MAX_TAGS), AfterValidator(_unique_tags)]
 
 
 def check_amounts(base: Decimal, tax: Decimal, withholding: Decimal, total: Decimal) -> None:
@@ -54,6 +79,7 @@ class InvoiceCreate(BaseModel):
     issue_date: date
     due_date: date | None = None
     status: InvoiceStatus = InvoiceStatus.PENDING
+    tags: Tags = []
 
     @model_validator(mode="after")
     def _totals_match(self) -> Self:
@@ -80,6 +106,7 @@ class InvoiceUpdate(BaseModel):
     issue_date: date | None = None
     due_date: date | None = None  # explicit null clears it
     status: InvoiceStatus | None = None
+    tags: Tags | None = None  # replaces all the tags
 
     @model_validator(mode="after")
     def _validate_patch(self) -> Self:
@@ -117,6 +144,7 @@ class InvoiceRead(BaseModel):
     issue_date: date
     due_date: date | None = None
     paid_at: datetime | None = None
+    tags: list[str] = []
     status: InvoiceStatus
     created_at: datetime
     updated_at: datetime
@@ -154,3 +182,8 @@ class InvoiceChangeRead(BaseModel):
     old_value: str | None
     new_value: str | None
     created_at: datetime
+
+
+class TagCount(BaseModel):
+    tag: str
+    count: int
