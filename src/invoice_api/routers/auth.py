@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from invoice_api.config import settings
 from invoice_api.constants import BEARER_SCHEME
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import ClientIp, CurrentUser, DbSession
+from invoice_api.dependencies import ClientIp, DbSession, SessionUser
 from invoice_api.http_helpers import retry_later
 from invoice_api.models import TokenPurpose, User
 from invoice_api.schemas.token import Token
@@ -194,13 +194,13 @@ async def login(
 
 
 @router.post("/refresh", response_model=Token)
-async def refresh(user: CurrentUser):
+async def refresh(user: SessionUser):
     """A fresh token for a signed-in user, so an active session does not end abruptly."""
     return _token_for(user)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(user: CurrentUser, db: DbSession):
+async def logout(user: SessionUser, db: DbSession):
     """End every session of this account: the tokens issued so far stop working."""
     await db.execute(
         update(User).where(User.id == user.id).values(token_version=User.token_version + 1)
@@ -214,7 +214,7 @@ async def logout(user: CurrentUser, db: DbSession):
     response_model=Token,
     responses={422: {"description": "Wrong current password, or a leaked new one"}},
 )
-async def change_password(data: PasswordChange, user: CurrentUser, db: DbSession):
+async def change_password(data: PasswordChange, user: SessionUser, db: DbSession):
     """Sets a new password and ends every other session. The answer carries a token for
     this one, so the caller stays signed in."""
     user_id = user.id
@@ -321,7 +321,7 @@ async def verify_email(data: EmailToken, db: DbSession):
     responses={429: {"description": "Too many emails asked for"}},
 )
 async def resend_verification(
-    user: CurrentUser, db: DbSession, mailer: MailerDep, tasks: BackgroundTasks
+    user: SessionUser, db: DbSession, mailer: MailerDep, tasks: BackgroundTasks
 ):
     if user.email_verified:
         return {"detail": "Your email address is already verified"}

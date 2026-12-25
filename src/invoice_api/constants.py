@@ -6,6 +6,8 @@ DEFAULT_PAGE_SIZE = 20
 
 # Value of the WWW-Authenticate header on 401 responses.
 BEARER_SCHEME = "Bearer"
+# What a personal API key starts with, so it is told apart from a session token.
+API_KEY_PREFIX = "inv_"
 
 # One message for the 409 whether the duplicate is found by the invoice
 # endpoints or by the extraction.

@@ -1,0 +1,55 @@
+from fastapi import APIRouter, HTTPException, Response, status
+from sqlalchemy import func, select
+
+from invoice_api.config import settings
+from invoice_api.dependencies import DbSession, IdPath, SessionUser
+from invoice_api.models import ApiKey
+from invoice_api.schemas.api_key import ApiKeyCreate, ApiKeyCreated, ApiKeyRead
+from invoice_api.services.api_keys import create_key
+
+router = APIRouter(prefix="/api-keys", tags=["api-keys"])
+
+
+@router.post(
+    "",
+    response_model=ApiKeyCreated,
+    status_code=status.HTTP_201_CREATED,
+    responses={409: {"description": "The user already has the maximum of active keys"}},
+)
+async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
+    """Create a key for a script. The answer carries the key itself: it is not stored and
+    cannot be shown again. Use it as a bearer token. A key never reaches the account or
+    the keys (those need a session), and a `read` key only does GET."""
+    user_id = user.id
+    active = await db.scalar(
+        select(func.count())
+        .select_from(ApiKey)
+        .where(ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
+    )
+    if (active or 0) >= settings.MAX_API_KEYS_PER_USER:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Too many active API keys, revoke one first"
+        )
+    row, key = await create_key(db, user_id, data.name, data.scope, data.expires_in_days)
+    await db.commit()
+    return ApiKeyCreated(**ApiKeyRead.model_validate(row).model_dump(), key=key)
+
+
+@router.get("", response_model=list[ApiKeyRead])
+async def list_api_keys(user: SessionUser, db: DbSession):
+    rows = await db.scalars(
+        select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.id.desc())
+    )
+    return rows.all()
+
+
+@router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_api_key(key_id: IdPath, user: SessionUser, db: DbSession):
+    """Revoke a key: it stops working at once. It stays in the list as revoked."""
+    row = await db.scalar(select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user.id))
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
+    if row.revoked_at is None:
+        row.revoked_at = func.now()
+        await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

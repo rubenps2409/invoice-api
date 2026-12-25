@@ -5,11 +5,12 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
-from invoice_api.constants import BEARER_SCHEME, POSTGRES_INT_MAX
+from invoice_api.constants import API_KEY_PREFIX, BEARER_SCHEME, POSTGRES_INT_MAX
 from invoice_api.database import get_db
 from invoice_api.http_helpers import retry_later
-from invoice_api.models import User
+from invoice_api.models import ApiKeyScope, User
 from invoice_api.security import decode_access_token
+from invoice_api.services.api_keys import authenticate as authenticate_key
 from invoice_api.services.rate_limit import RateLimitExceeded
 from invoice_api.services.request_limiter import limiter
 
@@ -22,7 +23,45 @@ DbSession = Annotated[AsyncSession, Depends(get_db)]
 AccessToken = Annotated[str, Depends(oauth2_scheme)]
 
 
-async def get_current_user(token: AccessToken, db: DbSession) -> User:
+_READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_UNAUTHORIZED = HTTPException(
+    status.HTTP_401_UNAUTHORIZED,
+    "Could not validate credentials",
+    headers={"WWW-Authenticate": BEARER_SCHEME},
+)
+
+
+def _hit_user_limit(user: User) -> None:
+    try:
+        limiter.hit(f"user:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER)
+    except RateLimitExceeded as exc:
+        raise retry_later(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many requests, slow down",
+            exc.retry_after_seconds,
+        ) from exc
+
+
+async def get_current_user(token: AccessToken, db: DbSession, request: Request) -> User:
+    """The user behind a session token or a personal API key (data endpoints)."""
+    if not token.startswith(API_KEY_PREFIX):
+        return await _session_user(token, db)
+    found = await authenticate_key(db, token)
+    if found is None:
+        raise _UNAUTHORIZED
+    user, key = found
+    if key.scope == ApiKeyScope.READ and request.method not in _READ_ONLY_METHODS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This API key is read-only")
+    _hit_user_limit(user)
+    return user
+
+
+async def get_session_user(token: AccessToken, db: DbSession) -> User:
+    """Only a session token: for the account and the keys, never a personal API key."""
+    return await _session_user(token, db)
+
+
+async def _session_user(token: str, db: AsyncSession) -> User:
     claims = decode_access_token(token)
     user = await db.get(User, claims.user_id) if claims is not None else None
     # A version that is not the account's current one means the token was revoked.
@@ -32,18 +71,12 @@ async def get_current_user(token: AccessToken, db: DbSession) -> User:
             "Could not validate credentials",
             headers={"WWW-Authenticate": BEARER_SCHEME},
         )
-    try:
-        limiter.hit(f"user:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER)
-    except RateLimitExceeded as exc:
-        raise retry_later(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many requests, slow down",
-            exc.retry_after_seconds,
-        ) from exc
+    _hit_user_limit(user)
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+SessionUser = Annotated[User, Depends(get_session_user)]
 
 
 async def get_verified_user(user: CurrentUser) -> User:

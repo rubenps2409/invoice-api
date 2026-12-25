@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Response, status
 from sqlalchemy import delete, select, update
 
-from invoice_api.dependencies import CurrentUser, DbSession
+from invoice_api.dependencies import DbSession, SessionUser
 from invoice_api.models import Category, Invoice, LlmCall, OneTimeToken, Supplier, User
 from invoice_api.routers.auth import check_current_password
 from invoice_api.schemas.invoice import InvoiceRead
@@ -11,12 +11,12 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 
 @router.get("/me", response_model=UserRead)
-async def read_current_user(user: CurrentUser):
+async def read_current_user(user: SessionUser):
     return user
 
 
 @router.get("/me/export")
-async def export_my_data(user: CurrentUser, db: DbSession):
+async def export_my_data(user: SessionUser, db: DbSession):
     """Everything the service holds about the user, as one JSON document (the right of
     access and of portability). Passwords and tokens are not part of it."""
     categories = (
@@ -59,7 +59,7 @@ async def export_my_data(user: CurrentUser, db: DbSession):
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_account(data: PasswordConfirmation, user: CurrentUser, db: DbSession):
+async def delete_account(data: PasswordConfirmation, user: SessionUser, db: DbSession):
     """Delete the account and everything in it, after the password is typed again.
 
     The model calls stay, without a user: what they cost still counts towards the daily

@@ -8,7 +8,8 @@ from typing import get_args
 import pytest
 from pydantic import BaseModel
 
-from invoice_api.models import Category, Invoice, Supplier, User
+from invoice_api.models import ApiKey, Category, Invoice, Supplier, User
+from invoice_api.schemas.api_key import ApiKeyCreate
 from invoice_api.schemas.category import CategoryCreate, CategoryUpdate
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.schemas.invoice import InvoiceCreate, InvoiceUpdate
@@ -41,6 +42,7 @@ def column_length(model, column: str) -> int:
         (InvoiceCreate, "number", Invoice, "number"),
         (InvoiceUpdate, "number", Invoice, "number"),
         (UserCreate, "email", User, "email"),
+        (ApiKeyCreate, "name", ApiKey, "name"),
         (ExtractedInvoice, "supplier_name", Supplier, "name"),
         (ExtractedInvoice, "invoice_number", Invoice, "number"),
         (ExtractedInvoice, "category_name", Category, "name"),

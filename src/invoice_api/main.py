@@ -29,6 +29,7 @@ from invoice_api.middleware import (
     SecurityHeadersMiddleware,
 )
 from invoice_api.routers import (
+    api_keys,
     auth,
     categories,
     extraction,
@@ -254,6 +255,7 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
 
     api_router = APIRouter()
     for router in (
+        api_keys.router,
         categories.router,
         suppliers.router,
         extraction.router,
