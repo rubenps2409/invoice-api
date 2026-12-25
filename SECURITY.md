@@ -60,6 +60,8 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   attacker who knows the password and rotates IPs gets about 3 chances in a million per guess.
   The two-factor secret is derived from `SECRET_KEY`: changing it resets two-factor enrolments,
   webhook secrets and the new-sign-in memory (rotate `JWT_SECRET_KEY` instead).
+- Restoring an invoice from the trash brings back the invoice itself, not its change history nor the
+  record of which fields the owner corrected: those rows are deleted with it.
 - Webhook deliveries run in the API process after the response, bounded (20 in flight, 3 attempts,
   5 s each) but not durable: a restart can drop a delivery. A durable queue would fix it.
 - The JWT `kid` header is the first 8 hex digits of the SHA-256 of the signing key.

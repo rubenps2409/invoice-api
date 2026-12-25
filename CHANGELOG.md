@@ -50,8 +50,8 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 - **Page**: two-factor on the sign-in form, security section (two-factor, API keys, activity),
   due date, overdue filter and badge, tags, trash.
 - **Quality**: property tests (Hypothesis), migration tests (up/down/up, models match migrations),
-  OpenAPI snapshot, fuzzing of the PDF reader, real coverage 98% (floor 95%), 14 more eval cases
-  (58 in total), `currency_mismatch` review reason, cost per invoice and a run history in the
+  OpenAPI snapshot, fuzzing of the PDF reader, real coverage 98% (floor 95%), 13 more eval cases
+  (57 in total), `currency_mismatch` review reason, cost per invoice and a run history in the
   eval report (`python -m evals.history`), `scripts/backup_db.py` (dump + verified restore),
   CycloneDX SBOM in CI.
 
