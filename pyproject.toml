@@ -64,6 +64,7 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 markers = [
     "eval: runs the real LLM (needs ANTHROPIC_API_KEY, costs a few cents)",
+    "db: needs PostgreSQL (added by conftest.py to every test that uses it)",
 ]
 
 [tool.coverage.run]

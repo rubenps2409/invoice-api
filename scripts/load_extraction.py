@@ -11,6 +11,7 @@ time, which is what async buys: the wait does not hold a thread.
 import argparse
 import asyncio
 import itertools
+import logging
 import statistics
 import time
 from collections import Counter
@@ -89,14 +90,19 @@ async def main(requests: int, delay: float, limit: int) -> None:
     app.dependency_overrides[get_in_flight_limit] = lambda: in_flight
     settings.USER_DAILY_BUDGET_USD = Decimal(1000)
     settings.GLOBAL_DAILY_BUDGET_USD = Decimal(1000)
+    # One user sends everything here: without this the test would only measure 429s.
+    settings.REQUESTS_PER_MINUTE_PER_USER = settings.EXTRACTIONS_PER_MINUTE_PER_USER = 10**6
+    logging.disable(logging.INFO)
 
     latencies: list[float] = []
     statuses: Counter[int] = Counter()
 
-    async def one(client: AsyncClient) -> None:
+    async def one(client: AsyncClient, number: int) -> None:
         started = time.perf_counter()
         response = await client.post(
-            "/api/invoices/extract", json={"text": "synthetic invoice"}, headers=headers
+            "/api/invoices/extract",
+            json={"text": f"synthetic invoice {number}"},
+            headers=headers,
         )
         latencies.append(time.perf_counter() - started)
         statuses[response.status_code] += 1
@@ -106,7 +112,7 @@ async def main(requests: int, delay: float, limit: int) -> None:
             transport=ASGITransport(app=app), base_url="http://load"
         ) as client:
             started = time.perf_counter()
-            await asyncio.gather(*(one(client) for _ in range(requests)))
+            await asyncio.gather(*(one(client, n) for n in range(requests)))
             total = time.perf_counter() - started
     finally:
         app.dependency_overrides.clear()

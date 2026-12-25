@@ -56,6 +56,13 @@ async def _create_database_if_missing(name: str) -> None:
     await admin.dispose()
 
 
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """`-m "not db"` runs what needs no PostgreSQL."""
+    for item in items:
+        if {"engine", "scratch"} & set(getattr(item, "fixturenames", ())):
+            item.add_marker("db")
+
+
 @pytest.fixture(scope="session")
 async def engine() -> AsyncGenerator[AsyncEngine]:
     url = make_url(settings.DATABASE_URL).set(database=TEST_DB_NAME)
