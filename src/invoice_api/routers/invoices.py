@@ -113,6 +113,8 @@ _SORT_COLUMNS = {
     "number": Invoice.number,
 }
 _SEARCH_MAX_LENGTH = 100
+# Lists that are not paged (trash, tags) stop here, whatever the user has accumulated.
+_LIST_MAX_ROWS = 500
 
 
 def coalesce_false(condition):
@@ -342,6 +344,7 @@ async def list_trash(db: DbSession, user_id: CurrentUserId):
         select(InvoiceTrash)
         .where(InvoiceTrash.user_id == user_id)
         .order_by(InvoiceTrash.deleted_at.desc(), InvoiceTrash.id.desc())
+        .limit(_LIST_MAX_ROWS)
     )
     return [_trashed(item) for item in items.all()]
 
@@ -390,7 +393,10 @@ async def list_tags(db: DbSession, user_id: CurrentUserId):
         .subquery()
     )
     rows = await db.execute(
-        select(used.c.tag, func.count()).group_by(used.c.tag).order_by(used.c.tag)
+        select(used.c.tag, func.count())
+        .group_by(used.c.tag)
+        .order_by(used.c.tag)
+        .limit(_LIST_MAX_ROWS)
     )
     return [TagCount(tag=tag, count=count) for tag, count in rows.all()]
 

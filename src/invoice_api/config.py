@@ -62,6 +62,26 @@ class Settings(BaseSettings):
             )
         return value
 
+    # Rotating the signing key of the session tokens without ending every session: set
+    # JWT_SECRET_KEY to a new key and move the old one to JWT_PREVIOUS_SECRET_KEY; tokens
+    # signed with it still work until they expire (ACCESS_TOKEN_EXPIRE_MINUTES), then
+    # remove it. Unset, tokens are signed with SECRET_KEY. SECRET_KEY itself also derives
+    # the two-factor secrets, the webhook secrets and the sign-in fingerprints, so changing
+    # it resets those: rotate this one instead.
+    JWT_SECRET_KEY: str | None = None
+    JWT_PREVIOUS_SECRET_KEY: str | None = None
+
+    @field_validator("JWT_SECRET_KEY", "JWT_PREVIOUS_SECRET_KEY")
+    @classmethod
+    def _jwt_keys_are_strong(cls, value: str | None) -> str | None:
+        if value is not None and (
+            value == SECRET_KEY_PLACEHOLDER or len(value) < SECRET_KEY_MIN_LENGTH
+        ):
+            raise ValueError(
+                f"the JWT keys must be at least {SECRET_KEY_MIN_LENGTH} characters"
+            )
+        return value
+
     # Where the links in emails point: the public address of this service.
     PUBLIC_BASE_URL: str = "http://127.0.0.1:8000"
     # When true, extraction needs a verified email address. Off by default so the app runs
@@ -195,6 +215,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LLM_FALLBACK_MODEL needs LLM_FALLBACK_INPUT_PRICE_PER_MTOK and "
                 "LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK: the budgets are computed from prices"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _previous_jwt_key_is_a_different_one(self) -> "Settings":
+        if self.JWT_PREVIOUS_SECRET_KEY and self.JWT_PREVIOUS_SECRET_KEY == (
+            self.JWT_SECRET_KEY or self.SECRET_KEY
+        ):
+            raise ValueError(
+                "JWT_PREVIOUS_SECRET_KEY must differ from the current signing key"
             )
         return self
 

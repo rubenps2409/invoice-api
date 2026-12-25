@@ -233,3 +233,27 @@ async def test_deleting_the_account_removes_the_trash(
 
     assert response.status_code == 204, response.text
     assert (await db.scalars(select(InvoiceTrash))).all() == []
+
+
+async def test_the_trash_list_is_capped(client, db, headers_a, supplier, monkeypatch):
+    from invoice_api.routers import invoices
+
+    monkeypatch.setattr(invoices, "_LIST_MAX_ROWS", 2)
+    for i in range(3):
+        created = await client.post(
+            URL,
+            json={
+                "number": f"CAP-{i}",
+                "supplier_id": supplier["id"],
+                "base_amount": "1.00",
+                "tax_amount": "0.00",
+                "total_amount": "1.00",
+                "issue_date": "2026-03-15",
+            },
+            headers=headers_a,
+        )
+        await client.delete(f"{URL}/{created.json()['id']}", headers=headers_a)
+
+    listed = await trash(client, headers_a)
+
+    assert [item["number"] for item in listed] == ["CAP-2", "CAP-1"]  # the newest first
