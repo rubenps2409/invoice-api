@@ -78,7 +78,7 @@ async def test_keys_and_webhooks_are_recorded_by_name_never_by_secret(
         "api_key_created",
     ]  # newest first
     assert trail[3]["detail"] == "backup script"
-    assert trail[2]["detail"] == "https://hooks.example.com/a"
+    assert trail[2]["detail"] == "hooks.example.com"
     text = str(trail)
     assert key["key"] not in text and hook["secret"] not in text
 
