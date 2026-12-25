@@ -3,7 +3,7 @@ written in different ways) and reading of the amounts printed in an invoice."""
 
 import re
 import unicodedata
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from invoice_api.models.supplier import SUPPLIER_TAX_ID_MAX_LENGTH
 
@@ -54,7 +54,9 @@ def supplier_name_key(name: str) -> str:
 
     Ignores case, accents, punctuation and a trailing legal form.
     """
-    folded = unicodedata.normalize("NFKD", name.casefold())
+    # casefold keeps the Turkish dotless "ı" apart from "i", but "I".upper() meets it halfway.
+    # Compatibility forms first (a mathematical "𝐀" is an "A"), then the case.
+    folded = unicodedata.normalize("NFKD", name).casefold().replace("ı", "i")
     folded = "".join(char for char in folded if not unicodedata.combining(char))
     # Dots go first so initials stay together ("s.l." -> "sl").
     words = _PUNCTUATION.sub(" ", folded.replace(".", "")).split()
@@ -103,5 +105,11 @@ def printed_amounts(text: str) -> set[Decimal]:
     amounts: set[Decimal] = set()
     for token in tokens:
         cleaned = re.sub(r"[   ]", "", token)
-        amounts |= {value.quantize(_CENT) for value in _number_values(cleaned)}
+        for value in _number_values(cleaned):
+            try:
+                amounts.add(value.quantize(_CENT))
+            except InvalidOperation:
+                # Too many digits for the decimal context: no invoice amount looks like this
+                # (the columns hold 10 digits), and one such token must not fail the request.
+                continue
     return amounts

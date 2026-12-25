@@ -851,3 +851,11 @@ async def test_without_caching_the_messages_are_plain_strings():
     await make_extractor(client).extract(TEXT)
 
     assert all(isinstance(m["content"], str) for m in client.calls[0]["messages"])
+
+
+async def test_a_huge_number_in_the_invoice_text_does_not_break_the_extraction():
+    client = FakeClient(reply(VALID))
+
+    result = await make_extractor(client).extract(f"{'9' * 40} {TEXT}")
+
+    assert result.invoice.total_amount == 121
