@@ -195,6 +195,23 @@
         "title": "CurrencySummary",
         "type": "object"
       },
+      "DuplicateCandidates": {
+        "description": "Two invoices that look like the same one entered twice.",
+        "properties": {
+          "first": {
+            "$ref": "#/components/schemas/InvoiceRead"
+          },
+          "second": {
+            "$ref": "#/components/schemas/InvoiceRead"
+          }
+        },
+        "required": [
+          "first",
+          "second"
+        ],
+        "title": "DuplicateCandidates",
+        "type": "object"
+      },
       "EmailToken": {
         "additionalProperties": false,
         "properties": {
@@ -2158,6 +2175,37 @@
           }
         ],
         "summary": "Create Invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/duplicates": {
+      "get": {
+        "description": "Pairs of invoices with the same supplier, currency and total, issued within 7 days of\neach other under different numbers. Cancelled invoices are ignored. At most 100 pairs.",
+        "operationId": "list_possible_duplicates_api_v1_invoices_duplicates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DuplicateCandidates"
+                  },
+                  "title": "Response List Possible Duplicates Api V1 Invoices Duplicates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Possible Duplicates",
         "tags": [
           "invoices"
         ]

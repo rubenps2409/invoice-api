@@ -165,7 +165,7 @@ async def test_a_manual_invoice_is_not_extracted(
 async def test_the_list_can_show_only_what_needs_review(client, headers_a, use_flagged):
     use_flagged(("retried",))
     flagged = (await extract(client, headers_a, "one")).json()
-    use_flagged((), invoice_number="B-2")
+    use_flagged((), invoice_number="B-2", issue_date="2026-06-20")
     await extract(client, headers_a, "two")
 
     pending = await client.get("/api/invoices?needs_review=true", headers=headers_a)
@@ -308,9 +308,9 @@ async def test_quality_of_a_user_without_extractions(client, headers_a):
 async def test_quality_counts_reviews_corrections_and_calls(client, headers_a, use_flagged):
     use_flagged(("retried", "scanned"), invoice_number="A-1")
     one = (await extract(client, headers_a, "one")).json()
-    use_flagged(("retried",), invoice_number="A-2")
+    use_flagged(("retried",), invoice_number="A-2", issue_date="2026-04-20")
     two = (await extract(client, headers_a, "two")).json()
-    use_flagged((), invoice_number="A-3")
+    use_flagged((), invoice_number="A-3", issue_date="2026-05-20")
     await extract(client, headers_a, "three")
     await client.post(f"/api/invoices/{one['id']}/review", headers=headers_a)
     await client.patch(

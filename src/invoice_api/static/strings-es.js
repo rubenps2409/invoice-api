@@ -111,6 +111,7 @@ export const es = {
       tax_not_printed: "el impuesto no aparece impreso en el origen (puede ser una suma)",
       withholding_not_printed: "la retención no aparece impresa en el origen",
       date_implausible: "la fecha de emisión parece poco verosímil",
+      possible_duplicate: "otra factura de este proveedor tiene el mismo total con pocos días de diferencia",
     },
   },
 

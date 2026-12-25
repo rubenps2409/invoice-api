@@ -16,6 +16,7 @@ from invoice_api.models import Category, Invoice, InvoiceCorrection, InvoiceStat
 from invoice_api.models.invoice import STATUS_TRANSITIONS
 from invoice_api.schemas.common import DbId, Money
 from invoice_api.schemas.invoice import (
+    DuplicateCandidates,
     InvoiceCreate,
     InvoiceRead,
     InvoiceUpdate,
@@ -28,6 +29,7 @@ from invoice_api.schemas.summary import (
     InvoiceSummary,
     MonthTotal,
 )
+from invoice_api.services.duplicates import find_pairs
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -276,6 +278,14 @@ async def list_invoices(
     if len(rows) == limit:
         response.headers[_NEXT_CURSOR_HEADER] = _encode_cursor(sort, order, rows[-1])
     return rows
+
+
+@router.get("/duplicates", response_model=list[DuplicateCandidates])
+async def list_possible_duplicates(db: DbSession, user_id: CurrentUserId):
+    """Pairs of invoices with the same supplier, currency and total, issued within 7 days of
+    each other under different numbers. Cancelled invoices are ignored. At most 100 pairs."""
+    pairs = await find_pairs(db, user_id)
+    return [DuplicateCandidates(first=a, second=b) for a, b in pairs]
 
 
 @router.get("/summary", response_model=InvoiceSummary)

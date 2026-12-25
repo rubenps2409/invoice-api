@@ -110,6 +110,7 @@ export const en = {
       tax_not_printed: "the tax amount is not printed in the source (it may be a sum)",
       withholding_not_printed: "the withholding is not printed in the source",
       date_implausible: "the issue date looks implausible",
+      possible_duplicate: "another invoice of this supplier has the same total a few days apart",
     },
   },
 

@@ -33,6 +33,9 @@ class ReviewReason(StrEnum):
     TAX_NOT_PRINTED = "tax_not_printed"
     WITHHOLDING_NOT_PRINTED = "withholding_not_printed"
     DATE_IMPLAUSIBLE = "date_implausible"
+    # Another live invoice of the same supplier has the same total a few days apart.
+    # Added when the invoice is stored (it needs the database), not by review_reasons().
+    POSSIBLE_DUPLICATE = "possible_duplicate"
 
 
 def _alphanumeric(value: str) -> str:

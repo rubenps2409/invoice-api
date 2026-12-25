@@ -13,6 +13,8 @@ from invoice_api.models.invoice import INVOICE_NUMBER_UNIQUE
 from invoice_api.models.supplier import SUPPLIER_NAME_MAX_LENGTH
 from invoice_api.normalization import supplier_name_key
 from invoice_api.schemas.extraction import ExtractedInvoice
+from invoice_api.services.duplicates import find_similar
+from invoice_api.services.review import ReviewReason
 
 
 class DuplicateInvoiceError(Exception):
@@ -136,6 +138,16 @@ async def create_invoice_from_extraction(
     supplier = await _get_or_create_supplier(
         db, user_id, extracted.supplier_name, extracted.supplier_tax_id
     )
+    reasons = list(review_reasons)
+    if await find_similar(
+        db,
+        user_id,
+        supplier_id=supplier.id,
+        currency=extracted.currency,
+        total_amount=extracted.total_amount,
+        issue_date=extracted.issue_date,
+    ):
+        reasons.append(ReviewReason.POSSIBLE_DUPLICATE.value)
     invoice = Invoice(
         user_id=user_id,
         supplier_id=supplier.id,
@@ -150,8 +162,8 @@ async def create_invoice_from_extraction(
         status=InvoiceStatus.PENDING,
         source_hash=source_hash,
         extracted=True,
-        needs_review=bool(review_reasons),
-        review_reasons=list(review_reasons),
+        needs_review=bool(reasons),
+        review_reasons=reasons,
     )
     db.add(invoice)
     try:

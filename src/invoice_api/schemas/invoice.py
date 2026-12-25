@@ -125,3 +125,10 @@ class InvoiceRead(BaseModel):
     needs_review: bool = False
     review_reasons: list[str] = []
     reviewed_at: datetime | None = None
+
+
+class DuplicateCandidates(BaseModel):
+    """Two invoices that look like the same one entered twice."""
+
+    first: InvoiceRead
+    second: InvoiceRead
