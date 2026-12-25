@@ -431,7 +431,7 @@ async def test_patch_updates_only_sent_fields(client, headers_a, supplier, make_
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "paid"
-    ignored = {"status", "updated_at"}
+    ignored = {"status", "updated_at", "paid_at"}
     assert {k: v for k, v in body.items() if k not in ignored} == {
         k: v for k, v in created.items() if k not in ignored
     }

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from invoice_api.models.invoice import InvoiceStatus
 from invoice_api.schemas.common import Currency, DbId, Money, Str100
 
-_NULLABLE = {"category_id"}
+_NULLABLE = {"category_id", "due_date"}
 _DEFAULT_CURRENCY = "EUR"
 # Invoices round their figures line by line, so the printed ones can be a cent
 # apart. The tolerance is applied once, to the final comparison.
@@ -34,6 +34,12 @@ def check_amounts(base: Decimal, tax: Decimal, withholding: Decimal, total: Deci
         )
 
 
+def check_due_date(issue_date: date, due_date: date | None) -> None:
+    """Raise ValueError if the invoice falls due before it was issued."""
+    if due_date is not None and due_date < issue_date:
+        raise ValueError("due_date cannot be before issue_date")
+
+
 class InvoiceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -46,6 +52,7 @@ class InvoiceCreate(BaseModel):
     total_amount: Money
     currency: Currency = _DEFAULT_CURRENCY
     issue_date: date
+    due_date: date | None = None
     status: InvoiceStatus = InvoiceStatus.PENDING
 
     @model_validator(mode="after")
@@ -53,6 +60,7 @@ class InvoiceCreate(BaseModel):
         check_amounts(
             self.base_amount, self.tax_amount, self.withholding_amount, self.total_amount
         )
+        check_due_date(self.issue_date, self.due_date)
         return self
 
 
@@ -70,6 +78,7 @@ class InvoiceUpdate(BaseModel):
     total_amount: Money | None = None
     currency: Currency | None = None
     issue_date: date | None = None
+    due_date: date | None = None  # explicit null clears it
     status: InvoiceStatus | None = None
 
     @model_validator(mode="after")
@@ -88,6 +97,8 @@ class InvoiceUpdate(BaseModel):
         # With a partial payload, the router checks against the stored values.
         if None not in amounts:
             check_amounts(*cast(tuple[Decimal, Decimal, Decimal, Decimal], amounts))
+        if self.issue_date is not None:
+            check_due_date(self.issue_date, self.due_date)
         return self
 
 
@@ -104,6 +115,8 @@ class InvoiceRead(BaseModel):
     total_amount: Money
     currency: str
     issue_date: date
+    due_date: date | None = None
+    paid_at: datetime | None = None
     status: InvoiceStatus
     created_at: datetime
     updated_at: datetime

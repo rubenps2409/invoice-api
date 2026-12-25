@@ -81,7 +81,8 @@ async def test_a_request_past_the_limit_gets_503_and_retry_after(client, headers
     first = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
     await extractor.entered.wait()
 
-    refused = await client.post(URL, json={"text": TEXT}, headers=headers_a)
+    # A different text: the very same one would wait for the first (see test_single_flight).
+    refused = await client.post(URL, json={"text": f"{TEXT} second"}, headers=headers_a)
     extractor.gate.set()
 
     assert refused.status_code == 503
@@ -96,7 +97,7 @@ async def test_a_refused_request_costs_nothing(client, db, headers_a, one_slot):
     first = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
     await extractor.entered.wait()
 
-    await client.post(URL, json={"text": TEXT}, headers=headers_a)
+    await client.post(URL, json={"text": f"{TEXT} second"}, headers=headers_a)
     extractor.gate.set()
     await first
 
@@ -115,3 +116,25 @@ async def test_the_slot_is_freed_after_a_failed_extraction(client, headers_a, on
 
     assert failed.status_code == 504
     assert retried.status_code == 201
+
+
+async def test_the_same_text_sent_twice_at_once_calls_the_model_once(
+    client, db, headers_a, one_slot
+):
+    """The second request waits for the first and then replays its invoice, instead of
+    being refused (503) or paying for a second call (and ending in a 409)."""
+    extractor = GatedExtractor(succeed())
+    app.dependency_overrides[get_extractor] = lambda: extractor
+    first = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
+    await extractor.entered.wait()
+    second = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
+    await asyncio.sleep(0.05)
+    extractor.gate.set()
+
+    created, replayed = await first, await second
+
+    assert (created.status_code, replayed.status_code) == (201, 200)
+    assert replayed.headers["Idempotent-Replay"] == "true"
+    assert replayed.json()["id"] == created.json()["id"]
+    assert len(extractor.calls) == 1
+    assert len(await llm_calls(db)) == 1

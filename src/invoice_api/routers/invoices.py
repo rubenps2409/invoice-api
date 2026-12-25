@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import and_, false, func, not_, or_, select, tuple_
 
 from invoice_api.constants import DEFAULT_PAGE_SIZE, INVOICE_DUPLICATE_DETAIL
 from invoice_api.db_helpers import commit_or_conflict
@@ -20,6 +20,7 @@ from invoice_api.schemas.invoice import (
     InvoiceRead,
     InvoiceUpdate,
     check_amounts,
+    check_due_date,
 )
 from invoice_api.schemas.summary import (
     CategoryTotal,
@@ -72,6 +73,8 @@ async def _ensure_references(
 async def create_invoice(data: InvoiceCreate, db: DbSession, user_id: CurrentUserId):
     await _ensure_references(db, user_id, data.supplier_id, data.category_id)
     invoice = Invoice(**data.model_dump(), user_id=user_id)
+    if invoice.status is InvoiceStatus.PAID:
+        invoice.paid_at = datetime.now(UTC)
     db.add(invoice)
     # The supplier/category may be deleted between the check and the commit.
     await commit_or_conflict(
@@ -89,6 +92,13 @@ _SORT_COLUMNS = {
     "number": Invoice.number,
 }
 _SEARCH_MAX_LENGTH = 100
+
+
+def coalesce_false(condition):
+    """A comparison with a NULL due date is NULL, and NOT NULL is NULL: treat it as false."""
+    return func.coalesce(condition, false())
+
+
 _EXPORT_MAX_ROWS = 10_000
 _CURSOR_MAX_LENGTH = 200
 _TOTAL_COUNT_HEADER = "X-Total-Count"
@@ -109,6 +119,10 @@ class _Filters:
         category_id: DbId | None = None,
         status_: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
         needs_review: bool | None = None,
+        overdue: Annotated[
+            bool | None,
+            Query(description="True: past its due date and not paid or cancelled"),
+        ] = None,
         date_from: date | None = None,
         date_to: date | None = None,
         q: Annotated[
@@ -122,6 +136,7 @@ class _Filters:
         self.category_id = category_id
         self.status = status_
         self.needs_review = needs_review
+        self.overdue = overdue
         self.date_from = date_from
         self.date_to = date_to
         self.q = q.strip() if q else None
@@ -136,6 +151,12 @@ class _Filters:
             stmt = stmt.where(Invoice.status == self.status)
         if self.needs_review is not None:
             stmt = stmt.where(Invoice.needs_review == self.needs_review)
+        if self.overdue is not None:
+            is_overdue = and_(
+                Invoice.due_date < datetime.now(UTC).date(),
+                Invoice.status.in_([InvoiceStatus.PENDING, InvoiceStatus.PARTIALLY_PAID]),
+            )
+            stmt = stmt.where(is_overdue if self.overdue else not_(coalesce_false(is_overdue)))
         if self.date_from is not None:
             stmt = stmt.where(Invoice.issue_date >= self.date_from)
         if self.date_to is not None:
@@ -353,6 +374,8 @@ async def export_invoices_csv(
             "total_amount",
             "status",
             "needs_review",
+            "due_date",
+            "paid_at",
         ]
     )
     for invoice, supplier_name, tax_id, category_name in (await db.execute(stmt)).all():
@@ -370,6 +393,8 @@ async def export_invoices_csv(
                 invoice.total_amount,
                 invoice.status.value,
                 "yes" if invoice.needs_review else "no",
+                invoice.due_date.isoformat() if invoice.due_date else "",
+                invoice.paid_at.isoformat() if invoice.paid_at else "",
             ]
         )
     # A byte-order mark so a spreadsheet reads the accents as UTF-8.
@@ -421,12 +446,23 @@ async def update_invoice(
     except ValueError as exc:
         raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
 
+    try:
+        check_due_date(
+            changes.get("issue_date", invoice.issue_date),
+            changes["due_date"] if "due_date" in changes else invoice.due_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
+
+    if new_status is not None and new_status != invoice.status:
+        changes["paid_at"] = datetime.now(UTC) if new_status is InvoiceStatus.PAID else None
+
     if invoice.extracted:
         # What the owner had to fix is what the model got wrong (the field names only).
         corrected = [
             field
             for field, value in changes.items()
-            if field != "status" and getattr(invoice, field) != value
+            if field not in ("status", "paid_at") and getattr(invoice, field) != value
         ]
         db.add_all(InvoiceCorrection(invoice_id=invoice.id, field=f) for f in corrected)
         if corrected and invoice.needs_review:

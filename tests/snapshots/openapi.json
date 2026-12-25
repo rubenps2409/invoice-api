@@ -341,6 +341,18 @@
             "title": "Currency",
             "type": "string"
           },
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
           "issue_date": {
             "format": "date",
             "title": "Issue Date",
@@ -434,6 +446,18 @@
             "title": "Currency",
             "type": "string"
           },
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
+          },
           "extracted": {
             "default": false,
             "title": "Extracted",
@@ -456,6 +480,18 @@
           "number": {
             "title": "Number",
             "type": "string"
+          },
+          "paid_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid At"
           },
           "review_reasons": {
             "default": [],
@@ -587,6 +623,18 @@
               }
             ],
             "title": "Currency"
+          },
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date"
           },
           "issue_date": {
             "anyOf": [
@@ -1904,6 +1952,24 @@
             }
           },
           {
+            "description": "True: past its due date and not paid or cancelled",
+            "in": "query",
+            "name": "overdue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "True: past its due date and not paid or cancelled",
+              "title": "Overdue"
+            }
+          },
+          {
             "in": "query",
             "name": "date_from",
             "required": false,
@@ -2151,6 +2217,24 @@
                 }
               ],
               "title": "Needs Review"
+            }
+          },
+          {
+            "description": "True: past its due date and not paid or cancelled",
+            "in": "query",
+            "name": "overdue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "True: past its due date and not paid or cancelled",
+              "title": "Overdue"
             }
           },
           {
@@ -2429,6 +2513,24 @@
                 }
               ],
               "title": "Needs Review"
+            }
+          },
+          {
+            "description": "True: past its due date and not paid or cancelled",
+            "in": "query",
+            "name": "overdue",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "True: past its due date and not paid or cancelled",
+              "title": "Overdue"
             }
           },
           {

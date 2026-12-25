@@ -31,6 +31,7 @@ INVOICE_NUMBER_UNIQUE = "uq_invoice_user_supplier_number"
 # repeats the rule so no other writer (a script, a future endpoint) can store a broken row.
 INVOICE_TOTALS_CHECK = "totals_add_up"
 INVOICE_CURRENCY_CHECK = "currency_is_iso_shaped"
+INVOICE_DUE_DATE_CHECK = "due_date_not_before_issue_date"
 INVOICE_NUMBER_MAX_LENGTH = 100
 INVOICE_STATUS_MAX_LENGTH = 20
 INVOICE_CURRENCY_LENGTH = 3
@@ -102,6 +103,9 @@ class Invoice(Base):
 
     currency: Mapped[str] = mapped_column(String(INVOICE_CURRENCY_LENGTH))
     issue_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    # Set by the API when the status becomes paid, cleared when it leaves paid.
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[InvoiceStatus] = mapped_column(
         Enum(
             InvoiceStatus,
@@ -132,6 +136,9 @@ class Invoice(Base):
         CheckConstraint(
             "abs(base_amount + tax_amount - withholding_amount - total_amount) <= 0.01",
             name=INVOICE_TOTALS_CHECK,
+        ),
+        CheckConstraint(
+            "due_date IS NULL OR due_date >= issue_date", name=INVOICE_DUE_DATE_CHECK
         ),
         CheckConstraint(
             f"currency ~ '^[A-Z]{{{INVOICE_CURRENCY_LENGTH}}}$'", name=INVOICE_CURRENCY_CHECK
