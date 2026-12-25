@@ -3,6 +3,8 @@ import { request, explain, session } from "./api.js";
 import { text } from "./strings.js";
 import { features } from "./features.js";
 import { alertBox, infoBox, show } from "./ui.js";
+import { EXAMPLE } from "./samples.js";
+import { slip } from "./slip.js";
 
 function wordmark() {
   return h("p", { class: "wordmark" }, text.brand, h("span", null, text.brandSuffix));
@@ -13,6 +15,17 @@ function card(...children) {
     "main",
     { class: "auth", id: "main" },
     h("section", { class: "card auth-card", "aria-labelledby": "auth-title" }, wordmark(), ...children),
+  );
+}
+
+// What the service does, shown instead of told: the text of an invoice and what comes out of it.
+function example() {
+  return h(
+    "aside",
+    { class: "example", "aria-label": text.auth.example },
+    h("p", { class: "hint" }, text.auth.example),
+    h("div", { class: "source" }, h("p", { class: "eyebrow" }, text.auth.examplePaste), h("pre", { lang: "es" }, EXAMPLE.source)),
+    slip(EXAMPLE.invoice, { heading: text.auth.exampleResult, supplier: EXAMPLE.supplier }, h("p", { class: "checked" }, text.extract.checked)),
   );
 }
 
@@ -129,7 +142,7 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
 
   return h(
     "main",
-    { class: "auth", id: "main" },
+    { class: "auth auth-split", id: "main" },
     h(
       "section",
       { class: "card auth-card", "aria-labelledby": "auth-title" },
@@ -153,6 +166,7 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
       h("p", { class: "fine" }, text.auth.demoNote),
       h("p", { class: "fine" }, text.auth.privacyNote),
     ),
+    example(),
   );
 }
 

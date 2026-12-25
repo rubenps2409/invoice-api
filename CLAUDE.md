@@ -76,7 +76,7 @@ The project uses a `src` layout:
     `health/live|ready`, `metrics` (token-gated). The documented API is `/api/v1`; `/api` is a hidden alias. Errors are `{detail, code}` (also as `application/problem+json`): raise `ApiError(status, Problem(ErrorCode.X, "..."))` from `errors.py` (`unauthorized` for a 401, `retry_later` for a `Retry-After`), never a bare `HTTPException`; a new code needs its sentence in every `strings-*.js` (or a place in `SHOWN_AS_SENT`, `tests/test_frontend.py`). Invoice status moves follow `STATUS_TRANSITIONS` (models/invoice.py), mirrored in `static/invoice-detail.js`. Every response carries `X-Request-ID`.
 -   The page speaks four languages: text lives in `strings-{en,es,pt,fr}.js` (same
     shape, kept by `tests/test_frontend.py`); `strings.js` loads only the one in use.
-    Shared pieces: `ui.js`, `dialog.js`, `prefs.js` (remembered choices, never secrets),
+    Shared pieces: `ui.js`, `dialog.js`, `slip.js` (the result, and the example at sign-in), `prefs.js` (remembered choices, never secrets),
     `theme.js` (colours are `light-dark()` pairs in `styles.css`), `shortcuts.js`, `chart.js`.
 -   Invoices are split by concern: `routers/{invoices,invoice_reports,invoice_trash}.py` with
     the shared parameters in `invoice_params.py`; `services/invoice_queries.py` (filters, cursor,

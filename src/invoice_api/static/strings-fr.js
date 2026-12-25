@@ -27,6 +27,9 @@ export const fr = {
     register: "Créer un compte",
     working: "Un instant…",
     intro: "Collez le texte d'une facture ou envoyez un PDF et recevez ses données, vérifiées et enregistrées",
+    example: "Un exemple, avec des données fictives",
+    examplePaste: "Ce que vous collez",
+    exampleResult: "Ce que vous recevez",
     demoNote:
       "Ceci est une démo sur une offre gratuite. Elle s'endort quand elle ne sert pas : la première requête peut prendre jusqu'à une minute.",
     privacyNote:

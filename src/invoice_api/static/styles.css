@@ -191,6 +191,72 @@ p {
   margin: 1rem 0 1.25rem;
 }
 
+.auth-split {
+  display: grid;
+  gap: 2rem;
+}
+
+/* The text and its slip are one sheet of paper: the slip starts where the text is torn off. */
+.example > .hint {
+  margin: 0 0 0.5rem;
+}
+
+.source {
+  padding: 1rem 1.5rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+}
+
+.source pre {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+.source + .slip {
+  border-top: 1px dashed var(--muted);
+  border-radius: 0 0 12px 12px;
+}
+
+.example .checked {
+  margin-bottom: 0;
+}
+
+/* There is no room for the lines of the text: the slip alone is enough. */
+@media (max-width: 30rem) {
+  .source {
+    display: none;
+  }
+
+  .source + .slip {
+    border-top: 1px solid var(--line);
+    border-radius: 12px;
+  }
+}
+
+@media (min-width: 60rem) {
+  .auth-split {
+    grid-template-columns: 27.5rem 1fr;
+    align-items: start;
+    gap: 4rem;
+    max-width: 1080px;
+  }
+
+  /* Side by side the two cards start at the same height, so the caption goes under. */
+  .example {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .example > .hint {
+    order: 1;
+    margin: 0.75rem 0 0;
+  }
+}
+
 .segmented {
   display: grid;
   grid-template-columns: 1fr 1fr;

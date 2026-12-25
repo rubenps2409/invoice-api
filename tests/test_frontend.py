@@ -2,6 +2,7 @@
 rules that make a page that shows other people's text safe."""
 
 import gzip
+import json
 import re
 from pathlib import Path
 
@@ -9,6 +10,9 @@ import pytest
 
 from invoice_api.errors import ErrorCode
 from invoice_api.main import _STATIC_DIR
+from invoice_api.normalization import printed_amounts
+from invoice_api.schemas.extraction import ExtractedInvoice
+from invoice_api.services.extraction import _check_total_is_printed
 
 PAGE_FILES = sorted(_STATIC_DIR.glob("*"))
 SCRIPTS = sorted(_STATIC_DIR.glob("*.js"))
@@ -252,6 +256,46 @@ def test_every_error_code_has_a_translation():
     translated = set(_dump_tables()["en"]["errorCodes"])
 
     assert translated == {code.value for code in set(ErrorCode) - SHOWN_AS_SENT}
+
+
+# --- the example of the sign-in screen --------------------------------------------------
+
+
+def test_the_example_of_the_sign_in_screen_is_a_valid_extraction():
+    """It says what the service does, so the service has to accept it: the same schema as an
+    answer of the model, and every figure printed in the text next to it."""
+    samples = (_STATIC_DIR / "samples.js").read_text(encoding="utf-8")
+    text = json.loads(re.findall(r'^  (".*"),$', samples, re.M)[1])
+    example = samples.split("export const EXAMPLE")[1]
+    assert "source: SAMPLES[1]" in example
+    values = dict(re.findall(r'(\w+): "([^"]*)"', example))
+
+    invoice = ExtractedInvoice(
+        supplier_name=values["name"],
+        supplier_tax_id=values["tax_id"],
+        invoice_number=values["number"],
+        **{
+            name: values[name]
+            for name in (
+                "issue_date",
+                "base_amount",
+                "tax_amount",
+                "withholding_amount",
+                "total_amount",
+                "currency",
+            )
+        },
+    )
+
+    _check_total_is_printed(invoice, text)
+    assert {
+        invoice.base_amount,
+        invoice.tax_amount,
+        invoice.withholding_amount,
+        invoice.total_amount,
+    } <= printed_amounts(text)
+    for printed in (invoice.supplier_name, invoice.supplier_tax_id, invoice.invoice_number):
+        assert printed in text
 
 
 # --- weight ---------------------------------------------------------------------------

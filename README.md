@@ -135,7 +135,7 @@ the same FastAPI app, so there is no CORS to configure and nothing else to deplo
   `sessionStorage`, so it disappears with the tab. Tests keep these rules.
 - It works with the keyboard alone (`?` lists the shortcuts, which can be switched off), and an
   axe-core audit of every section, in both themes, reported no violations.
-- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 48 checks): sign-up, two-factor sign-in,
+- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 49 checks): sign-up, two-factor sign-in,
   editing, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.

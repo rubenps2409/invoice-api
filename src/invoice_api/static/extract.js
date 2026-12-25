@@ -1,50 +1,19 @@
 import { h, clear, focusHeading } from "./dom.js";
 import { request, explain, session } from "./api.js";
 import { text } from "./strings.js";
-import { money, isoDate, isZero, negate, fileSize } from "./format.js";
+import { fileSize } from "./format.js";
 import { store } from "./store.js";
 import { features } from "./features.js";
-import { alertBox, infoBox, show, statusBadge, reviewBadge, reviewBox } from "./ui.js";
+import { alertBox, infoBox, show, reviewBox } from "./ui.js";
 import { SAMPLES } from "./samples.js";
 import { batchForm, resultsList } from "./batch.js";
+import { slip } from "./slip.js";
 
-function slip(invoice, { onAnother, onViewAll, onConfirm }) {
-  const supplier = store.suppliers.get(invoice.supplier_id);
-  const category = store.categoryName(invoice.category_id);
-  const currency = invoice.currency;
-  const title = h("h2", { id: "slip-title" }, text.extract.invoiceNo(invoice.number));
-
-  const fact = (label, value) => [h("dt", null, label), h("dd", null, value)];
-  const amount = (label, value, extra = "") =>
-    h("tr", { class: extra }, h("th", { scope: "row" }, label), h("td", null, value));
-
-  const rows = [
-    amount(text.fields.base, money(invoice.base_amount, currency)),
-    amount(text.fields.tax, money(invoice.tax_amount, currency)),
-  ];
-  if (!isZero(invoice.withholding_amount)) {
-    rows.push(amount(text.fields.withholding, money(negate(invoice.withholding_amount), currency)));
-  }
-  rows.push(amount(text.fields.total, money(invoice.total_amount, currency), "total"));
-
-  return h(
-    "article",
-    { class: "slip", "aria-labelledby": "slip-title" },
-    h(
-      "header",
-      { class: "slip-head" },
-      h("div", null, h("p", { class: "eyebrow" }, text.extract.resultTitle), title),
-      h("div", { class: "badges" }, statusBadge(invoice.status), reviewBadge(invoice)),
-    ),
-    h(
-      "dl",
-      { class: "facts" },
-      fact(text.fields.supplier, supplier?.name ?? store.supplierName(invoice.supplier_id)),
-      supplier?.tax_id ? fact(text.fields.taxId, supplier.tax_id) : [],
-      fact(text.fields.issued, isoDate(invoice.issue_date)),
-      fact(text.fields.category, category ?? text.fields.none),
-    ),
-    h("table", { class: "amounts" }, h("tbody", null, rows)),
+function resultSlip(invoice, { onAnother, onViewAll, onConfirm }) {
+  const supplier = store.suppliers.get(invoice.supplier_id) ?? { name: store.supplierName(invoice.supplier_id) };
+  return slip(
+    invoice,
+    { heading: text.extract.resultTitle, supplier, category: store.categoryName(invoice.category_id) ?? text.fields.none },
     reviewBox(invoice, onConfirm),
     h("p", { class: "checked" }, text.extract.checked),
     h(
@@ -282,7 +251,7 @@ export function extractView(ctx) {
   function showSlip(invoice, { replay }) {
     showResult(
       ...(replay ? [infoBox(text.extract.replay)] : []),
-      slip(invoice, {
+      resultSlip(invoice, {
         onAnother: () => {
           clear(result);
           pick([]);

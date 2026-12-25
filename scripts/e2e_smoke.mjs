@@ -102,6 +102,7 @@ try {
 
   check("the sign-in page loads", await waitFor(`!!document.querySelector('#email')`));
   await pick("language", "en");
+  check("it shows an example of what comes out", await seen(".example", "EUR 848.00"));
 
   const email = `e2e-${Date.now()}@example.com`;
   await ev(`document.querySelectorAll('.seg')[1].click()`);

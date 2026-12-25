@@ -27,6 +27,9 @@ export const en = {
     register: "Create account",
     working: "Please wait…",
     intro: "Paste the text of an invoice or upload a PDF and get its data back, checked and stored",
+    example: "An example, with made-up data",
+    examplePaste: "What you paste",
+    exampleResult: "What you get back",
     demoNote:
       "This is a demo on a free plan. It sleeps when idle, so the first request can take up to a minute.",
     privacyNote:

@@ -5,6 +5,9 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 ## Unreleased
 
 ### The look of the page (2026-12-25)
+- The sign-in screen shows what the service does: the text of a synthetic invoice and the slip that
+  comes out of it, drawn by the same module as a real result (`slip.js`). A test puts the example
+  through the rules of the extractor.
 - One scale for the whole page: spacing in steps of 4 px, five text sizes and weights up to 600, kept
   by a test. The accent marks the action or the section in use; the double rule goes under totals.
 - A status is a dot and a word; only *Overdue* and *Check* are filled. The account page no
