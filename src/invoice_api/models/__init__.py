@@ -5,6 +5,7 @@ from invoice_api.models.invoice import Invoice, InvoiceCorrection, InvoiceStatus
 from invoice_api.models.invoice_change import InvoiceChange
 from invoice_api.models.invoice_trash import InvoiceTrash
 from invoice_api.models.llm_call import LlmCall
+from invoice_api.models.login_device import LoginDevice
 from invoice_api.models.one_time_token import OneTimeToken, TokenPurpose
 from invoice_api.models.rate_limit_event import RateLimitEvent
 from invoice_api.models.supplier import Supplier
@@ -26,6 +27,7 @@ __all__ = [
     "User",
     "Webhook",
     "LlmCall",
+    "LoginDevice",
     "RateLimitEvent",
     "OneTimeToken",
     "TokenPurpose",

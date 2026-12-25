@@ -11,6 +11,7 @@ import logging
 import smtplib
 import ssl
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage as MimeMessage
 from typing import Protocol
 
@@ -103,5 +104,19 @@ def password_reset_email(to: str, token: str) -> Email:
             f"{link}\n\n"
             f"It works once and expires in {settings.PASSWORD_RESET_EXPIRE_MINUTES} minutes. "
             "If you did not ask for it, ignore this message: your password has not changed."
+        ),
+    )
+
+
+def new_sign_in_email(to: str, when: datetime) -> Email:
+    return Email(
+        to=to,
+        subject="New sign-in to your account",
+        body=(
+            "Your Invoice API account was signed in to from a network it had not been "
+            f"used from before, on {when:%Y-%m-%d at %H:%M} UTC.\n\n"
+            "If it was you, there is nothing to do. If not, change your password now "
+            "(that also ends every other session) and revoke any API key you do not "
+            "recognise."
         ),
     )

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Response, status
@@ -27,10 +27,11 @@ from invoice_api.security import (
     hash_password_async,
     verify_password_async,
 )
-from invoice_api.services import one_time_tokens, two_factor
+from invoice_api.services import devices, one_time_tokens, two_factor
 from invoice_api.services.email import (
     Mailer,
     get_mailer,
+    new_sign_in_email,
     password_reset_email,
     verification_email,
 )
@@ -166,6 +167,8 @@ async def login(
     form: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: DbSession,
     ip: ClientIp,
+    mailer: MailerDep,
+    tasks: BackgroundTasks,
     otp: Annotated[
         str | None,
         Form(max_length=20, description="Two-factor code, if the account has one"),
@@ -213,8 +216,12 @@ async def login(
                 headers={"WWW-Authenticate": BEARER_SCHEME},
             )
     token = _token_for(user)
+    email = user.email
+    new_place = settings.NEW_SIGN_IN_EMAIL and await devices.register_sign_in(db, user.id, ip)
     await release(db, ids)
     await db.commit()
+    if new_place:
+        tasks.add_task(mailer.send, new_sign_in_email(email, datetime.now(UTC)))
     return token
 
 

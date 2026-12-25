@@ -123,6 +123,8 @@ class Settings(BaseSettings):
     MAX_BATCH_ITEMS: int = Field(5, ge=1)
     # Personal API keys a user can have at once (revoked ones do not count).
     MAX_API_KEYS_PER_USER: int = Field(10, ge=1)
+    # Tell the owner by email when the account is signed in to from a new place.
+    NEW_SIGN_IN_EMAIL: bool = True
     # Webhooks.
     MAX_WEBHOOKS_PER_USER: int = Field(5, ge=1)
     WEBHOOK_TIMEOUT_SECONDS: float = Field(5.0, gt=0)
