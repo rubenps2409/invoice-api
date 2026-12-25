@@ -63,3 +63,12 @@ asyncio_default_test_loop_scope = "session"
 markers = [
     "eval: runs the real LLM (needs ANTHROPIC_API_KEY, costs a few cents)",
 ]
+
+[tool.coverage.run]
+source = ["invoice_api"]
+# Async SQLAlchemy runs its calls in greenlets: without this, everything after an `await` on
+# the database is reported as not executed.
+concurrency = ["greenlet", "thread"]
+
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

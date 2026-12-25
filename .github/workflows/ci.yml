@@ -81,7 +81,7 @@ jobs:
           uv run --no-sync alembic check
 
       - name: Tests
-        run: uv run --no-sync pytest -q --cov=invoice_api --cov-fail-under=88
+        run: uv run --no-sync pytest -q --cov=invoice_api --cov-fail-under=95
 
   docker:
     name: Docker stack
