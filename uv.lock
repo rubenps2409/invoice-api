@@ -49,7 +49,7 @@ wheels = [
 
 [[package]]
 name = "anthropic"
-version = "2.1.0"
+version = "2.24.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -59,11 +59,12 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "pydantic" },
     { name = "sniffio" },
+    { name = "truststore", marker = "sys_platform == 'darwin' or sys_platform == 'win32'" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/96/6d/b94f1ea6287bed4d76e1110fba99fc33d39af857e4191820485c1e3cb0da/anthropic-2.1.0.tar.gz", hash = "sha256:7533cc9035ef056159ec44f54e309de7b7d5ae329ff8f7df9da9ba05188d3c25", size = 1766577, upload-time = "2026-10-21T22:00:56.769Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ae/30/be39cf75fe686e41a9d876737031fa502317339c13b6e0c0163996299453/anthropic-2.24.0.tar.gz", hash = "sha256:bb6f35e449a472d7ae2997c4228e4e6b61b88260e0a4f92ac7b1e0e5f63d2c4b", size = 2475549, upload-time = "2026-12-21T19:32:28.11Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/02/f6/6c205e7e7fd2e6087692422b286fac4a2557ca60996b797276f23e03b431/anthropic-2.1.0-py3-none-any.whl", hash = "sha256:d776fa2ea9a07e20336a0668d1ef3a12357fdef75c895f54a050b3746b8e4de8", size = 2105866, upload-time = "2026-10-21T22:00:54.48Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/01/b28eea28d50f296d48c7e93dafc6df221248efc22c5876fd867b623f1888/anthropic-2.24.0-py3-none-any.whl", hash = "sha256:41f9a0a83715a6eb117717a4050ea7f81e20a9699413bc57de7787f68101425e", size = 3238490, upload-time = "2026-12-21T19:32:26.095Z" },
 ]
 
 [[package]]
