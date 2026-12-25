@@ -1,33 +1,26 @@
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Response, status
 from sqlalchemy import select
 
 from invoice_api.constants import DEFAULT_PAGE_SIZE
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
+from invoice_api.errors import ErrorCode, Problem
 from invoice_api.models import Category
+from invoice_api.ownership import get_owned
 from invoice_api.schemas.category import CategoryCreate, CategoryRead, CategoryUpdate
 
 router = APIRouter(prefix="/categories", tags=["categories"])
 
-_DUPLICATE = "A category with this name already exists"
-_IN_USE = "Category is used by invoices and cannot be deleted"
-
-
-async def _get_owned_category(db: DbSession, category_id: int, user_id: int) -> Category:
-    """Return 404 for missing and foreign records alike, so existence isn't leaked."""
-    category = await db.scalar(
-        select(Category).where(Category.id == category_id, Category.user_id == user_id)
-    )
-    if category is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Category not found")
-    return category
+_NOT_FOUND = "Category not found"
+_DUPLICATE = Problem(ErrorCode.DUPLICATE_CATEGORY, "A category with this name already exists")
+_IN_USE = Problem(ErrorCode.IN_USE, "Category is used by invoices and cannot be deleted")
 
 
 @router.post("", response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
 async def create_category(data: CategoryCreate, db: DbSession, user_id: CurrentUserId):
     category = Category(**data.model_dump(), user_id=user_id)
     db.add(category)
-    await commit_or_conflict(db, unique_detail=_DUPLICATE)
+    await commit_or_conflict(db, unique=_DUPLICATE)
     return category
 
 
@@ -50,22 +43,22 @@ async def list_categories(
 
 @router.get("/{category_id}", response_model=CategoryRead)
 async def get_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId):
-    return await _get_owned_category(db, category_id, user_id)
+    return await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
 
 
 @router.put("/{category_id}", response_model=CategoryRead)
 async def update_category(
     category_id: IdPath, data: CategoryUpdate, db: DbSession, user_id: CurrentUserId
 ):
-    category = await _get_owned_category(db, category_id, user_id)
+    category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
     category.name = data.name
-    await commit_or_conflict(db, unique_detail=_DUPLICATE)
+    await commit_or_conflict(db, unique=_DUPLICATE)
     return category
 
 
 @router.delete("/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_category(category_id: IdPath, db: DbSession, user_id: CurrentUserId):
-    category = await _get_owned_category(db, category_id, user_id)
+    category = await get_owned(db, Category, category_id, user_id, _NOT_FOUND)
     await db.delete(category)
-    await commit_or_conflict(db, unique_detail=_IN_USE, fk_detail=_IN_USE)
+    await commit_or_conflict(db, unique=_IN_USE, foreign_key=_IN_USE)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

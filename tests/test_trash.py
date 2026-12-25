@@ -236,9 +236,9 @@ async def test_deleting_the_account_removes_the_trash(
 
 
 async def test_the_trash_list_is_capped(client, db, headers_a, supplier, monkeypatch):
-    from invoice_api.routers import invoices
+    from invoice_api.routers import invoice_trash
 
-    monkeypatch.setattr(invoices, "_LIST_MAX_ROWS", 2)
+    monkeypatch.setattr(invoice_trash, "LIST_MAX_ROWS", 2)
     for i in range(3):
         created = await client.post(
             URL,

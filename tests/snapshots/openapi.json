@@ -264,6 +264,16 @@
       "BatchItemResult": {
         "description": "What happened to one text: the same outcome its own request would have had.",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "anyOf": [
               {
@@ -546,6 +556,90 @@
         "title": "EmailToken",
         "type": "object"
       },
+      "ErrorBody": {
+        "description": "Every error. `detail` is a sentence, or a list of field errors in a 422.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "ErrorBody",
+        "type": "object"
+      },
+      "ErrorCode": {
+        "enum": [
+          "not_authenticated",
+          "invalid_credentials",
+          "second_factor_required",
+          "second_factor_invalid",
+          "second_factor_already_enabled",
+          "second_factor_not_enabled",
+          "wrong_code",
+          "wrong_password",
+          "breached_password",
+          "invalid_link",
+          "email_taken",
+          "email_not_verified",
+          "read_only_key",
+          "api_key_limit",
+          "too_many_attempts",
+          "too_many_requests",
+          "too_many_extractions",
+          "daily_budget_reached",
+          "request_too_large",
+          "extraction_unavailable",
+          "extraction_not_configured",
+          "extraction_invalid_output",
+          "extraction_timeout",
+          "extraction_provider_error",
+          "upload_invalid",
+          "not_a_pdf",
+          "pdf_rejected",
+          "duplicate_invoice",
+          "duplicate_supplier",
+          "duplicate_tax_id",
+          "duplicate_category",
+          "in_use",
+          "reference_removed",
+          "unknown_supplier",
+          "unknown_category",
+          "supplier_gone",
+          "invalid_status_change",
+          "invalid_amounts",
+          "invalid_due_date",
+          "invalid_filter",
+          "invalid_cursor",
+          "webhook_url_refused",
+          "webhook_limit",
+          "validation_error",
+          "not_found",
+          "method_not_allowed",
+          "database_unavailable",
+          "internal_error",
+          "http_error"
+        ],
+        "title": "ErrorCode",
+        "type": "string"
+      },
       "ExtractionRequest": {
         "additionalProperties": false,
         "description": "Body of the extraction endpoint. The size limit bounds the cost of a call.",
@@ -616,19 +710,6 @@
           "email"
         ],
         "title": "ForgotPassword",
-        "type": "object"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "title": "Detail",
-            "type": "array"
-          }
-        },
-        "title": "HTTPValidationError",
         "type": "object"
       },
       "HealthRead": {
@@ -1328,6 +1409,24 @@
         "title": "ResetPassword",
         "type": "object"
       },
+      "SortField": {
+        "enum": [
+          "issue_date",
+          "created_at",
+          "total_amount",
+          "number"
+        ],
+        "title": "SortField",
+        "type": "string"
+      },
+      "SortOrder": {
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "title": "SortOrder",
+        "type": "string"
+      },
       "SupplierCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1684,46 +1783,6 @@
         "title": "UserRead",
         "type": "object"
       },
-      "ValidationError": {
-        "properties": {
-          "ctx": {
-            "title": "Context",
-            "type": "object"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
-          },
-          "msg": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
-        "type": "object"
-      },
       "WebhookCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1977,6 +2036,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2016,15 +2085,15 @@
           "409": {
             "description": "The user already has the maximum of active keys"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2059,15 +2128,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2094,6 +2163,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2127,6 +2206,16 @@
           },
           "422": {
             "description": "Wrong password or code"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2170,6 +2259,16 @@
           },
           "422": {
             "description": "No setup in progress, or the code is wrong"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2208,15 +2307,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2247,6 +2346,16 @@
           },
           "409": {
             "description": "Two-factor authentication is already enabled"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2287,6 +2396,16 @@
           },
           "422": {
             "description": "Wrong current password, or a leaked new one"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2323,18 +2442,18 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "429": {
+            "description": "Too many requests from this IP"
+          },
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
-          },
-          "429": {
-            "description": "Too many requests from this IP"
+            "description": "Any error"
           }
         },
         "summary": "Forgot Password",
@@ -2367,18 +2486,18 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "429": {
+            "description": "Too many failed attempts"
+          },
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
-          },
-          "429": {
-            "description": "Too many failed attempts"
+            "description": "Any error"
           }
         },
         "summary": "Login",
@@ -2394,6 +2513,16 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2421,6 +2550,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2458,18 +2597,18 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "429": {
+            "description": "Too many registrations from this IP"
+          },
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
-          },
-          "429": {
-            "description": "Too many registrations from this IP"
+            "description": "Any error"
           }
         },
         "summary": "Register",
@@ -2492,6 +2631,16 @@
           },
           "429": {
             "description": "Too many emails asked for"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -2524,6 +2673,16 @@
           },
           "422": {
             "description": "The link is invalid or expired"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "summary": "Reset Password",
@@ -2551,6 +2710,16 @@
           },
           "422": {
             "description": "The link is invalid or expired"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "summary": "Verify Email",
@@ -2603,15 +2772,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2647,15 +2816,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2689,15 +2858,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2736,15 +2905,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2793,15 +2962,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -2829,6 +2998,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "summary": "Read Features",
@@ -2851,6 +3030,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           },
           "503": {
             "description": "The database does not answer"
@@ -2876,6 +3065,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "summary": "Read Liveness",
@@ -2899,6 +3098,16 @@
             },
             "description": "Successful Response"
           },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
+          },
           "503": {
             "description": "The database does not answer"
           }
@@ -2919,15 +3128,8 @@
             "name": "sort",
             "required": false,
             "schema": {
-              "default": "issue_date",
-              "enum": [
-                "issue_date",
-                "created_at",
-                "total_amount",
-                "number"
-              ],
-              "title": "Sort",
-              "type": "string"
+              "$ref": "#/components/schemas/SortField",
+              "default": "issue_date"
             }
           },
           {
@@ -2935,13 +3137,8 @@
             "name": "order",
             "required": false,
             "schema": {
-              "default": "desc",
-              "enum": [
-                "asc",
-                "desc"
-              ],
-              "title": "Order",
-              "type": "string"
+              "$ref": "#/components/schemas/SortOrder",
+              "default": "desc"
             }
           },
           {
@@ -3223,15 +3420,15 @@
               }
             }
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -3267,15 +3464,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -3307,6 +3504,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -3330,15 +3537,8 @@
             "name": "sort",
             "required": false,
             "schema": {
-              "default": "issue_date",
-              "enum": [
-                "issue_date",
-                "created_at",
-                "total_amount",
-                "number"
-              ],
-              "title": "Sort",
-              "type": "string"
+              "$ref": "#/components/schemas/SortField",
+              "default": "issue_date"
             }
           },
           {
@@ -3346,13 +3546,8 @@
             "name": "order",
             "required": false,
             "schema": {
-              "default": "desc",
-              "enum": [
-                "asc",
-                "desc"
-              ],
-              "title": "Order",
-              "type": "string"
+              "$ref": "#/components/schemas/SortOrder",
+              "default": "desc"
             }
           },
           {
@@ -3568,15 +3763,15 @@
           "200": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -3600,15 +3795,8 @@
             "name": "sort",
             "required": false,
             "schema": {
-              "default": "issue_date",
-              "enum": [
-                "issue_date",
-                "created_at",
-                "total_amount",
-                "number"
-              ],
-              "title": "Sort",
-              "type": "string"
+              "$ref": "#/components/schemas/SortField",
+              "default": "issue_date"
             }
           },
           {
@@ -3616,13 +3804,8 @@
             "name": "order",
             "required": false,
             "schema": {
-              "default": "desc",
-              "enum": [
-                "asc",
-                "desc"
-              ],
-              "title": "Order",
-              "type": "string"
+              "$ref": "#/components/schemas/SortOrder",
+              "default": "desc"
             }
           },
           {
@@ -3838,15 +4021,15 @@
           "200": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -3893,6 +4076,16 @@
           },
           "429": {
             "description": "The user's daily extraction budget is spent (see Retry-After)"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           },
           "502": {
             "description": "The model API failed"
@@ -3942,6 +4135,16 @@
           },
           "422": {
             "description": "Invalid input (too many texts, empty or too long text)"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -4003,6 +4206,16 @@
           },
           "429": {
             "description": "The user's daily extraction budget is spent (see Retry-After)"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           },
           "502": {
             "description": "The model API failed"
@@ -4250,15 +4463,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4290,6 +4503,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -4321,6 +4544,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -4355,15 +4588,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4409,6 +4642,16 @@
           },
           "422": {
             "description": "The supplier was deleted meanwhile"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -4443,15 +4686,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4490,15 +4733,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4547,15 +4790,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4601,15 +4844,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4651,15 +4894,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4717,15 +4960,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4761,15 +5004,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4803,15 +5046,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4850,15 +5093,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4907,15 +5150,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -4943,6 +5186,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -4970,6 +5223,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -5001,15 +5264,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -5034,6 +5297,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -5065,6 +5338,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -5090,6 +5373,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -5120,6 +5413,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -5161,6 +5464,16 @@
           },
           "422": {
             "description": "The address is not acceptable (not https, or not public)"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
           }
         },
         "security": [
@@ -5194,15 +5507,15 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -5244,15 +5557,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [
@@ -5294,15 +5607,15 @@
             },
             "description": "Successful Response"
           },
-          "422": {
+          "4XX": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Any error"
           }
         },
         "security": [

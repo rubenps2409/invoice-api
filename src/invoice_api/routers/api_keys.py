@@ -1,9 +1,11 @@
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Response, status
 from sqlalchemy import func, select
 
 from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, IdPath, SessionUser
+from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import ApiKey, AuditEventType
+from invoice_api.ownership import get_owned
 from invoice_api.schemas.api_key import ApiKeyCreate, ApiKeyCreated, ApiKeyRead
 from invoice_api.services import audit
 from invoice_api.services.api_keys import create_key
@@ -28,8 +30,9 @@ async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
         .where(ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
     )
     if (active or 0) >= settings.MAX_API_KEYS_PER_USER:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "Too many active API keys, revoke one first"
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            Problem(ErrorCode.API_KEY_LIMIT, "Too many active API keys, revoke one first"),
         )
     row, key = await create_key(db, user_id, data.name, data.scope, data.expires_in_days)
     await audit.record(db, user_id, AuditEventType.API_KEY_CREATED, data.name)
@@ -48,9 +51,7 @@ async def list_api_keys(user: SessionUser, db: DbSession):
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_api_key(key_id: IdPath, user: SessionUser, db: DbSession):
     """Revoke a key: it stops working at once. It stays in the list as revoked."""
-    row = await db.scalar(select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user.id))
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")
+    row = await get_owned(db, ApiKey, key_id, user.id, "API key not found")
     if row.revoked_at is None:
         row.revoked_at = func.now()
         await audit.record(db, user.id, AuditEventType.API_KEY_REVOKED, row.name)

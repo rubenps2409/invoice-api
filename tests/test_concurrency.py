@@ -87,7 +87,10 @@ async def test_a_request_past_the_limit_gets_503_and_retry_after(client, headers
 
     assert refused.status_code == 503
     assert refused.headers["Retry-After"] == "5"
-    assert refused.json() == {"detail": "Invoice extraction is temporarily unavailable"}
+    assert refused.json() == {
+        "detail": "Invoice extraction is temporarily unavailable",
+        "code": "extraction_unavailable",
+    }
     assert (await first).status_code == 201
 
 

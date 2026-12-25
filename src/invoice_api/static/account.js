@@ -116,7 +116,7 @@ function passwordForm(ctx) {
       next.value = "";
       show(info, text.account.passwordChanged);
     } catch (failure) {
-      show(error, explain(failure, { action: "password" }));
+      show(error, explain(failure));
     } finally {
       submit.disabled = false;
     }
@@ -172,7 +172,7 @@ function dataSection(ctx) {
       await request("DELETE", "/users/me", { json: { password: password.value } });
       ctx.signOut(text.account.deleted);
     } catch (failure) {
-      show(error, explain(failure, { action: "password" }));
+      show(error, explain(failure));
     }
   }
 

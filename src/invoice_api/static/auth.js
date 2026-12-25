@@ -4,10 +4,6 @@ import { text } from "./strings.js";
 import { features } from "./features.js";
 import { alertBox, infoBox, show } from "./ui.js";
 
-// What the API says (in English, always) when the account has a second factor.
-const TWO_FACTOR_REQUIRED = "Two-factor code required";
-const TWO_FACTOR_INVALID = "Invalid two-factor code";
-
 function wordmark() {
   return h("p", { class: "wordmark" }, text.brand, h("span", null, text.brandSuffix));
 }
@@ -114,19 +110,19 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
       onSignedIn(token);
     } catch (failure) {
       setBusy(false);
-      if (mode === "signin" && failure?.status === 401 && failure.detail === TWO_FACTOR_REQUIRED) {
+      if (mode === "signin" && failure?.code === "second_factor_required") {
         otpField.hidden = false;
         info.textContent = text.auth.otpAsk;
         info.hidden = false;
         otp.focus();
         return;
       }
-      if (mode === "signin" && failure?.status === 401 && failure.detail === TWO_FACTOR_INVALID) {
+      if (mode === "signin" && failure?.code === "second_factor_invalid") {
         show(error, text.auth.otpInvalid);
         otp.focus();
         return;
       }
-      show(error, explain(failure, { action: mode === "signin" ? "login" : "register" }));
+      show(error, explain(failure));
       password.focus();
     }
   }
@@ -175,7 +171,7 @@ export function forgotView({ email: initial, onBack }) {
       await request("POST", "/auth/forgot-password", { json: { email: email.value.trim() }, auth: false });
       show(info, text.auth.linkSent);
     } catch (failure) {
-      show(error, explain(failure, { action: "forgot" }));
+      show(error, explain(failure));
       submit.disabled = false;
     }
   }

@@ -1,17 +1,17 @@
 """Property-based tests (Hypothesis): the rules hold for inputs nobody thought of."""
 
 import base64
+import contextlib
 import json
 from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from invoice_api.normalization import normalize_tax_id, printed_amounts, supplier_name_key
-from invoice_api.routers.invoices import _decode_cursor
 from invoice_api.schemas.invoice import check_amounts
+from invoice_api.services.invoice_queries import InvalidCursor, decode_cursor
 
 # Amounts as the API stores them: two decimals, within NUMERIC(10, 2).
 cents = st.integers(min_value=-99_999_999, max_value=99_999_999).map(
@@ -106,22 +106,20 @@ def test_a_printed_amount_is_found_in_every_common_notation(amount):
 # --- the pagination cursor ----------------------------------------------------------------
 
 
-def _decodes_or_422(cursor: str, sort="issue_date", order="desc"):
-    try:
-        _decode_cursor(cursor, sort, order)
-    except HTTPException as exc:
-        assert exc.status_code == 422
+def _decodes_or_is_refused(cursor: str, sort="issue_date", order="desc"):
+    with contextlib.suppress(InvalidCursor):  # anything else would be a 500
+        decode_cursor(cursor, sort, order)
 
 
 @settings(suppress_health_check=[HealthCheck.too_slow])
 @given(st.text(max_size=200))
 def test_a_random_cursor_is_never_a_server_error(cursor):
-    _decodes_or_422(cursor)
+    _decodes_or_is_refused(cursor)
 
 
 @given(st.binary(max_size=100))
 def test_a_random_base64_cursor_is_never_a_server_error(raw):
-    _decodes_or_422(base64.urlsafe_b64encode(raw).decode().rstrip("="))
+    _decodes_or_is_refused(base64.urlsafe_b64encode(raw).decode().rstrip("="))
 
 
 @given(
@@ -139,7 +137,7 @@ def test_a_random_base64_cursor_is_never_a_server_error(raw):
 def test_a_well_formed_but_wrong_cursor_is_a_422(value, last_id, sort):
     raw = json.dumps([sort, "desc", value, last_id], allow_nan=False, default=str)
     cursor = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
-    _decodes_or_422(cursor)
+    _decodes_or_is_refused(cursor)
 
 
 @pytest.mark.parametrize("sort", ["issue_date", "created_at", "total_amount", "number"])
@@ -147,7 +145,7 @@ def test_a_valid_cursor_round_trips(sort):
     from datetime import UTC, date, datetime
     from types import SimpleNamespace
 
-    from invoice_api.routers.invoices import _encode_cursor
+    from invoice_api.services.invoice_queries import encode_cursor
 
     invoice = SimpleNamespace(
         id=7,
@@ -157,7 +155,7 @@ def test_a_valid_cursor_round_trips(sort):
         number="A-1",
     )
 
-    value, last_id = _decode_cursor(_encode_cursor(sort, "asc", invoice), sort, "asc")
+    value, last_id = decode_cursor(encode_cursor(sort, "asc", invoice), sort, "asc")
 
     assert last_id == 7
     assert value == getattr(invoice, sort)

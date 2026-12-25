@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.database import get_db
 from invoice_api.db_helpers import commit_or_conflict
+from invoice_api.errors import ErrorCode, Problem
+
+DUPLICATE = Problem(ErrorCode.DUPLICATE_SUPPLIER, "duplicate")
 
 
 class FailingSession:
@@ -33,7 +36,7 @@ async def test_unique_violation_becomes_409_and_rolls_back():
     session = FailingSession(UniqueViolation("dup"))
 
     with pytest.raises(HTTPException) as exc:
-        await commit_or_conflict(_as_session(session), unique_detail="duplicate")
+        await commit_or_conflict(_as_session(session), unique=DUPLICATE)
 
     assert exc.value.status_code == 409
     assert exc.value.detail == "duplicate"
@@ -58,8 +61,8 @@ async def test_each_unique_constraint_can_have_its_own_message(violated, expecte
     with pytest.raises(HTTPException) as exc:
         await commit_or_conflict(
             _as_session(session),
-            unique_detail="duplicate",
-            constraint_details={"uq_tax": "tax id taken"},
+            unique=DUPLICATE,
+            constraints={"uq_tax": Problem(ErrorCode.DUPLICATE_TAX_ID, "tax id taken")},
         )
 
     assert exc.value.status_code == 409
@@ -72,7 +75,9 @@ async def test_foreign_key_violation_becomes_409_when_a_detail_is_given():
 
     with pytest.raises(HTTPException) as exc:
         await commit_or_conflict(
-            _as_session(session), unique_detail="duplicate", fk_detail="in use"
+            _as_session(session),
+            unique=DUPLICATE,
+            foreign_key=Problem(ErrorCode.IN_USE, "in use"),
         )
 
     assert exc.value.status_code == 409
@@ -88,7 +93,7 @@ async def test_unexpected_integrity_errors_are_not_swallowed(error):
     session = FailingSession(error)
 
     with pytest.raises(IntegrityError):
-        await commit_or_conflict(_as_session(session), unique_detail="duplicate")
+        await commit_or_conflict(_as_session(session), unique=DUPLICATE)
 
     assert session.rolled_back
 

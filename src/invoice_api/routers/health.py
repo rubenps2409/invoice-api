@@ -1,8 +1,9 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from invoice_api.dependencies import DbSession
+from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.schemas.health import HealthRead
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -18,8 +19,9 @@ async def read_health(db: DbSession):
     try:
         await db.execute(text("SELECT 1"))
     except SQLAlchemyError as exc:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE, "Database unavailable"
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            Problem(ErrorCode.DATABASE_UNAVAILABLE, "Database unavailable"),
         ) from exc
     return HealthRead(status="ok")
 

@@ -1,28 +1,30 @@
 from collections.abc import Mapping
 from typing import NoReturn
 
-from fastapi import HTTPException, status
+from fastapi import status
 from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from invoice_api.errors import ApiError, Problem
 
-def raise_conflict(detail: str) -> NoReturn:
-    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+def _raise_conflict(problem: Problem) -> NoReturn:
+    raise ApiError(status.HTTP_409_CONFLICT, problem)
 
 
 async def commit_or_conflict(
     db: AsyncSession,
     *,
-    unique_detail: str,
-    fk_detail: str | None = None,
-    constraint_details: Mapping[str, str] | None = None,
+    unique: Problem,
+    foreign_key: Problem | None = None,
+    constraints: Mapping[str, Problem] | None = None,
 ) -> None:
     """Commit, translating *expected* integrity errors into 409 Conflict.
 
-    - UniqueViolation -> 409 with `unique_detail`, or with the entry of
-      `constraint_details` for the violated constraint when a table has several.
-    - ForeignKeyViolation -> 409 with `fk_detail` (if given).
+    - UniqueViolation -> 409 with `unique`, or with the entry of
+      `constraints` for the violated constraint when a table has several.
+    - ForeignKeyViolation -> 409 with `foreign_key` (if given).
     Any other error is re-raised: it is a real bug and should surface as a 500.
     """
     try:
@@ -32,7 +34,7 @@ async def commit_or_conflict(
         cause = exc.orig
         if isinstance(cause, UniqueViolation):
             constraint = cause.diag.constraint_name
-            raise_conflict((constraint_details or {}).get(constraint or "", unique_detail))
-        if isinstance(cause, ForeignKeyViolation) and fk_detail is not None:
-            raise_conflict(fk_detail)
+            _raise_conflict((constraints or {}).get(constraint or "", unique))
+        if isinstance(cause, ForeignKeyViolation) and foreign_key is not None:
+            _raise_conflict(foreign_key)
         raise

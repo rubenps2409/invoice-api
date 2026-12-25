@@ -9,9 +9,10 @@ const SLOW_AFTER_MS = 2500;
 const TIMEOUT_MS = 120_000;
 
 export class ApiError extends Error {
-  constructor(status, detail, retryAfter = null) {
+  constructor(status, detail, retryAfter = null, code = null) {
     super(detail);
     this.status = status;
+    this.code = code; // stable, unlike the wording of `detail`
     this.detail = detail;
     this.retryAfter = retryAfter;
   }
@@ -125,7 +126,7 @@ export async function request(method, path, { json, form, file, query, auth = tr
         session.clear();
         onUnauthorized();
       }
-      throw new ApiError(response.status, describe(payload, response.status), retryAfter);
+      throw new ApiError(response.status, describe(payload, response.status), retryAfter, payload?.code);
     }
     if (withMeta) return { data: payload, status: response.status };
     if (withTotal) {
@@ -170,7 +171,7 @@ export async function download(path, { query, filename }) {
       session.clear();
       onUnauthorized();
     }
-    throw new ApiError(response.status, describe(payload, response.status));
+    throw new ApiError(response.status, describe(payload, response.status), null, payload?.code);
   }
   const blob = await response.blob();
   const link = document.createElement("a");
@@ -197,27 +198,12 @@ export async function listAll(path, query = {}) {
 // A message a person can act on, for an error thrown by `request`.
 export function explain(error, { action } = {}) {
   if (!(error instanceof ApiError)) return text.errors.generic;
-  const retry = error.retryAfter ? ` ${text.errors.tryAgainIn(waitText(error.retryAfter))}` : "";
-
   if (error.status === 0) return error.detail;
-  if (error.status === 403) return text.errors.verifyFirst;
-  if (error.status === 413) return text.errors.fileTooLargeShort;
-  if (error.status === 429 && action === "extract") return `${text.errors.extraction429}${retry}`;
-  if (error.status === 429 && action !== "login" && action !== "register") {
-    return `${text.errors.tooManyRequests}${retry}`;
-  }
-  if (action === "extract") {
-    if (error.status === 415) return text.errors.notPdf;
-    if (error.status === 422) return `${text.errors.extraction422} ${error.detail}`.trim();
-    if (error.status === 502) return text.errors.extraction502;
-    if (error.status === 504) return text.errors.extraction504;
-    if (error.status === 503) return `${text.errors.extraction503}${retry}`;
-  }
-  if (action === "login" && error.status === 401) return text.errors.credentials;
-  if (error.status === 401) return text.errors.session;
-  if (error.status === 429 && (action === "login" || action === "register")) {
-    return `${text.errors.tooMany}${retry}`;
+  const retry = error.retryAfter ? ` ${text.errors.tryAgainIn(waitText(error.retryAfter))}` : "";
+  if (error.code && Object.hasOwn(text.errorCodes, error.code)) {
+    return `${text.errorCodes[error.code]}${retry}`;
   }
   const sentence = /[.!?]$/.test(error.detail) ? error.detail : `${error.detail}.`;
+  if (action === "extract" && error.status === 422) return `${text.errors.extraction422} ${sentence}`;
   return `${sentence}${retry}`;
 }

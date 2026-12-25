@@ -30,7 +30,10 @@ async def test_answers_503_when_the_database_is_down(client):
     response = await client.get(URL)
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Database unavailable"}
+    assert response.json() == {
+        "detail": "Database unavailable",
+        "code": "database_unavailable",
+    }
 
 
 def test_every_route_is_registered_once():

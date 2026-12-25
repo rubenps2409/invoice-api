@@ -1,13 +1,13 @@
 from typing import Annotated
 
-from fastapi import BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
+from fastapi import BackgroundTasks, Depends, Path, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
 from invoice_api.constants import API_KEY_PREFIX, BEARER_SCHEME, POSTGRES_INT_MAX
 from invoice_api.database import get_db
-from invoice_api.http_helpers import retry_later
+from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later
 from invoice_api.models import ApiKeyScope, User
 from invoice_api.security import decode_access_token
 from invoice_api.services.api_keys import authenticate as authenticate_key
@@ -25,11 +25,14 @@ AccessToken = Annotated[str, Depends(oauth2_scheme)]
 
 
 _READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-_UNAUTHORIZED = HTTPException(
-    status.HTTP_401_UNAUTHORIZED,
-    "Could not validate credentials",
-    headers={"WWW-Authenticate": BEARER_SCHEME},
-)
+
+
+def _unauthorized() -> ApiError:
+    return ApiError(
+        status.HTTP_401_UNAUTHORIZED,
+        Problem(ErrorCode.NOT_AUTHENTICATED, "Could not validate credentials"),
+        headers={"WWW-Authenticate": BEARER_SCHEME},
+    )
 
 
 def _hit_user_limit(user: User) -> None:
@@ -38,7 +41,7 @@ def _hit_user_limit(user: User) -> None:
     except RateLimitExceeded as exc:
         raise retry_later(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many requests, slow down",
+            Problem(ErrorCode.TOO_MANY_REQUESTS, "Too many requests, slow down"),
             exc.retry_after_seconds,
         ) from exc
 
@@ -49,10 +52,13 @@ async def get_current_user(token: AccessToken, db: DbSession, request: Request) 
         return await _session_user(token, db)
     found = await authenticate_key(db, token)
     if found is None:
-        raise _UNAUTHORIZED
+        raise _unauthorized()
     user, key = found
     if key.scope == ApiKeyScope.READ and request.method not in _READ_ONLY_METHODS:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This API key is read-only")
+        raise ApiError(
+            status.HTTP_403_FORBIDDEN,
+            Problem(ErrorCode.READ_ONLY_KEY, "This API key is read-only"),
+        )
     _hit_user_limit(user)
     return user
 
@@ -67,11 +73,7 @@ async def _session_user(token: str, db: AsyncSession) -> User:
     user = await db.get(User, claims.user_id) if claims is not None else None
     # A version that is not the account's current one means the token was revoked.
     if user is None or claims is None or claims.version != user.token_version:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "Could not validate credentials",
-            headers={"WWW-Authenticate": BEARER_SCHEME},
-        )
+        raise _unauthorized()
     _hit_user_limit(user)
     return user
 
@@ -83,8 +85,11 @@ SessionUser = Annotated[User, Depends(get_session_user)]
 async def get_verified_user(user: CurrentUser) -> User:
     """For what costs money: when verification is required, the address must be confirmed."""
     if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Verify your email address to extract invoices"
+        raise ApiError(
+            status.HTTP_403_FORBIDDEN,
+            Problem(
+                ErrorCode.EMAIL_NOT_VERIFIED, "Verify your email address to extract invoices"
+            ),
         )
     return user
 
@@ -96,7 +101,10 @@ def enforce_extraction_hit(user_id: int) -> None:
     except RateLimitExceeded as exc:
         raise retry_later(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many extractions in a minute, wait a moment",
+            Problem(
+                ErrorCode.TOO_MANY_EXTRACTIONS,
+                "Too many extractions in a minute, wait a moment",
+            ),
             exc.retry_after_seconds,
         ) from exc
 

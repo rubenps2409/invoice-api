@@ -7,6 +7,7 @@ import uuid
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from invoice_api.errors import ErrorCode
 from invoice_api.services.metrics import metrics
 
 logger = logging.getLogger("invoice_api.request")
@@ -149,7 +150,12 @@ class BodySizeLimitMiddleware:
 
     @staticmethod
     async def _reject(send: Send, limit: int) -> None:
-        body = json.dumps({"detail": f"Request body is larger than {limit} bytes"}).encode()
+        body = json.dumps(
+            {
+                "detail": f"Request body is larger than {limit} bytes",
+                "code": ErrorCode.REQUEST_TOO_LARGE,
+            }
+        ).encode()
         await send(
             {
                 "type": "http.response.start",

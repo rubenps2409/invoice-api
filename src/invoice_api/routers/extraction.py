@@ -14,7 +14,7 @@ from invoice_api.dependencies import (
     NotifierDep,
     enforce_extraction_hit,
 )
-from invoice_api.http_helpers import retry_later
+from invoice_api.errors import ApiError, ErrorCode, Problem, code_of, retry_later
 from invoice_api.models import Category, Invoice
 from invoice_api.schemas.extraction import (
     BatchExtractionRequest,
@@ -55,9 +55,13 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
-_USER_BUDGET_REACHED = "Daily extraction budget reached"
+_USER_BUDGET_REACHED = Problem(
+    ErrorCode.DAILY_BUDGET_REACHED, "Daily extraction budget reached"
+)
 # Says nothing about the global budget: it is not the user's business.
-_TEMPORARILY_UNAVAILABLE = "Invoice extraction is temporarily unavailable"
+_TEMPORARILY_UNAVAILABLE = Problem(
+    ErrorCode.EXTRACTION_UNAVAILABLE, "Invoice extraction is temporarily unavailable"
+)
 # Too many model calls in flight: free slots appear within seconds.
 _BUSY_RETRY_AFTER_SECONDS = 5
 
@@ -65,10 +69,10 @@ _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 # Set on the answer to an input that was already extracted (200 instead of 201).
 _REPLAY_HEADER = "Idempotent-Replay"
 
-_ERROR_STATUS: dict[type[ExtractionError], int] = {
-    ExtractionInvalidOutput: status.HTTP_422_UNPROCESSABLE_CONTENT,
-    ExtractionTimeout: status.HTTP_504_GATEWAY_TIMEOUT,
-    ExtractionUnavailable: status.HTTP_502_BAD_GATEWAY,
+_ERROR_STATUS: dict[type[ExtractionError], tuple[int, ErrorCode]] = {
+    ExtractionInvalidOutput: (_UNPROCESSABLE, ErrorCode.EXTRACTION_INVALID_OUTPUT),
+    ExtractionTimeout: (status.HTTP_504_GATEWAY_TIMEOUT, ErrorCode.EXTRACTION_TIMEOUT),
+    ExtractionUnavailable: (status.HTTP_502_BAD_GATEWAY, ErrorCode.EXTRACTION_PROVIDER_ERROR),
 }
 
 
@@ -146,7 +150,8 @@ async def _extract_and_store(
     except ExtractionError as exc:
         # The tokens were spent even though the extraction failed.
         await record_attempts(db, user_id, exc.attempts, model=extractor.model)
-        raise HTTPException(_ERROR_STATUS[type(exc)], str(exc)) from exc
+        status_code, code = _ERROR_STATUS[type(exc)]
+        raise ApiError(status_code, Problem(code, str(exc))) from exc
 
     await record_attempts(db, user_id, result.attempts, model=extractor.model)
 
@@ -159,7 +164,9 @@ async def _extract_and_store(
             review_reasons=result.review_reasons,
         )
     except DuplicateInvoiceError as exc:
-        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        raise ApiError(
+            status.HTTP_409_CONFLICT, Problem(ErrorCode.DUPLICATE_INVOICE, str(exc))
+        ) from exc
     await notify.invoice(CREATED, user_id, invoice)
     return invoice
 
@@ -241,7 +248,10 @@ async def extract_batch(
             await db.rollback()
             results.append(
                 BatchItemResult(
-                    index=index, status_code=exc.status_code, detail=str(exc.detail)
+                    index=index,
+                    status_code=exc.status_code,
+                    code=code_of(exc.status_code, exc),
+                    detail=str(exc.detail),
                 )
             )
             continue
@@ -253,6 +263,7 @@ async def extract_batch(
                 BatchItemResult(
                     index=index,
                     status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    code=ErrorCode.INTERNAL_ERROR,
                     detail="Something went wrong with this text",
                 )
             )
@@ -280,16 +291,25 @@ async def _read_upload(request: Request) -> bytes:
             max_files=1, max_fields=1, max_part_size=settings.MAX_UPLOAD_BYTES
         )
     except Exception as exc:
-        raise HTTPException(_UNPROCESSABLE, "Expected a multipart/form-data upload") from exc
+        raise ApiError(
+            _UNPROCESSABLE,
+            Problem(ErrorCode.UPLOAD_INVALID, "Expected a multipart/form-data upload"),
+        ) from exc
     try:
         upload = form.get(_FILE_FIELD)
         if not isinstance(upload, UploadFile):
-            raise HTTPException(_UNPROCESSABLE, f"Missing the '{_FILE_FIELD}' file field")
+            raise ApiError(
+                _UNPROCESSABLE,
+                Problem(ErrorCode.UPLOAD_INVALID, f"Missing the '{_FILE_FIELD}' file field"),
+            )
         data = await upload.read(settings.MAX_UPLOAD_BYTES + 1)
     finally:
         await form.close()
     if len(data) > settings.MAX_UPLOAD_BYTES:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "The file is too large")
+        raise ApiError(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            Problem(ErrorCode.REQUEST_TOO_LARGE, "The file is too large"),
+        )
     return data
 
 
@@ -344,16 +364,22 @@ async def extract_invoice_from_file(
         try:
             content = await read_pdf_async(data)
         except NotAPdf as exc:
-            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
+            raise ApiError(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, Problem(ErrorCode.NOT_A_PDF, str(exc))
+            ) from exc
         except PdfRejected as exc:
-            raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
+            raise ApiError(_UNPROCESSABLE, Problem(ErrorCode.PDF_REJECTED, str(exc))) from exc
 
         text = content.text
         if text is None:
             if content.pages > settings.MAX_SCANNED_PDF_PAGES:
-                raise HTTPException(
+                raise ApiError(
                     _UNPROCESSABLE,
-                    f"A scanned PDF can have at most {settings.MAX_SCANNED_PDF_PAGES} pages",
+                    Problem(
+                        ErrorCode.PDF_REJECTED,
+                        "A scanned PDF can have at most "
+                        f"{settings.MAX_SCANNED_PDF_PAGES} pages",
+                    ),
                 )
 
             def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:

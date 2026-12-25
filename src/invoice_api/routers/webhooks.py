@@ -1,18 +1,21 @@
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select, update
 
 from invoice_api.config import settings
 from invoice_api.dependencies import DbSession, IdPath, SessionUser
+from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import AuditEventType, Webhook
+from invoice_api.ownership import get_owned
 from invoice_api.schemas.webhook import WebhookCreate, WebhookCreated, WebhookRead, WebhookTest
 from invoice_api.services import audit, webhooks
 from invoice_api.services.webhooks import Sender, Target, UnsafeUrl
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
+_NOT_FOUND = "Webhook not found"
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 SenderDep = Annotated[Sender, Depends(webhooks.get_sender)]
 
@@ -20,15 +23,6 @@ SenderDep = Annotated[Sender, Depends(webhooks.get_sender)]
 def _host_of(url: str) -> str:
     """Only the host goes in the audit trail: the path and query often hold a secret."""
     return urlsplit(url).hostname or ""
-
-
-async def _owned(db: DbSession, webhook_id: int, user_id: int) -> Webhook:
-    row = await db.scalar(
-        select(Webhook).where(Webhook.id == webhook_id, Webhook.user_id == user_id)
-    )
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
-    return row
 
 
 @router.post(
@@ -50,12 +44,17 @@ async def create_webhook(
     try:
         await webhooks.validate_url(sender, data.url)
     except UnsafeUrl as exc:
-        raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
+        raise ApiError(
+            _UNPROCESSABLE, Problem(ErrorCode.WEBHOOK_URL_REFUSED, str(exc))
+        ) from exc
     count = await db.scalar(
         select(func.count()).select_from(Webhook).where(Webhook.user_id == user_id)
     )
     if (count or 0) >= settings.MAX_WEBHOOKS_PER_USER:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Too many webhooks, delete one first")
+        raise ApiError(
+            status.HTTP_409_CONFLICT,
+            Problem(ErrorCode.WEBHOOK_LIMIT, "Too many webhooks, delete one first"),
+        )
     row = Webhook(user_id=user_id, url=data.url, events=data.events, salt=webhooks.new_salt())
     db.add(row)
     await audit.record(db, user_id, AuditEventType.WEBHOOK_CREATED, _host_of(data.url))
@@ -76,7 +75,7 @@ async def list_webhooks(user: SessionUser, db: DbSession):
 
 @router.delete("/{webhook_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
-    row = await _owned(db, webhook_id, user.id)
+    row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
     await db.delete(row)
     await audit.record(db, user.id, AuditEventType.WEBHOOK_DELETED, _host_of(row.url))
     await db.commit()
@@ -86,7 +85,7 @@ async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
 @router.post("/{webhook_id}/enable", response_model=WebhookRead)
 async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
     """Switch a webhook back on after it was disabled for failing too often."""
-    row = await _owned(db, webhook_id, user.id)
+    row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
     await db.execute(
         update(Webhook)
         .where(Webhook.id == row.id)
@@ -103,7 +102,7 @@ async def test_webhook(
 ):
     """Send a `ping` now and say how the address answered. The webhook's failure count is
     not touched."""
-    row = await _owned(db, webhook_id, user.id)
+    row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
     target = Target(row.id, row.url, row.salt, row.user_id)
     # The delivery can take many seconds: do not hold a database connection meanwhile.
     await db.rollback()

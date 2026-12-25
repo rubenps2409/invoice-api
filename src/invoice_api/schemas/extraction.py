@@ -13,6 +13,7 @@ from pydantic import (
 )
 
 from invoice_api.config import settings
+from invoice_api.errors import ErrorCode
 from invoice_api.normalization import normalize_tax_id
 from invoice_api.schemas.common import Currency, Money, Str100, Str255
 from invoice_api.schemas.invoice import InvoiceRead, check_amounts
@@ -96,6 +97,7 @@ class BatchItemResult(BaseModel):
     status_code: int
     replay: bool = False
     invoice: InvoiceRead | None = None
+    code: ErrorCode | None = None
     detail: str | None = None
 
 

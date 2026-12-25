@@ -9,12 +9,6 @@ from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request, Response, status
 from fastapi.encoders import jsonable_encoder
-from fastapi.exception_handlers import (
-    http_exception_handler as default_http_exception_handler,
-)
-from fastapi.exception_handlers import (
-    request_validation_exception_handler as default_validation_handler,
-)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -22,6 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from invoice_api.config import Environment, settings
 from invoice_api.database import engine
+from invoice_api.errors import ErrorBody, ErrorCode, code_of
 from invoice_api.logging_config import configure_logging
 from invoice_api.middleware import (
     BodySizeLimitMiddleware,
@@ -35,6 +30,8 @@ from invoice_api.routers import (
     extraction,
     features,
     health,
+    invoice_reports,
+    invoice_trash,
     invoices,
     suppliers,
     two_factor,
@@ -92,7 +89,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 async def extraction_not_configured(request: Request, exc: ExtractionNotConfigured):
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content={"detail": "Invoice extraction is not available"},
+        content={
+            "detail": "Invoice extraction is not available",
+            "code": ErrorCode.EXTRACTION_NOT_CONFIGURED,
+        },
     )
 
 
@@ -184,22 +184,34 @@ def _problem(
 
 
 async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
-    """The API's errors are `{"detail": ...}`; a client that asks for
+    """The API's errors are `{"detail": ..., "code": ...}`; a client that asks for
     `Accept: application/problem+json` gets the same error as RFC 9457 instead."""
+    code = code_of(exc.status_code, exc)
     if not _wants_problem(request):
-        return await default_http_exception_handler(request, exc)
-    return _problem(request, exc.status_code, exc.detail, headers=exc.headers)
+        return JSONResponse(
+            {"detail": exc.detail, "code": code},
+            status_code=exc.status_code,
+            headers=exc.headers,
+        )
+    return _problem(request, exc.status_code, exc.detail, headers=exc.headers, code=code)
 
 
 async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
     if not _wants_problem(request):
-        return await default_validation_handler(request, exc)
+        return JSONResponse(
+            {
+                "detail": jsonable_encoder(exc.errors()),
+                "code": ErrorCode.VALIDATION_ERROR,
+            },
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
     errors = jsonable_encoder(exc.errors(), exclude={"input", "ctx"})
     return _problem(
         request,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         "The request is not valid",
         errors=errors,
+        code=ErrorCode.VALIDATION_ERROR,
     )
 
 
@@ -210,7 +222,11 @@ async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         "Unhandled %s", type(exc).__name__, exc_info=exc, extra={"request_id": request_id}
     )
     return JSONResponse(
-        {"detail": "Internal server error", "request_id": request_id},
+        {
+            "detail": "Internal server error",
+            "code": ErrorCode.INTERNAL_ERROR,
+            "request_id": request_id,
+        },
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         headers={"X-Request-ID": request_id},
     )
@@ -262,6 +278,9 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         categories.router,
         suppliers.router,
         extraction.router,
+        # Before `invoices`, whose /invoices/{id} would swallow /invoices/trash and the like.
+        invoice_reports.router,
+        invoice_trash.router,
         invoices.router,
         auth.router,
         two_factor.router,
@@ -271,7 +290,11 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         health.router,
     ):
         api_router.include_router(router)
-    app.include_router(api_router, prefix=API_PREFIX)
+    app.include_router(
+        api_router,
+        prefix=API_PREFIX,
+        responses={"4XX": {"model": ErrorBody, "description": "Any error"}},
+    )
     app.include_router(api_router, prefix=LEGACY_API_PREFIX, include_in_schema=False)
 
     @app.get(f"{API_PREFIX}/metrics", include_in_schema=False)

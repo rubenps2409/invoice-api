@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +10,7 @@ from invoice_api.config import settings
 from invoice_api.constants import BEARER_SCHEME
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import ClientIp, DbSession, SessionUser
-from invoice_api.http_helpers import retry_later
+from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later
 from invoice_api.models import ApiKey, AuditEventType, TokenPurpose, User
 from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import (
@@ -47,13 +47,13 @@ from invoice_api.services.rate_limit import (
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-_EMAIL_TAKEN = "A user with this email already exists"
-_INVALID_CREDENTIALS = "Incorrect email or password"
-_TOO_MANY_ATTEMPTS = "Too many attempts, try again later"
-_INVALID_LINK = "This link is invalid or has expired"
-_WRONG_PASSWORD = "Incorrect password"
-_SECOND_FACTOR_REQUIRED = "Two-factor code required"
-_INVALID_SECOND_FACTOR = "Invalid two-factor code"
+_EMAIL_TAKEN = Problem(ErrorCode.EMAIL_TAKEN, "A user with this email already exists")
+_INVALID_CREDENTIALS = Problem(ErrorCode.INVALID_CREDENTIALS, "Incorrect email or password")
+_TOO_MANY_ATTEMPTS = Problem(ErrorCode.TOO_MANY_ATTEMPTS, "Too many attempts, try again later")
+_INVALID_LINK = Problem(ErrorCode.INVALID_LINK, "This link is invalid or has expired")
+_WRONG_PASSWORD = Problem(ErrorCode.WRONG_PASSWORD, "Incorrect password")
+_SECOND_FACTOR_REQUIRED = Problem(ErrorCode.SECOND_FACTOR_REQUIRED, "Two-factor code required")
+_INVALID_SECOND_FACTOR = Problem(ErrorCode.SECOND_FACTOR_INVALID, "Invalid two-factor code")
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
@@ -105,14 +105,16 @@ async def check_current_password(db: AsyncSession, user: User, password: str) ->
         Limit(hash_key("user", str(user_id)), settings.PASSWORD_CHECK_MAX_FAILURES, window),
     )
     if not await verify_password_async(password, hashed):
-        raise HTTPException(_UNPROCESSABLE, _WRONG_PASSWORD)
+        raise ApiError(_UNPROCESSABLE, _WRONG_PASSWORD)
     await release(db, ids)
     await db.commit()
 
 
 async def ensure_not_breached(password: str) -> None:
     if await is_breached(password):
-        raise HTTPException(_UNPROCESSABLE, BREACHED_PASSWORD_DETAIL)
+        raise ApiError(
+            _UNPROCESSABLE, Problem(ErrorCode.BREACHED_PASSWORD, BREACHED_PASSWORD_DETAIL)
+        )
 
 
 async def _send_verification(
@@ -153,7 +155,7 @@ async def register(
 
     user = User(email=data.email, hashed_password=await hash_password_async(data.password))
     db.add(user)
-    await commit_or_conflict(db, unique_detail=_EMAIL_TAKEN)
+    await commit_or_conflict(db, unique=_EMAIL_TAKEN)
     await _send_verification(db, mailer, tasks, user.id, user.email)
     return user
 
@@ -193,7 +195,7 @@ async def login(
     hashed_password = user.hashed_password if user else _DUMMY_HASH
     password_ok = await verify_password_async(form.password, hashed_password)
     if user is None or not password_ok:
-        raise HTTPException(
+        raise ApiError(
             status.HTTP_401_UNAUTHORIZED,
             _INVALID_CREDENTIALS,
             headers={"WWW-Authenticate": BEARER_SCHEME},
@@ -203,14 +205,14 @@ async def login(
         if not otp:
             await release(db, ids)
             await db.commit()
-            raise HTTPException(
+            raise ApiError(
                 status.HTTP_401_UNAUTHORIZED,
                 _SECOND_FACTOR_REQUIRED,
                 headers={"WWW-Authenticate": BEARER_SCHEME},
             )
         if not await two_factor.check_second_factor(db, user, otp):
             await db.rollback()
-            raise HTTPException(
+            raise ApiError(
                 status.HTTP_401_UNAUTHORIZED,
                 _INVALID_SECOND_FACTOR,
                 headers={"WWW-Authenticate": BEARER_SCHEME},
@@ -318,7 +320,7 @@ async def reset_password(data: ResetPassword, db: DbSession):
     user_id = await one_time_tokens.consume(db, data.token, TokenPurpose.RESET_PASSWORD)
     if user_id is None:
         await db.rollback()
-        raise HTTPException(_UNPROCESSABLE, _INVALID_LINK)
+        raise ApiError(_UNPROCESSABLE, _INVALID_LINK)
     # Whoever opened the link controls the mailbox, so the address is proven too. Every
     # session opened with the old password ends.
     await db.execute(
@@ -350,7 +352,7 @@ async def verify_email(data: EmailToken, db: DbSession):
     user_id = await one_time_tokens.consume(db, data.token, TokenPurpose.VERIFY_EMAIL)
     if user_id is None:
         await db.rollback()
-        raise HTTPException(_UNPROCESSABLE, _INVALID_LINK)
+        raise ApiError(_UNPROCESSABLE, _INVALID_LINK)
     await db.execute(
         update(User).where(User.id == user_id).values(email_verified_at=_now_if_unset())
     )

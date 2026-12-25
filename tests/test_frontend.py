@@ -49,7 +49,7 @@ async def test_the_api_keeps_its_own_json_404(client):
     response = await client.get("/api/does-not-exist")
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found"}
+    assert response.json() == {"detail": "Not Found", "code": "not_found"}
 
 
 async def test_a_path_cannot_leave_the_static_folder(client):

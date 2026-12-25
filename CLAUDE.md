@@ -182,7 +182,7 @@ run.
     keeps them in step. Add the new field to that test when you add a
     text field.
 -   When a table has more than one unique constraint, pass
-    `constraint_details` to `commit_or_conflict` so each one returns its
+    `constraints` to `commit_or_conflict` so each one returns its
     own 409 message.
 
 ## 5. Security and privacy

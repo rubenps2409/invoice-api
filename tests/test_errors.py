@@ -1,0 +1,125 @@
+"""Every error carries a stable `code` next to its `detail`."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+import invoice_api
+from invoice_api.errors import ErrorCode
+from invoice_api.main import _STATIC_DIR
+from tests.conftest import PASSWORD, create_user
+
+SOURCE = Path(invoice_api.__file__).parent
+
+
+async def _code(client, method: str, path: str, status_code: int, **kwargs) -> str:
+    response = await client.request(method, f"/api/v1{path}", **kwargs)
+    assert response.status_code == status_code, response.text
+    assert response.json()["detail"]
+    return response.json()["code"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status_code", "code"),
+    [
+        ("GET", "/nothing-here", 404, "not_found"),
+        ("DELETE", "/features", 405, "method_not_allowed"),
+        ("GET", "/invoices", 401, "not_authenticated"),
+        ("POST", "/auth/register", 422, "validation_error"),
+        ("POST", "/auth/verify-email", 422, "validation_error"),
+    ],
+)
+async def test_errors_of_the_framework_have_a_code(client, method, path, status_code, code):
+    assert await _code(client, method, path, status_code) == code
+
+
+async def test_wrong_login_and_taken_email(client):
+    await create_user(client, "a@example.com")
+    form = {"username": "a@example.com", "password": "wrong-password-1"}
+    account = {"email": "a@example.com", "password": PASSWORD}
+
+    wrong = await _code(client, "POST", "/auth/login", 401, data=form)
+    taken = await _code(client, "POST", "/auth/register", 409, json=account)
+
+    assert (wrong, taken) == ("invalid_credentials", "email_taken")
+
+
+async def test_each_unique_constraint_of_a_supplier_has_its_own_code(client, headers_a):
+    async def add(name, tax_id, status_code):
+        return await client.post(
+            "/api/v1/suppliers", json={"name": name, "tax_id": tax_id}, headers=headers_a
+        )
+
+    assert (await add("Acme", "B12345674", 201)).status_code == 201
+
+    assert (await add("Acme", "A58818501", 409)).json()["code"] == "duplicate_supplier"
+    assert (await add("Other", "B12345674", 409)).json()["code"] == "duplicate_tax_id"
+
+
+async def test_invoice_errors_can_be_told_apart(
+    client, headers_a, make_supplier, make_invoice
+):
+    supplier = await make_supplier(headers_a)
+    invoice = await make_invoice(headers_a, supplier["id"])
+    body = {
+        "number": invoice["number"],
+        "supplier_id": supplier["id"],
+        "base_amount": "1.00",
+        "tax_amount": "0.00",
+        "total_amount": "1.00",
+        "issue_date": "2026-03-15",
+    }
+    url = f"/invoices/{invoice['id']}"
+
+    async def code(method, path, status_code, **kwargs):
+        return await _code(client, method, path, status_code, headers=headers_a, **kwargs)
+
+    assert await code("POST", "/invoices", 409, json=body) == "duplicate_invoice"
+    body["supplier_id"] = supplier["id"] + 999
+    assert await code("POST", "/invoices", 422, json=body) == "unknown_supplier"
+    assert await code("GET", "/invoices/999999", 404) == "not_found"
+    assert await code("PATCH", url, 422, json={"category_id": 999999}) == "unknown_category"
+    assert await code("PATCH", url, 422, json={"total_amount": "5.00"}) == "invalid_amounts"
+    assert await code("PATCH", url, 422, json={"due_date": "2020-01-01"}) == "invalid_due_date"
+    assert await code("GET", "/invoices?after=zzz", 422) == "invalid_cursor"
+    assert await code("GET", "/invoices?after=zzz&skip=1", 422) == "invalid_cursor"
+    assert await code("GET", "/invoices?min_total=5&max_total=1", 422) == "invalid_filter"
+    assert await code("DELETE", f"/suppliers/{supplier['id']}", 409) == "in_use"
+
+    await client.patch(f"/api/v1{url}", json={"status": "cancelled"}, headers=headers_a)
+    assert await code("PATCH", url, 409, json={"status": "paid"}) == "invalid_status_change"
+
+
+async def test_a_problem_document_carries_the_code_too(client):
+    response = await client.get(
+        "/api/v1/invoices", headers={"Accept": "application/problem+json"}
+    )
+
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "not_authenticated"
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_no_route_raises_an_error_without_a_code():
+    offenders = [
+        path.name
+        for path in SOURCE.rglob("*.py")
+        if path.name not in {"errors.py", "main.py"}
+        and re.search(r"\bHTTPException\(", path.read_text(encoding="utf-8"))
+    ]
+
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "table", sorted(_STATIC_DIR.glob("strings-*.js")), ids=lambda p: p.stem
+)
+def test_the_page_only_translates_codes_that_exist(table):
+    source = table.read_text(encoding="utf-8")
+    block = re.search(r"\n  errorCodes: \{\n(.*?)\n  \},", source, re.S)
+    assert block is not None
+
+    keys = set(re.findall(r"^    (\w+):", block.group(1), re.M))
+
+    assert keys and keys <= set(ErrorCode)
