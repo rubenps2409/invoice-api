@@ -61,6 +61,16 @@ The project uses a `src` layout:
     `health/live|ready`, `metrics` (token-gated). The documented API is `/api/v1`; `/api` is a hidden alias. Errors are `{detail}` unless `Accept: application/problem+json`. Invoice status moves follow `STATUS_TRANSITIONS` (models/invoice.py), mirrored in `static/invoices.js`. Every response carries `X-Request-ID`.
 -   The page is bilingual: text lives in `strings-en.js` and `strings-es.js` (same
     shape, kept by `tests/test_frontend.py`), chosen by `strings.js`.
+-   Added later: `routers/{api_keys,two_factor,webhooks}.py`; services `api_keys`, `totp`,
+    `two_factor`, `webhooks` (SSRF-safe, bounded), `devices`, `audit`, `trash`, `duplicates`,
+    `common_passwords`. Account routes use `SessionUser` (session token only); data routes use
+    `CurrentUser` (session or personal API key `inv_...`; a `read` key only GETs). Tables:
+    `api_keys`, `recovery_codes`, `webhooks`, `login_devices`, `audit_events`, `invoice_trash`,
+    `invoice_changes`. Secrets that must be recomputed (TOTP, webhook) derive from `SECRET_KEY`;
+    tokens are signed with `JWT_SECRET_KEY` (falls back to `SECRET_KEY`). `scripts/backup_db.py`,
+    `scripts/sbom.py`, `evals/history.py`. The OpenAPI snapshot `tests/snapshots/openapi.json`
+    must be regenerated (`UPDATE_SNAPSHOT=1 uv run pytest tests/test_api_contract.py`) after any
+    API change.
 -   `docs/` holds the architecture, threat model and decision notes; `SECURITY.md`
     lists accepted risks. Keep them in step when behavior changes.
 -   `src/invoice_api/config.py`: Pydantic Settings configuration loaded

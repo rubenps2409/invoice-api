@@ -54,6 +54,15 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   (see the README). It is never read from `X-Forwarded-For` in code.
 - The default setup uses one database role. For production use `docker/db-roles.sql` and
   `MIGRATION_DATABASE_URL` so the running app cannot change the schema.
+- Personal API keys and sessions are independent: logging out or changing the password ends
+  sessions but not keys (a password *reset* revokes them). Revoke a key from the account page.
+- Two-factor guesses are limited per IP and per IP+email like passwords, not per account: an
+  attacker who knows the password and rotates IPs gets about 3 chances in a million per guess.
+  The two-factor secret is derived from `SECRET_KEY`: changing it resets two-factor enrolments,
+  webhook secrets and the new-sign-in memory (rotate `JWT_SECRET_KEY` instead).
+- Webhook deliveries run in the API process after the response, bounded (20 in flight, 3 attempts,
+  5 s each) but not durable: a restart can drop a delivery. A durable queue would fix it.
+- The JWT `kid` header is the first 8 hex digits of the SHA-256 of the signing key.
 - Prompt-injection defense is layered (delimiters, validation, arithmetic) but a model can
   still be wrong with a passing schema. Uncertain extractions are flagged for review rather
   than trusted.

@@ -34,6 +34,32 @@ Dates are when the work landed on its branch. Nothing below is released under a 
   `ty` in CI, prompt-caching flag, "amount not printed in the source" review flags, Prometheus
   metrics, `security.txt`, and a DML-only database role with `MIGRATION_DATABASE_URL`.
 
+- **Invoice features**: due date and `paid_at` (set when the status becomes `paid`), `overdue`
+  filter, amount range and repeatable `status` filters, tags (`tag` filter, `GET /invoices/tags`),
+  change history (`GET /invoices/{id}/history`), possible-duplicate detection
+  (`GET /invoices/duplicates` and a `possible_duplicate` review reason), trash with restore
+  (`/invoices/trash`, 30 days), JSON export, batch extraction (`POST /invoices/extract-batch`).
+  A single flight per user and input: the same text sent twice at once calls the model once.
+- **Account security**: personal API keys (`/api-keys`, read-only or full, hashed, revocable; never
+  reach the account), two-factor sign-in (TOTP + recovery codes, no new dependency), email on a
+  sign-in from a new network, audit trail (`/users/me/audit`), JWT signing-key rotation
+  (`JWT_SECRET_KEY` / `JWT_PREVIOUS_SECRET_KEY`, `kid` header), a local list of common passwords.
+- **Webhooks** (`/webhooks`): signed (HMAC-SHA256), public hosts only (checked at registration and
+  again at delivery, the checked address is the one connected to, no redirects), three attempts, switched
+  off after repeated failures.
+- **Page**: two-factor on the sign-in form, security section (two-factor, API keys, activity),
+  due date, overdue filter and badge, tags, trash.
+- **Quality**: property tests (Hypothesis), migration tests (up/down/up, models match migrations),
+  OpenAPI snapshot, fuzzing of the PDF reader, real coverage 98% (floor 95%), 14 more eval cases
+  (58 in total), `currency_mismatch` review reason, cost per invoice and a run history in the
+  eval report (`python -m evals.history`), `scripts/backup_db.py` (dump + verified restore),
+  CycloneDX SBOM in CI.
+
+### Fixed
+- `printed_amounts` crashed on numbers of 27+ digits; supplier keys now fold dotless i and
+  compatibility letters (found by the property tests).
+- A quote, proforma or delivery note was stored as an invoice; the prompt now refuses them.
+
 ### Changed
 - Extraction rejects a recomputed total that is not printed in the source; the prompt strips
   its own delimiter tags from the invoice text.

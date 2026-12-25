@@ -58,7 +58,35 @@ that rejects what does not add up, and the controls a public endpoint that spend
 | POST | `/api/invoices/extract`, `/api/invoices/extract-file` | extract from text or from a PDF |
 | GET | `/api/invoices`, `/api/invoices/summary`, `/api/invoices/export.csv` | search, sort, totals, CSV |
 | GET, PATCH, DELETE, POST | `/api/invoices/{id}`, `/{id}/review` | detail, edit, confirm an extraction |
+| POST | `/api/invoices/extract-batch` | up to 5 texts, one result each |
+| GET | `/api/invoices/export.json`, `/duplicates`, `/tags`, `/{id}/history` | JSON export, likely duplicates, tags in use, change history |
+| GET, POST, DELETE | `/api/invoices/trash`, `/trash/{id}/restore`, `/trash/{id}` | deleted invoices, restorable for 30 days |
+| GET, POST, DELETE | `/api/api-keys` | personal keys for scripts (read-only or full) |
+| GET, POST | `/api/auth/2fa`, `/setup`, `/enable`, `/disable`, `/recovery-codes` | two-factor sign-in |
+| GET, POST, DELETE | `/api/webhooks`, `/{id}/test`, `/{id}/enable` | signed callbacks on invoice events |
+| GET | `/api/users/me/audit` | what happened to the account |
 | POST, GET, PUT, DELETE | `/api/suppliers`, `/api/categories` (and `/{id}`) | |
+
+### Calling it from a script
+
+```bash
+# 1. Sign in once and create a key (it is shown only now)
+TOKEN=$(curl -s -d "username=you@example.com&password=..." https://HOST/api/v1/auth/login | jq -r .access_token)
+KEY=$(curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"backup script","scope":"read"}' https://HOST/api/v1/api-keys | jq -r .key)
+
+# 2. Use it like a token (a read key can only GET)
+curl -H "Authorization: Bearer $KEY" 'https://HOST/api/v1/invoices?status=pending&overdue=true&tag=office'
+curl -H "Authorization: Bearer $KEY" https://HOST/api/v1/invoices/export.json -o invoices.json
+
+# Extract a text (a key with scope "full")
+curl -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"text":"Factura A-1 ... Total 121,00 EUR"}' https://HOST/api/v1/invoices/extract
+```
+
+A webhook call is a `POST` with a JSON body (`event`, `data`) and the header
+`X-Webhook-Signature: t=<unix time>,v1=<hex>`, where `hex` is HMAC-SHA256 of `<t>.<body>` with
+the secret returned when the webhook was created. Reject calls whose `t` is old.
 
 ![The interactive docs: every endpoint except the public ones needs a token](docs/swagger-overview.png)
 

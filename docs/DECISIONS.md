@@ -84,6 +84,28 @@ invoices: the one whose tax is a sum of two rates, which is the right one to loo
 through `MIGRATION_DATABASE_URL`. Verified on a scratch database: INSERT/UPDATE work, DROP,
 ALTER and CREATE are refused.
 
+**Why derive secrets (two-factor, webhooks) instead of storing them?**
+The app must be able to recompute them, but a copy of the database should not be enough to forge
+a code or a signature. HMAC(SECRET_KEY, id + random salt) gives that without a cipher of our own
+or a new dependency. The cost is that changing SECRET_KEY resets them, which is why the token
+signing key can be rotated separately.
+
+**How can a webhook be a safe thing to offer?**
+A user-supplied URL is an invitation to reach the server's own network. Only https; every address
+the name resolves to must be public (including IPv4 hidden in IPv6 forms); the check is repeated at
+delivery; the connection goes to the address that was checked (certificate and Host still use the
+name), so DNS rebinding finds nothing to change; redirects are not followed and the answer's body
+is never read.
+
+**Why not a queue for the webhooks?**
+Three bounded attempts after the response are enough for a demo and add no infrastructure. The
+price (a restart can lose a delivery) is written in SECURITY.md next to the fix.
+
+**Why is deleting an invoice a move to a trash table?**
+Rows with the same unique keys cannot coexist, so a `deleted_at` flag on `invoices` would block
+re-entering the number. Moving the row (as JSON) keeps the unique constraint and the queries
+untouched, and restoring re-checks supplier, category and number.
+
 **What was deliberately not done?**
 Per-line tax rates (a modelling decision: how to store, show and total several rates, and it
 changes the prompt, which only the paid eval can validate), a released and signed image
