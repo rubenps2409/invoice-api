@@ -10,12 +10,14 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Route
 
 from invoice_api.config import Environment, Settings, settings
-from invoice_api.main import create_app
+from invoice_api.main import app, create_app
 from invoice_api.middleware import (
     BodySizeLimitMiddleware,
     RequestLogMiddleware,
     SecurityHeadersMiddleware,
 )
+from invoice_api.services.extraction import get_extractor
+from tests.test_extract_endpoint import FakeExtractor, succeed
 
 LIMIT = 100
 
@@ -184,7 +186,9 @@ async def test_the_real_app_answers_413_to_a_chunked_body_over_the_limit(
     assert response.headers["connection"] == "close"
 
 
-async def test_a_chunked_upload_over_the_limit_is_a_413(client, headers_a, monkeypatch):
+async def test_a_chunked_upload_over_the_limit_is_a_413(client, headers_a):
+    app.dependency_overrides[get_extractor] = lambda: FakeExtractor(succeed())
+
     async def chunks():
         yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="x.pdf"\r\n\r\n'
         for _ in range(settings.MAX_UPLOAD_BYTES // 100_000 + 5):

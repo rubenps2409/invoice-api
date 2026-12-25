@@ -351,7 +351,8 @@ against official sources before implementing them.
 -   `scripts/load_extraction.py` load-tests the extraction endpoint with a fake
     slow model (no API cost, test database only).
 -   Mock external LLM calls in normal tests so the suite is
-    deterministic and does not incur API charges.
+    deterministic and does not incur API charges. `conftest.py` hides the key of
+    your `.env` from them, as CI has none.
 -   The project has a separate `evals/` package for LLM quality. Inspect
     its cases, scoring and runner before modifying evaluation behavior.
 -   Pytest excludes the `eval` marker by default. Do not remove that

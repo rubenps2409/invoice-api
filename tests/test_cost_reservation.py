@@ -113,9 +113,10 @@ async def test_the_tries_of_the_sdk_that_timed_out_count_even_if_a_later_one_ans
     monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", 30.0)
     reservation = await reserve_cost(db, user_id, model="m")
     most = reservation.cost_per_try("m")
+    waited = seconds * 1000
     attempts = [
-        Attempt(AttemptOutcome.OK, 1000, 100, latency_ms=seconds * 1000),
-        Attempt(AttemptOutcome.API_ERROR, latency_ms=seconds * 1000),
+        Attempt(AttemptOutcome.OK, 1000, 100, latency_ms=waited),
+        Attempt(AttemptOutcome.API_ERROR, 0, 0, latency_ms=waited),
     ]
 
     answered, failed = await record_attempts(

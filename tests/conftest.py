@@ -117,6 +117,13 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient]:
 
 
 @pytest.fixture(autouse=True)
+def _no_provider_key(request, monkeypatch):
+    """The key in a developer's .env must not decide what a test does, nor pay for it."""
+    if request.node.get_closest_marker("eval") is None:
+        monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", None)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_request_limiter():
     """The per-minute flood counters live in memory: start every test from zero."""
     limiter.reset()
