@@ -829,3 +829,25 @@ async def test_cached_tokens_are_counted_at_their_price():
 
     # 100 + 800 * 1.25 + 2000 * 0.1
     assert result.attempts[0].input_tokens == 1300
+
+
+async def test_caching_also_marks_the_end_of_the_fixed_examples():
+    client = FakeClient(reply(VALID))
+
+    await make_extractor(client, prompt_caching=True).extract(TEXT)
+
+    messages = client.calls[0]["messages"]
+    last_example = len(FEW_SHOT_EXAMPLES) * 2 - 1
+    marked = [i for i, m in enumerate(messages) if not isinstance(m["content"], str)]
+    assert marked == [last_example]
+    assert messages[last_example]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    # the invoice itself is never part of the cached prefix
+    assert isinstance(messages[-1]["content"], str)
+
+
+async def test_without_caching_the_messages_are_plain_strings():
+    client = FakeClient(reply(VALID))
+
+    await make_extractor(client).extract(TEXT)
+
+    assert all(isinstance(m["content"], str) for m in client.calls[0]["messages"])

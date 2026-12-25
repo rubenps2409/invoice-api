@@ -19,7 +19,13 @@ from functools import lru_cache
 from typing import Literal
 
 import anthropic
-from anthropic.types import MessageParam, ToolChoiceToolParam, ToolParam, ToolUseBlock
+from anthropic.types import (
+    MessageParam,
+    TextBlockParam,
+    ToolChoiceToolParam,
+    ToolParam,
+    ToolUseBlock,
+)
 from pydantic import ValidationError
 
 from invoice_api.config import settings
@@ -570,6 +576,26 @@ class InvoiceExtractor:
             {"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}
         ]
 
+    def _cacheable(self, messages: list[MessageParam]) -> list[MessageParam]:
+        """With caching on, mark the end of the fixed few-shot examples as a cache breakpoint.
+
+        The system prompt and the examples are identical on every call, so everything up to
+        the last example is a cacheable prefix. Only done in JSON mode, where the examples
+        are plain user/assistant pairs; the originals are left untouched (retries append)."""
+        if not self._prompt_caching or self._output_mode != "json":
+            return messages
+        last_example = len(FEW_SHOT_EXAMPLES) * 2 - 1
+        marked = messages[last_example]
+        if not isinstance(marked["content"], str):
+            return messages
+        block: TextBlockParam = {
+            "type": "text",
+            "text": marked["content"],
+            "cache_control": {"type": "ephemeral"},
+        }
+        cached: MessageParam = {"role": "assistant", "content": [block]}
+        return [*messages[:last_example], cached, *messages[last_example + 1 :]]
+
     async def _extract(
         self,
         messages: list[MessageParam],
@@ -595,7 +621,7 @@ class InvoiceExtractor:
                     model=model,
                     max_tokens=self._max_output_tokens,
                     system=self._system(),
-                    messages=messages,
+                    messages=self._cacheable(messages),
                     **extra,
                 )
             except anthropic.APITimeoutError as exc:

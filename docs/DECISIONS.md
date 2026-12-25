@@ -63,9 +63,15 @@ valid ones (a test keeps both lists equal). A wrong cancellation is fixed with a
 tied to the sort and order it was made for) continues exactly where the previous page ended.
 
 **Does prompt caching save money here?**
-Unknown, so it is off (`LLM_PROMPT_CACHING`). It only applies above a minimum prompt length and
-the saving has to be measured with real calls. When on, cached tokens are counted at their
-price (write 1.25x, read 0.1x) so the budgets stay honest.
+Yes, measured with the real model (3 invoices in a row): about 1,950 input tokens per call
+without caching, about 350 billed-equivalent with it (the instructions and few-shot examples are
+read from the cache at 0.1x; only the invoice is new). A call that finds the cache cold pays
+1.25x on the cached part, so with sparse traffic it costs a little more. It is on by default
+(`LLM_PROMPT_CACHING`); cached tokens are counted at their price so the budgets stay honest.
+
+**JSON mode or forced tool call?**
+Measured on the 44 synthetic cases, 3 runs each: JSON mode 98.2% of invoices fully correct, tool
+mode 84.2% (and 66% more input tokens). Both refuse every bad input. JSON mode stays the default.
 
 **Why "evidence" flags instead of model confidence scores?**
 Models are poorly calibrated about their own certainty; a check against the source text is

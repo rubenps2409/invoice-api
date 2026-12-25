@@ -958,7 +958,7 @@ CASES: tuple[EvalCase, ...] = (
             "Atelier Lumière SARL\n"
             "Facture n° 2026-118\n"
             "Date : 14/11/2026\n"
-            "Conseil en communication\n"
+            "Campagne publicitaire en ligne (achat d'espaces)\n"
             "Total HT : 450,00 €\n"
             "TVA 20 % : 90,00 €\n"
             "Total TTC : 540,00 €"

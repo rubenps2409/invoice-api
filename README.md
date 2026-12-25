@@ -129,15 +129,19 @@ The suite never calls the model: it swaps the database for a savepoint and the e
 a fake. CI runs the same checks on every pull request, plus the migrations and a
 `docker compose up` smoke test, and the deploy waits for them to pass.
 
-The quality of the model is measured separately, with a real-model **eval** of 35 synthetic
+The quality of the model is measured separately, with a real-model **eval** of 44 synthetic
 invoices, five of which must be refused:
 
 ```bash
-uv run python -m evals.runner --runs 10     # needs ANTHROPIC_API_KEY; about $0.15
+uv run python -m evals.runner --runs 5      # needs ANTHROPIC_API_KEY; about $0.05
+uv run python -m evals.runner --mode tool   # the forced-function-call variant, saved separately
 ```
 
-Last run: 10 passes, 100% of invoices fully correct and 100% of refusals, at an estimated
-$0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
+Last run (5 passes, JSON mode, prompt caching on): 97.4% of invoices fully correct (range
+94.7-100%), 99.7% of fields, 100% of refusals, at an estimated $0.05. The few misses move
+between runs and are almost always the optional category (`None` instead of the expected one).
+The forced tool-call mode scored 84.2% on the same cases, so JSON stays the default. The
+reports hold case ids, scores, tokens and cost, never invoice text.
 
 ## Decisions worth knowing
 
@@ -176,8 +180,9 @@ $0.14. The reports hold case ids, scores, tokens and cost, never invoice text.
 - The in-memory flood limiter is per process, and by default the app uses a single database role
   (a row-only role is provided in `docker/db-roles.sql`).
   See `SECURITY.md` for the accepted risks, including that registration reveals a taken email.
-- The eval set grew to 44 cases and a tool-call output mode was added, but only the first 35
-  have been scored with the real model so far.
+- The eval is synthetic and small (44 cases): it catches regressions, it does not promise a
+  percentage on real invoices. One case (`fr_invoice`) had an ambiguous expected category and was
+  reworded after it showed up as unstable.
 - Registration is open. The budgets limit the damage, but enough accounts can use up the daily
   cap and pause extraction for everybody until 00:00 UTC.
 - Behind Render's proxy the app sees the proxy's address, not the visitor's, so the login and
