@@ -39,6 +39,10 @@ class Extractor(Protocol):
 
     async def extract(self, text: str, categories: tuple[str, ...]) -> ExtractionResult: ...
 
+    async def extract_pdf(
+        self, pdf: bytes, categories: tuple[str, ...]
+    ) -> ExtractionResult: ...
+
 
 @dataclass(frozen=True)
 class EvalReport:
@@ -60,7 +64,11 @@ class EvalReport:
 async def _score(extractor: Extractor, case: EvalCase) -> CaseScore:
     attempts: list[Attempt]
     try:
-        result = await extractor.extract(case.text, case.categories)
+        if case.pdf is not None:
+            pdf = await asyncio.to_thread(case.pdf.read_bytes)
+            result = await extractor.extract_pdf(pdf, case.categories)
+        else:
+            result = await extractor.extract(case.text, case.categories)
         outcome, attempts = result.invoice, result.attempts
     except ExtractionError as exc:
         outcome, attempts = exc, exc.attempts

@@ -102,6 +102,9 @@ async def test_the_runner_builds_an_entry_from_a_report():
     class Perfect:
         model = "fake"
 
+        async def extract_pdf(self, pdf, categories):
+            raise NotImplementedError
+
         async def extract(self, text, categories):
             case = next(c for c in CASES if c.text == text)
             if case.expected is None:

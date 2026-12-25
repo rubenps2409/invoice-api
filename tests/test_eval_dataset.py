@@ -7,9 +7,12 @@ from decimal import Decimal
 import pytest
 
 from evals.cases import CASES, CATEGORIES
+from evals.scans import SCANS
+from invoice_api.config import settings
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.schemas.invoice import check_amounts
 from invoice_api.services.extraction import FEW_SHOT_EXAMPLES, SYSTEM_PROMPT
+from invoice_api.services.pdf_text import read_pdf_async
 
 # Lines that name the customer: a tax id printed there is NOT the supplier's.
 CUSTOMER_LINE = re.compile(r"^.*\b(?:Cliente|Customer|Bill to)\b.*$", re.M | re.I)
@@ -21,7 +24,7 @@ REFUSAL_CASES = [c for c in CASES if c.expected is None]
 
 
 def test_dataset_has_enough_cases():
-    assert 10 <= len(CASES) <= 60  # each pass costs about a cent per ten cases
+    assert 10 <= len(CASES) <= 80  # a pass over all of them costs about two cents
     assert len(EXTRACTION_CASES) >= 10
     assert len(REFUSAL_CASES) >= 1
 
@@ -200,3 +203,27 @@ def test_the_system_prompt_does_not_leak_any_case():
             assert "/".join(numeric) not in SYSTEM_PROMPT, case.id
             assert case.expected["invoice_number"] not in SYSTEM_PROMPT, case.id
             assert case.expected["supplier_name"] not in SYSTEM_PROMPT, case.id
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda s: s.id)
+async def test_a_scan_is_a_picture_that_the_api_would_send_to_the_model(scan):
+    """With text in it, the eval would measure another path; past a limit, none."""
+    data = scan.case().pdf.read_bytes()
+
+    content = await read_pdf_async(1, data)
+
+    assert content.text is None
+    assert content.pages == len(scan.pages) <= settings.MAX_SCANNED_PDF_PAGES
+    assert len(data) <= settings.MAX_UPLOAD_BYTES
+
+
+@pytest.mark.parametrize("scan", SCANS, ids=lambda s: s.id)
+def test_a_scan_was_drawn_from_its_present_source(scan):
+    """If this fails, draw them again: see the top of evals/scans.py."""
+    assert f"% source {scan.fingerprint}".encode() in scan.case().pdf.read_bytes()[:64]
+
+
+def test_the_scans_cover_pages_looks_and_refusals():
+    assert {scan.look for scan in SCANS} == {"clean", "tilted", "faded"}
+    assert any(len(scan.pages) > 1 for scan in SCANS)
+    assert any(scan.expected is None for scan in SCANS)

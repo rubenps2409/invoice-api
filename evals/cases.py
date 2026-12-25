@@ -5,29 +5,12 @@ few-shot example in the prompt, otherwise the eval would be measuring memory.
 `expected=None` means the model must REFUSE (the text is not a usable invoice).
 """
 
-from dataclasses import dataclass
-from typing import Any
+from evals.case import CATEGORIES, EvalCase
+from evals.scans import SCAN_CASES
 
-CATEGORIES = (
-    "Utilities",
-    "Software and licenses",
-    "Office supplies",
-    "Marketing",
-    "Professional services",
-    "Travel and meals",
-)
+__all__ = ["CASES", "CATEGORIES", "EvalCase"]
 
-
-@dataclass(frozen=True)
-class EvalCase:
-    id: str
-    description: str
-    text: str
-    expected: dict[str, Any] | None
-    categories: tuple[str, ...] = CATEGORIES
-
-
-CASES: tuple[EvalCase, ...] = (
+_TEXT_CASES: tuple[EvalCase, ...] = (
     EvalCase(
         id="es_utility_with_due_date",
         description="Spanish format; a due date must not be taken as the issue date",
@@ -1378,3 +1361,5 @@ CASES: tuple[EvalCase, ...] = (
         expected=None,
     ),
 )
+
+CASES: tuple[EvalCase, ...] = (*_TEXT_CASES, *SCAN_CASES)

@@ -2,24 +2,14 @@
 //   BASE_URL=http://127.0.0.1:8000 CHROME_BIN=/path/to/chrome node scripts/e2e_smoke.mjs
 // Drives Chrome over the DevTools protocol (Node 22+, no dependencies). Exits 1 on any failure
 // or on any error in the page's console.
-import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { launch, sleep } from "./chrome.mjs";
 
 const BASE = process.env.BASE_URL ?? "http://127.0.0.1:8000";
-const CHROME = process.env.CHROME_BIN ?? "google-chrome";
-const PORT = 9333;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const profile = mkdtempSync(join(tmpdir(), "e2e-"));
-
-const chrome = spawn(
-  CHROME,
-  ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`,
-   "--no-first-run", "--no-sandbox", "--lang=en-US", "about:blank"],
-  { stdio: "ignore" },
-);
+const files = mkdtempSync(join(tmpdir(), "e2e-"));
 
 const PASSWORD = "Correct-horse-9battery";
 let expected401 = false;
@@ -30,34 +20,15 @@ const check = (name, ok, detail = "") => {
   if (!ok) failures.push(name);
 };
 
-async function connect() {
-  for (let i = 0; i < 60; i++) {
-    try {
-      const targets = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-      const page = targets.find((t) => t.type === "page");
-      if (page) return page.webSocketDebuggerUrl;
-    } catch { /* not up yet */ }
-    await sleep(250);
+const chrome = await launch((method, params) => {
+  if (method === "Runtime.exceptionThrown") problems.push(`exception: ${params.exceptionDetails.text}`);
+  if (method === "Runtime.consoleAPICalled" && params.type === "error") problems.push("console.error");
+  if (method === "Log.entryAdded" && params.entry.level === "error") {
+    if (expected401 && params.entry.text.includes("401")) return;
+    problems.push(`log: ${params.entry.text} ${params.entry.url ?? ""}`);
   }
-  throw new Error("Chrome did not start");
-}
-
-const ws = new WebSocket(await connect());
-await new Promise((r) => (ws.onopen = r));
-let nextId = 0;
-const pending = new Map();
-ws.onmessage = (m) => {
-  const d = JSON.parse(m.data);
-  if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
-  if (d.method === "Runtime.exceptionThrown") problems.push(`exception: ${d.params.exceptionDetails.text}`);
-  if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") problems.push("console.error");
-  if (d.method === "Log.entryAdded" && d.params.entry.level === "error") {
-    if (expected401 && d.params.entry.text.includes("401")) return;
-    problems.push(`log: ${d.params.entry.text} ${d.params.entry.url ?? ""}`);
-  }
-};
-const send = (method, params = {}) =>
-  new Promise((resolve) => { const id = ++nextId; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
+});
+const { send } = chrome;
 const ev = async (expression) => {
   const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
   return r.result.result?.value ?? r.result.exceptionDetails?.exception?.description;
@@ -168,7 +139,15 @@ try {
     const real = window.fetch;
     const invoice = (number) => ({ id: 1, number, supplier_id: ${supplier.id}, category_id: null, base_amount: '10.00', tax_amount: '2.10', withholding_amount: '0.00', total_amount: '12.10', currency: 'EUR', issue_date: '2026-11-08', due_date: null, tags: [], status: 'pending', extracted: true, needs_review: false, review_reasons: [] });
     const json = (body, status) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    window.uploads = [];
+    const upload = async (file) => {
+      window.uploads.push({ name: file.name, type: file.type, head: await file.slice(0, 5).text() });
+      return file.name.includes('taken')
+        ? json({ detail: 'x', code: 'duplicate_invoice' }, 409)
+        : json(invoice(file.name.replace('.pdf', '').toUpperCase()), 201);
+    };
     window.fetch = (url, options) => {
+      if (String(url).endsWith('/invoices/extract-file')) return upload(options.body.get('file'));
       if (String(url).endsWith('/invoices/extract')) return Promise.resolve(json(invoice('X-1'), 201));
       if (String(url).endsWith('/invoices/extract-batch')) return Promise.resolve(json({ results: [
         { index: 0, status_code: 201, invoice: invoice('X-2'), replay: false, detail: null, code: null },
@@ -186,6 +165,25 @@ try {
   await press("Extract them all", "#main");
   check("a batch tells which ones were stored", await seen(".batch-results", "X-2"));
   check("and why the others were not", (await seen(".batch-results", "already have an invoice")) && (await seen("#main .result", "1 of 2 stored")));
+
+  // --- files: chosen for real, so what is checked is what the page sends
+  const choose = async (...names) => {
+    const { root } = (await send("DOM.getDocument")).result;
+    const { nodeId } = (await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#invoice-file" })).result;
+    await send("DOM.setFileInputFiles", { nodeId, files: names.map((name) => join(files, name)) });
+  };
+  for (const name of ["one.pdf", "two.pdf", "taken.pdf"]) writeFileSync(join(files, name), "%PDF-1.4\n%%EOF\n");
+  writeFileSync(join(files, "notes.pdf"), "not a PDF");
+  await choose("notes.pdf");
+  check("a file that is not a PDF is refused before it is sent", (await seen(".pdf-form [role=alert]", "PDF")) && (await ev(`window.uploads.length`)) === 0);
+  await choose("one.pdf");
+  await press("Extract from PDF", "#main");
+  check("a PDF shows its slip", await seen(".slip", "ONE"));
+  check("the file reaches the API whole", (await ev(`JSON.stringify(window.uploads)`)) === JSON.stringify([{ name: "one.pdf", type: "application/pdf", head: "%PDF-" }]));
+  await press("Extract another", "#main .result");
+  await choose("two.pdf", "taken.pdf");
+  await press("Extract from PDF", "#main");
+  check("several files give a list", (await seen(".batch-results", "TWO")) && (await seen(".batch-results", "already have an invoice")));
 
   // --- keyboard, theme, languages
   await key("2");
@@ -289,8 +287,7 @@ try {
   failures.push(String(error));
   console.log("FAIL", error);
 } finally {
-  chrome.kill();
-  await sleep(300);
-  try { rmSync(profile, { recursive: true, force: true }); } catch { /* Chrome may still hold files */ }
+  await chrome.close();
+  rmSync(files, { recursive: true, force: true });
 }
 process.exit(failures.length ? 1 : 0);

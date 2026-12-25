@@ -22,6 +22,18 @@ from invoice_api.services.extraction import (
     ExtractionTimeout,
 )
 
+
+class _ReadsScans:
+    """What the scripted extractors share: a scan is answered like its text."""
+
+    async def extract(self, text, categories):
+        raise NotImplementedError
+
+    async def extract_pdf(self, pdf, categories):
+        case = next(c for c in CASES if c.pdf is not None and c.pdf.read_bytes() == pdf)
+        return await self.extract(case.text, categories)
+
+
 CASE = EvalCase(
     id="c1",
     description="d",
@@ -109,7 +121,7 @@ def test_a_correct_extraction_has_no_mismatches():
 
 
 async def test_the_printed_report_shows_expected_and_actual_values():
-    class WrongDate:
+    class WrongDate(_ReadsScans):
         model = "fake-model"
 
         async def extract(self, text, categories):
@@ -179,7 +191,7 @@ def test_a_real_refusal_or_an_outage_adds_no_mismatch():
 
 
 async def test_the_repeated_report_counts_what_the_model_invented_instead_of_refusing():
-    class Inventor:
+    class Inventor(_ReadsScans):
         model = "m"
 
         async def extract(self, text, categories):
@@ -234,7 +246,7 @@ def test_summary_without_refusal_cases_has_no_refusal_accuracy():
 # --- run_eval with a scripted extractor -------------------------------------
 
 
-class PerfectExtractor:
+class PerfectExtractor(_ReadsScans):
     """Answers every case with its expected value (refuses the refusal cases)."""
 
     model = "fake-model"
@@ -249,7 +261,7 @@ class PerfectExtractor:
         return ExtractionResult(ExtractedInvoice.model_validate(case.expected), [attempt])
 
 
-class BrokenExtractor:
+class BrokenExtractor(_ReadsScans):
     model = "fake-model"
 
     async def extract(self, text, categories):
@@ -307,7 +319,7 @@ async def test_the_printed_report_lists_failures_and_totals():
 # --- repeated runs ----------------------------------------------------------
 
 
-class FlakyExtractor:
+class FlakyExtractor(_ReadsScans):
     """Reads one date wrongly on every other call to the same case."""
 
     model = "fake-model"
@@ -383,7 +395,7 @@ async def test_zero_runs_is_rejected():
         await run_eval_repeated(PerfectExtractor(), runs=0)
 
 
-class RetryingExtractor:
+class RetryingExtractor(_ReadsScans):
     """Needs a second model call on every other call to one case."""
 
     model = "fake-model"
@@ -435,7 +447,7 @@ async def test_a_stable_extractor_never_reports_retries():
 
 
 async def test_the_report_shows_the_cost_per_invoice():
-    class Fixed:
+    class Fixed(_ReadsScans):
         model = "m"
 
         async def extract(self, text, categories):
