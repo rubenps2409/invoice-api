@@ -123,6 +123,13 @@ class Settings(BaseSettings):
     MAX_BATCH_ITEMS: int = Field(5, ge=1)
     # Personal API keys a user can have at once (revoked ones do not count).
     MAX_API_KEYS_PER_USER: int = Field(10, ge=1)
+    # Webhooks.
+    MAX_WEBHOOKS_PER_USER: int = Field(5, ge=1)
+    WEBHOOK_TIMEOUT_SECONDS: float = Field(5.0, gt=0)
+    # Failed deliveries in a row that switch a webhook off.
+    WEBHOOK_MAX_CONSECUTIVE_FAILURES: int = Field(10, ge=1)
+    # Plain http is for trying it locally: never in production.
+    WEBHOOK_ALLOW_HTTP: bool = False
     # A scan has no text, so the whole file goes to the model, which charges per page.
     MAX_SCANNED_PDF_PAGES: int = Field(3, ge=1)
     PDF_PARSE_TIMEOUT_SECONDS: float = Field(10.0, gt=0)
@@ -187,6 +194,12 @@ class Settings(BaseSettings):
                 "LLM_FALLBACK_MODEL needs LLM_FALLBACK_INPUT_PRICE_PER_MTOK and "
                 "LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK: the budgets are computed from prices"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _no_plain_http_webhooks_in_production(self) -> "Settings":
+        if self.WEBHOOK_ALLOW_HTTP and self.ENVIRONMENT is Environment.PRODUCTION:
+            raise ValueError("WEBHOOK_ALLOW_HTTP is only for development")
         return self
 
 

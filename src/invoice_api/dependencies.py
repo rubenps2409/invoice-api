@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Path, Query, Request, status
+from fastapi import BackgroundTasks, Depends, HTTPException, Path, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from invoice_api.security import decode_access_token
 from invoice_api.services.api_keys import authenticate as authenticate_key
 from invoice_api.services.rate_limit import RateLimitExceeded
 from invoice_api.services.request_limiter import limiter
+from invoice_api.services.webhooks import Notifier, Sender, get_sender
 
 _MAX_PAGE_SIZE = 100
 
@@ -129,3 +130,12 @@ IdPath = Annotated[int, Path(ge=1, le=POSTGRES_INT_MAX)]
 
 Skip = Annotated[int, Query(ge=0, le=POSTGRES_INT_MAX)]
 Limit = Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)]
+
+
+async def get_notifier(
+    db: DbSession, tasks: BackgroundTasks, sender: Annotated[Sender, Depends(get_sender)]
+) -> Notifier:
+    return Notifier(db, tasks, sender)
+
+
+NotifierDep = Annotated[Notifier, Depends(get_notifier)]

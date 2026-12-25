@@ -40,6 +40,7 @@ from invoice_api.routers import (
     two_factor,
     usage,
     users,
+    webhooks,
 )
 from invoice_api.services.extraction import ExtractionNotConfigured, close_client
 from invoice_api.services.metrics import metrics
@@ -257,6 +258,7 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
     api_router = APIRouter()
     for router in (
         api_keys.router,
+        webhooks.router,
         categories.router,
         suppliers.router,
         extraction.router,

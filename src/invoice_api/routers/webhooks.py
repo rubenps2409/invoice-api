@@ -1,0 +1,105 @@
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import func, select, update
+
+from invoice_api.config import settings
+from invoice_api.dependencies import DbSession, IdPath, SessionUser
+from invoice_api.models import Webhook
+from invoice_api.schemas.webhook import WebhookCreate, WebhookCreated, WebhookRead, WebhookTest
+from invoice_api.services import webhooks
+from invoice_api.services.webhooks import Sender, Target, UnsafeUrl
+
+router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+_UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
+SenderDep = Annotated[Sender, Depends(webhooks.get_sender)]
+
+
+async def _owned(db: DbSession, webhook_id: int, user_id: int) -> Webhook:
+    row = await db.scalar(
+        select(Webhook).where(Webhook.id == webhook_id, Webhook.user_id == user_id)
+    )
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Webhook not found")
+    return row
+
+
+@router.post(
+    "",
+    response_model=WebhookCreated,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {"description": "The user already has the maximum number of webhooks"},
+        422: {"description": "The address is not acceptable (not https, or not public)"},
+    },
+)
+async def create_webhook(
+    data: WebhookCreate, user: SessionUser, db: DbSession, sender: SenderDep
+):
+    """Register an address to be called (POST, JSON) when an invoice is created, updated or
+    deleted. Each call is signed: `X-Webhook-Signature: t=<unix time>,v1=<hex>`, where the
+    hex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once."""
+    user_id = user.id
+    try:
+        await webhooks.validate_url(sender, data.url)
+    except UnsafeUrl as exc:
+        raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
+    count = await db.scalar(
+        select(func.count()).select_from(Webhook).where(Webhook.user_id == user_id)
+    )
+    if (count or 0) >= settings.MAX_WEBHOOKS_PER_USER:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Too many webhooks, delete one first")
+    row = Webhook(user_id=user_id, url=data.url, events=data.events, salt=webhooks.new_salt())
+    db.add(row)
+    await db.commit()
+    return WebhookCreated(
+        **WebhookRead.model_validate(row).model_dump(),
+        secret=webhooks.secret_for(row.id, row.salt),
+    )
+
+
+@router.get("", response_model=list[WebhookRead])
+async def list_webhooks(user: SessionUser, db: DbSession):
+    rows = await db.scalars(
+        select(Webhook).where(Webhook.user_id == user.id).order_by(Webhook.id)
+    )
+    return rows.all()
+
+
+@router.delete("/{webhook_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
+    row = await _owned(db, webhook_id, user.id)
+    await db.delete(row)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{webhook_id}/enable", response_model=WebhookRead)
+async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
+    """Switch a webhook back on after it was disabled for failing too often."""
+    row = await _owned(db, webhook_id, user.id)
+    await db.execute(
+        update(Webhook)
+        .where(Webhook.id == row.id)
+        .values(disabled_at=None, consecutive_failures=0)
+    )
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+@router.post("/{webhook_id}/test", response_model=WebhookTest)
+async def test_webhook(
+    webhook_id: IdPath, user: SessionUser, db: DbSession, sender: SenderDep
+):
+    """Send a `ping` now and say how the address answered. The webhook's failure count is
+    not touched."""
+    row = await _owned(db, webhook_id, user.id)
+    target = Target(row.id, row.url, row.salt, row.user_id)
+    body = webhooks.build_body(webhooks.PING, {})
+    status_code = await webhooks.deliver(sender, target, webhooks.PING, body)
+    return WebhookTest(
+        delivered=status_code is not None and 200 <= status_code < 300,
+        status_code=status_code,
+    )

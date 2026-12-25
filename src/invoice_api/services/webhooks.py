@@ -1,0 +1,273 @@
+"""Webhooks: tell a user's address when an invoice changes, signed, bounded and safe.
+
+Safe means the address cannot be used to reach the server's own network: the host must
+resolve only to public addresses, the connection goes to the address that was checked (not
+to a second lookup), redirects are not followed and the answer's body is never read.
+Bounded means three attempts a delivery, a timeout each and a switch-off after enough
+failed deliveries in a row. Deliveries run after the response, in the same process.
+"""
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import ipaddress
+import json
+import logging
+import secrets
+import time
+import uuid
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Protocol
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import BackgroundTasks
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from invoice_api.config import settings
+from invoice_api.database import SessionLocal
+from invoice_api.models import Invoice, Webhook
+from invoice_api.schemas.invoice import InvoiceRead
+
+logger = logging.getLogger(__name__)
+
+CREATED = "invoice.created"
+UPDATED = "invoice.updated"
+DELETED = "invoice.deleted"
+EVENTS = (CREATED, UPDATED, DELETED)
+PING = "ping"
+SIGNATURE_HEADER = "X-Webhook-Signature"
+# Seconds to wait before the second and the third attempt of a delivery.
+_RETRY_DELAYS = (1.0, 5.0)
+
+
+class UnsafeUrl(ValueError):
+    """The address cannot be used for a webhook (the message says why)."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """What a delivery needs, copied out of the database row."""
+
+    id: int
+    url: str
+    salt: str
+    user_id: int
+
+
+def new_salt() -> str:
+    return secrets.token_hex(16)
+
+
+def secret_for(webhook_id: int, salt: str) -> str:
+    material = f"webhook:{webhook_id}:{salt}".encode()
+    digest = hmac.new(settings.SECRET_KEY.encode(), material, hashlib.sha256).digest()
+    return "whsec_" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def sign(secret: str, timestamp: int, body: bytes) -> str:
+    mac = hmac.new(secret.encode(), f"{timestamp}.".encode() + body, hashlib.sha256)
+    return f"t={timestamp},v1={mac.hexdigest()}"
+
+
+def check_url_shape(url: str) -> tuple[str, int]:
+    """The host and port of an acceptable address, or UnsafeUrl."""
+    parts = urlsplit(url)
+    allowed = {"https", "http"} if settings.WEBHOOK_ALLOW_HTTP else {"https"}
+    if parts.scheme not in allowed:
+        raise UnsafeUrl("The address must start with https://")
+    if not parts.hostname or parts.username or parts.password:
+        raise UnsafeUrl("The address needs a host and no user or password")
+    try:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError as exc:
+        raise UnsafeUrl("The port is not valid") from exc
+    return parts.hostname, port
+
+
+def check_public(addresses: list[str]) -> None:
+    if not addresses:
+        raise UnsafeUrl("The host does not resolve")
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise UnsafeUrl("The host did not resolve to an IP address") from exc
+        # is_global is false for private, loopback, link-local, reserved and shared ranges.
+        if not ip.is_global or ip.is_multicast:
+            raise UnsafeUrl("The address points to a private or reserved network")
+
+
+class Sender(Protocol):
+    async def resolve(self, host: str, port: int) -> list[str]: ...
+
+    async def post(
+        self, url: str, address: str, headers: dict[str, str], body: bytes
+    ) -> int: ...
+
+
+class HttpSender:
+    async def resolve(self, host: str, port: int) -> list[str]:
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=1)
+        except OSError:
+            return []
+        return sorted({str(info[4][0]) for info in infos})
+
+    async def post(self, url: str, address: str, headers: dict[str, str], body: bytes) -> int:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        literal = f"[{address}]" if ":" in address else address
+        netloc = literal + (f":{parts.port}" if parts.port else "")
+        target = parts._replace(netloc=netloc).geturl()
+        # The connection goes to the address that was checked; the name is still what the
+        # certificate is checked against and what the server is told.
+        request_headers = {**headers, "Host": parts.netloc.rpartition("@")[2]}
+        async with httpx.AsyncClient(
+            timeout=settings.WEBHOOK_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False
+        ) as client:
+            request = client.build_request(
+                "POST",
+                target,
+                content=body,
+                headers=request_headers,
+                extensions={"sni_hostname": host},
+            )
+            response = await client.send(request, stream=True)
+            await response.aclose()
+            return response.status_code
+
+
+def get_sender() -> Sender:
+    """FastAPI dependency; tests replace it with one that records what it was given."""
+    return HttpSender()
+
+
+async def validate_url(sender: Sender, url: str) -> None:
+    host, port = check_url_shape(url)
+    try:
+        ipaddress.ip_address(host)
+        addresses = [host]
+    except ValueError:
+        addresses = await sender.resolve(host, port)
+    if settings.WEBHOOK_ALLOW_HTTP:
+        return  # local trials need loopback addresses
+    check_public(addresses)
+
+
+async def targets_for(db: AsyncSession, user_id: int, event: str) -> list[Target]:
+    rows = await db.scalars(
+        select(Webhook).where(
+            Webhook.user_id == user_id,
+            Webhook.disabled_at.is_(None),
+            Webhook.events.contains([event]),
+        )
+    )
+    return [Target(w.id, w.url, w.salt, w.user_id) for w in rows.all()]
+
+
+def build_body(event: str, data: dict) -> bytes:
+    document = {
+        "id": str(uuid.uuid4()),
+        "event": event,
+        "created_at": datetime.now(UTC).isoformat(),
+        "data": data,
+    }
+    return json.dumps(document, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+async def _attempt(sender: Sender, target: Target, event: str, body: bytes) -> int | None:
+    """The status the address answered with, or None if the delivery could not be made."""
+    host, port = check_url_shape(target.url)
+    try:
+        ipaddress.ip_address(host)
+        addresses = [host]
+    except ValueError:
+        addresses = await sender.resolve(host, port)
+    if not settings.WEBHOOK_ALLOW_HTTP:
+        check_public(addresses)  # checked again: a name can change what it points to
+    timestamp = int(time.time())
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "invoice-api-webhooks",
+        "X-Webhook-Event": event,
+        SIGNATURE_HEADER: sign(secret_for(target.id, target.salt), timestamp, body),
+    }
+    return await sender.post(target.url, addresses[0], headers, body)
+
+
+async def deliver(sender: Sender, target: Target, event: str, body: bytes) -> int | None:
+    """Up to three attempts. Returns the last status (None if none reached the address)."""
+    status_code: int | None = None
+    for attempt, delay in enumerate((0.0, *_RETRY_DELAYS)):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            status_code = await _attempt(sender, target, event, body)
+        except (UnsafeUrl, httpx.HTTPError, OSError) as exc:
+            status_code = None
+            logger.info(
+                "webhook %s attempt %s failed: %s", target.id, attempt + 1, type(exc).__name__
+            )
+            continue
+        if status_code is not None and 200 <= status_code < 300:
+            return status_code
+    return status_code
+
+
+def _session() -> AbstractAsyncContextManager[AsyncSession]:
+    return SessionLocal()
+
+
+async def record_result(webhook_id: int, status_code: int | None) -> None:
+    ok = status_code is not None and 200 <= status_code < 300
+    now = datetime.now(UTC)
+    values: dict = {"last_delivery_at": now, "last_status_code": status_code}
+    async with _session() as db:
+        if ok:
+            values["consecutive_failures"] = 0
+        else:
+            values["consecutive_failures"] = Webhook.consecutive_failures + 1
+        await db.execute(update(Webhook).where(Webhook.id == webhook_id).values(**values))
+        if not ok:
+            await db.execute(
+                update(Webhook)
+                .where(
+                    Webhook.id == webhook_id,
+                    Webhook.consecutive_failures >= settings.WEBHOOK_MAX_CONSECUTIVE_FAILURES,
+                    Webhook.disabled_at.is_(None),
+                )
+                .values(disabled_at=now)
+            )
+        await db.commit()
+
+
+async def deliver_all(sender: Sender, targets: list[Target], event: str, data: dict) -> None:
+    """Background task: every target gets the same body, one after another."""
+    body = build_body(event, data)
+    for target in targets:
+        try:
+            status_code = await deliver(sender, target, event, body)
+            await record_result(target.id, status_code)
+        except Exception:
+            logger.exception("webhook %s delivery crashed", target.id)
+
+
+class Notifier:
+    """What a request uses to tell the user's webhooks about an invoice. The delivery is
+    queued as a background task: the response does not wait for it."""
+
+    def __init__(self, db: AsyncSession, tasks: BackgroundTasks, sender: Sender) -> None:
+        self._db = db
+        self._tasks = tasks
+        self._sender = sender
+
+    async def invoice(self, event: str, user_id: int, invoice: Invoice) -> None:
+        targets = await targets_for(self._db, user_id, event)
+        if targets:
+            data = InvoiceRead.model_validate(invoice).model_dump(mode="json")
+            self._tasks.add_task(deliver_all, self._sender, targets, event, data)

@@ -1,0 +1,447 @@
+"""Webhooks: registered per user, signed, safe against reaching the inside, bounded."""
+
+import hashlib
+import hmac
+import json
+from contextlib import asynccontextmanager
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from invoice_api.config import settings
+from invoice_api.main import app
+from invoice_api.models import Webhook
+from invoice_api.services import webhooks
+from invoice_api.services.webhooks import HttpSender, UnsafeUrl, check_public, get_sender
+
+URL = "/api/webhooks"
+HOOK = "https://hooks.example.com/invoices"
+PUBLIC_IP = "93.184.216.34"
+
+
+class FakeSender:
+    """No network: names resolve as scripted and every post is remembered."""
+
+    def __init__(self, statuses=(200,), resolves=None):
+        self.statuses = list(statuses)
+        self.resolves = resolves or {}
+        self.posts = []
+
+    async def resolve(self, host, port):
+        return self.resolves.get(host, [PUBLIC_IP])
+
+    async def post(self, url, address, headers, body):
+        self.posts.append((url, address, headers, body))
+        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        if isinstance(status, Exception):
+            raise status
+        return status
+
+
+@pytest.fixture
+def sender(db, monkeypatch):
+    fake = FakeSender()
+    app.dependency_overrides[get_sender] = lambda: fake
+
+    @asynccontextmanager
+    async def same_session():
+        yield db  # the bookkeeping of a delivery runs in the test's transaction
+
+    monkeypatch.setattr(webhooks, "_session", same_session)
+    monkeypatch.setattr(webhooks, "_RETRY_DELAYS", (0.0, 0.0))
+    return fake
+
+
+@pytest.fixture
+async def supplier(headers_a, make_supplier):
+    return await make_supplier(headers_a, "Acme S.L.")
+
+
+async def register(client, headers, url=HOOK, events=("invoice.created",)):
+    response = await client.post(
+        URL, json={"url": url, "events": list(events)}, headers=headers
+    )
+    return response
+
+
+async def hook(client, headers, **kwargs):
+    response = await register(client, headers, **kwargs)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# --- registering ---------------------------------------------------------------
+
+
+async def test_creating_returns_the_secret_once(client, db, headers_a, sender):
+    created = await hook(client, headers_a, events=("invoice.updated", "invoice.created"))
+
+    assert created["secret"].startswith("whsec_")
+    assert created["events"] == ["invoice.created", "invoice.updated"]
+    listed = (await client.get(URL, headers=headers_a)).json()
+    assert [w["id"] for w in listed] == [created["id"]] and "secret" not in listed[0]
+    stored = (await db.scalars(select(Webhook))).one()
+    assert created["secret"] not in {stored.url, stored.salt, *stored.events}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://hooks.example.com/x",
+        "ftp://hooks.example.com/x",
+        "https://user:pass@hooks.example.com/x",
+        "https://",
+        "https://hooks.example.com:notaport/x",
+        "javascript:alert(1)",
+        "hooks.example.com",
+    ],
+)
+async def test_unacceptable_addresses_are_422(client, headers_a, sender, url):
+    assert (await register(client, headers_a, url=url)).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://127.0.0.1/x",
+        "https://localhost/x",
+        "https://10.0.0.5/x",
+        "https://192.168.1.1/x",
+        "https://172.16.0.1/x",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/x",
+        "https://[fd00::1]/x",
+        "https://0.0.0.0/x",
+        "https://100.64.0.1/x",
+    ],
+)
+async def test_addresses_inside_the_network_are_refused(client, headers_a, sender, url):
+    sender.resolves["localhost"] = ["127.0.0.1"]
+
+    response = await register(client, headers_a, url=url)
+
+    assert response.status_code == 422
+    assert "private or reserved" in response.json()["detail"]
+
+
+async def test_a_name_that_resolves_inside_is_refused(client, headers_a, sender):
+    sender.resolves["evil.example.com"] = [PUBLIC_IP, "10.0.0.1"]
+
+    assert (
+        await register(client, headers_a, url="https://evil.example.com/")
+    ).status_code == 422
+
+
+async def test_a_name_that_does_not_resolve_is_refused(client, headers_a, sender):
+    sender.resolves["nowhere.example.com"] = []
+
+    assert (
+        await register(client, headers_a, url="https://nowhere.example.com/")
+    ).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"url": HOOK, "events": []},
+        {"url": HOOK, "events": ["invoice.exploded"]},
+        {"url": HOOK},
+        {"events": ["invoice.created"]},
+        {"url": "x" * 600, "events": ["invoice.created"]},
+        {"url": HOOK, "events": ["invoice.created"], "extra": 1},
+    ],
+)
+async def test_invalid_bodies_are_422(client, headers_a, sender, body):
+    assert (await client.post(URL, json=body, headers=headers_a)).status_code == 422
+
+
+async def test_the_number_of_webhooks_is_limited(client, headers_a, sender, monkeypatch):
+    monkeypatch.setattr(settings, "MAX_WEBHOOKS_PER_USER", 1)
+    first = await hook(client, headers_a)
+
+    assert (await register(client, headers_a)).status_code == 409
+    await client.delete(f"{URL}/{first['id']}", headers=headers_a)
+    assert (await register(client, headers_a)).status_code == 201
+
+
+async def test_webhooks_are_private_and_need_a_session(client, headers_a, headers_b, sender):
+    mine = await hook(client, headers_a)
+
+    assert (await client.get(URL, headers=headers_b)).json() == []
+    assert (await client.delete(f"{URL}/{mine['id']}", headers=headers_b)).status_code == 404
+    assert (
+        await client.post(f"{URL}/{mine['id']}/test", headers=headers_b)
+    ).status_code == 404
+    assert (
+        await client.post(f"{URL}/{mine['id']}/enable", headers=headers_b)
+    ).status_code == 404
+    assert (await client.get(URL)).status_code == 401
+    assert (await client.post(URL, json={})).status_code == 401
+
+
+async def test_an_api_key_cannot_manage_webhooks(client, headers_a, sender):
+    body = {"name": "k", "scope": "full"}
+    key = (await client.post("/api/api-keys", json=body, headers=headers_a)).json()["key"]
+
+    response = await client.get(URL, headers={"Authorization": f"Bearer {key}"})
+
+    assert response.status_code == 401
+
+
+# --- delivering ----------------------------------------------------------------
+
+
+def verify(created, post):
+    _, _, headers, body = post
+    timestamp, signature = headers["X-Webhook-Signature"].split(",")
+    stamp = timestamp.removeprefix("t=")
+    expected = hmac.new(
+        created["secret"].encode(), f"{stamp}.".encode() + body, hashlib.sha256
+    ).hexdigest()
+    return signature == f"v1={expected}"
+
+
+async def test_creating_an_invoice_calls_the_webhook_signed(
+    client, headers_a, supplier, make_invoice, sender
+):
+    created = await hook(client, headers_a, events=("invoice.created",))
+
+    invoice = await make_invoice(headers_a, supplier["id"], number="W-1")
+
+    (post,) = sender.posts
+    url, address, headers, body = post
+    assert url == HOOK and address == PUBLIC_IP  # the checked address is the one used
+    assert verify(created, post)
+    document = json.loads(body)
+    assert document["event"] == "invoice.created"
+    assert document["data"]["id"] == invoice["id"] and document["data"]["number"] == "W-1"
+    assert headers["X-Webhook-Event"] == "invoice.created"
+    assert document["id"] and document["created_at"]
+
+
+async def test_only_the_subscribed_events_are_sent(
+    client, headers_a, supplier, make_invoice, sender
+):
+    await hook(client, headers_a, events=("invoice.deleted",))
+
+    invoice = await make_invoice(headers_a, supplier["id"])
+    await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"number": "NEW"}, headers=headers_a
+    )
+    assert sender.posts == []
+
+    await client.delete(f"/api/invoices/{invoice['id']}", headers=headers_a)
+    (post,) = sender.posts
+    assert json.loads(post[3])["event"] == "invoice.deleted"
+    assert json.loads(post[3])["data"]["number"] == "NEW"
+
+
+async def test_update_and_restore_are_events_too(
+    client, headers_a, supplier, make_invoice, sender
+):
+    await hook(client, headers_a, events=("invoice.created", "invoice.updated"))
+    invoice = await make_invoice(headers_a, supplier["id"])
+    await client.patch(
+        f"/api/invoices/{invoice['id']}", json={"status": "paid"}, headers=headers_a
+    )
+    await client.delete(f"/api/invoices/{invoice['id']}", headers=headers_a)
+    (item,) = (await client.get("/api/invoices/trash", headers=headers_a)).json()
+    await client.post(f"/api/invoices/trash/{item['id']}/restore", headers=headers_a)
+
+    events = [json.loads(p[3])["event"] for p in sender.posts]
+
+    assert events == ["invoice.created", "invoice.updated", "invoice.created"]
+
+
+async def test_nobody_else_hears_about_my_invoices(
+    client, headers_a, headers_b, supplier, make_invoice, sender
+):
+    await hook(client, headers_b, events=("invoice.created",))
+
+    await make_invoice(headers_a, supplier["id"])
+
+    assert sender.posts == []
+
+
+async def test_a_delivery_is_tried_three_times(
+    client, db, headers_a, supplier, make_invoice, sender
+):
+    sender.statuses = [500, httpx.ConnectTimeout("slow"), 200]
+    await hook(client, headers_a)
+
+    await make_invoice(headers_a, supplier["id"])
+
+    assert len(sender.posts) == 3
+    stored = (await db.scalars(select(Webhook))).one()
+    await db.refresh(stored)
+    assert stored.consecutive_failures == 0 and stored.last_status_code == 200
+
+
+async def test_a_delivery_gives_up_after_three_attempts(
+    client, db, headers_a, supplier, make_invoice, sender
+):
+    sender.statuses = [503]
+    await hook(client, headers_a)
+
+    response_invoice = await make_invoice(headers_a, supplier["id"])
+
+    assert response_invoice["id"]  # the request itself was not affected
+    assert len(sender.posts) == 3
+    stored = (await db.scalars(select(Webhook))).one()
+    await db.refresh(stored)
+    assert stored.consecutive_failures == 1 and stored.last_status_code == 503
+
+
+async def test_too_many_failed_deliveries_switch_it_off_and_it_can_be_switched_on(
+    client, db, headers_a, supplier, make_invoice, sender, monkeypatch
+):
+    monkeypatch.setattr(settings, "WEBHOOK_MAX_CONSECUTIVE_FAILURES", 2)
+    sender.statuses = [500]
+    created = await hook(client, headers_a)
+
+    await make_invoice(headers_a, supplier["id"], number="1")
+    await make_invoice(headers_a, supplier["id"], number="2")
+    calls = len(sender.posts)
+    await make_invoice(headers_a, supplier["id"], number="3")
+
+    assert len(sender.posts) == calls  # off: nothing more is sent
+    listed = (await client.get(URL, headers=headers_a)).json()[0]
+    assert listed["disabled_at"] is not None and listed["consecutive_failures"] == 2
+
+    again = await client.post(f"{URL}/{created['id']}/enable", headers=headers_a)
+    assert again.status_code == 200
+    assert again.json()["disabled_at"] is None and again.json()["consecutive_failures"] == 0
+    await make_invoice(headers_a, supplier["id"], number="4")
+    assert len(sender.posts) > calls
+
+
+async def test_a_name_that_changed_to_an_internal_address_is_not_called(
+    client, headers_a, supplier, make_invoice, sender
+):
+    await hook(client, headers_a, url="https://rebind.example.com/x")
+    sender.resolves["rebind.example.com"] = ["169.254.169.254"]  # now points inside
+
+    await make_invoice(headers_a, supplier["id"])
+
+    assert sender.posts == []
+
+
+async def test_the_test_endpoint_sends_a_ping_and_reports(client, headers_a, sender):
+    created = await hook(client, headers_a)
+
+    ok = (await client.post(f"{URL}/{created['id']}/test", headers=headers_a)).json()
+    sender.statuses = [404]
+    nope = (await client.post(f"{URL}/{created['id']}/test", headers=headers_a)).json()
+
+    assert ok == {"delivered": True, "status_code": 200}
+    assert nope == {"delivered": False, "status_code": 404}
+    assert json.loads(sender.posts[0][3])["event"] == "ping"
+    assert verify(created, sender.posts[0])
+
+
+async def test_deleting_the_account_removes_the_webhooks(client, db, headers_a, sender):
+    from tests.conftest import PASSWORD
+
+    await hook(client, headers_a)
+
+    response = await client.request(
+        "DELETE", "/api/users/me", json={"password": PASSWORD}, headers=headers_a
+    )
+
+    assert response.status_code == 204
+    assert (await db.scalars(select(Webhook))).all() == []
+
+
+# --- the pieces ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["127.0.0.1", "10.1.2.3", "192.168.0.9", "169.254.1.1", "::1", "fe80::1", "fc00::1",
+     "0.0.0.0", "224.0.0.1", "100.64.0.1", "255.255.255.255", "not-an-ip"],
+)  # fmt: skip
+def test_non_public_addresses_are_refused(address):
+    with pytest.raises(UnsafeUrl):
+        check_public([address])
+
+
+def test_public_addresses_pass_and_one_bad_one_spoils_the_list():
+    check_public(["93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"])
+    with pytest.raises(UnsafeUrl):
+        check_public(["93.184.216.34", "127.0.0.1"])
+    with pytest.raises(UnsafeUrl):
+        check_public([])
+
+
+def test_the_signature_format_is_stable():
+    signature = webhooks.sign("whsec_x", 1700000000, b'{"a":1}')
+
+    expected = hmac.new(b"whsec_x", b'1700000000.{"a":1}', hashlib.sha256).hexdigest()
+    assert signature == f"t=1700000000,v1={expected}"
+
+
+def test_the_secret_depends_on_the_webhook_and_the_salt():
+    assert webhooks.secret_for(1, "aa") != webhooks.secret_for(1, "bb")
+    assert webhooks.secret_for(1, "aa") != webhooks.secret_for(2, "aa")
+    assert webhooks.secret_for(1, "aa") == webhooks.secret_for(1, "aa")
+
+
+async def test_the_real_sender_pins_the_address_and_does_not_follow_redirects(monkeypatch):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers["host"]
+        seen["sni"] = request.extensions.get("sni_hostname")
+        return httpx.Response(302, headers={"Location": "http://169.254.169.254/"})
+
+    real_client = httpx.AsyncClient
+
+    def client_with_mock(**kwargs):
+        return real_client(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(webhooks.httpx, "AsyncClient", client_with_mock)
+
+    status = await HttpSender().post(
+        "https://hooks.example.com:8443/x?y=1", PUBLIC_IP, {"X-A": "b"}, b"{}"
+    )
+
+    assert status == 302  # the redirect was not followed, and counts as a failure
+    assert seen == {
+        "url": f"https://{PUBLIC_IP}:8443/x?y=1",
+        "host": "hooks.example.com:8443",
+        "sni": "hooks.example.com",
+    }
+
+
+async def test_an_ipv6_address_is_bracketed(monkeypatch):
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        return httpx.Response(200)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        webhooks.httpx,
+        "AsyncClient",
+        lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
+    )
+
+    await HttpSender().post("https://hooks.example.com/x", "2606:2800:220:1::1", {}, b"{}")
+
+    assert seen["url"] == "https://[2606:2800:220:1::1]/x"
+
+
+def test_plain_http_is_never_allowed_in_production(monkeypatch):
+    from invoice_api.config import Environment, Settings
+
+    with pytest.raises(ValueError, match="WEBHOOK_ALLOW_HTTP"):
+        Settings(
+            DATABASE_URL="postgresql+psycopg://u:p@localhost/db",
+            SECRET_KEY="x" * 40,
+            ENVIRONMENT=Environment.PRODUCTION,
+            WEBHOOK_ALLOW_HTTP=True,
+            _env_file=None,
+        )

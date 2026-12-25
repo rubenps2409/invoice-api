@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
 from invoice_api.config import settings
-from invoice_api.dependencies import DbSession, ExtractionUserId
+from invoice_api.dependencies import DbSession, ExtractionUserId, NotifierDep
 from invoice_api.http_helpers import retry_later
 from invoice_api.models import Category, Invoice
 from invoice_api.schemas.extraction import (
@@ -43,6 +43,7 @@ from invoice_api.services.pdf_text import (
     read_pdf_async,
 )
 from invoice_api.services.usage_limits import UsageLimitExceeded, UsageScope, check_budget
+from invoice_api.services.webhooks import CREATED, Notifier
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -112,6 +113,7 @@ async def _extract_and_store(
     in_flight: InFlightLimit,
     call: ExtractCall,
     source_hash: str,
+    notify: Notifier,
 ):
     """The part that text and files share: the user's categories, the model call inside
     a slot, the usage record, and the stored invoice."""
@@ -141,7 +143,7 @@ async def _extract_and_store(
     await record_attempts(db, user_id, result.attempts, model=extractor.model)
 
     try:
-        return await create_invoice_from_extraction(
+        invoice = await create_invoice_from_extraction(
             db,
             user_id,
             result.invoice,
@@ -150,6 +152,8 @@ async def _extract_and_store(
         )
     except DuplicateInvoiceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    await notify.invoice(CREATED, user_id, invoice)
+    return invoice
 
 
 @router.post(
@@ -165,13 +169,14 @@ async def extract_invoice(
     user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
+    notify: NotifierDep,
 ):
     """Extract an invoice from raw text and store it as a pending invoice.
 
     Sending the same text again returns the invoice it already produced (200, with the
     `Idempotent-Replay` header) instead of calling the model again.
     """
-    return await _extract_text(data.text, response, db, user_id, extractor, in_flight)
+    return await _extract_text(data.text, response, db, user_id, extractor, in_flight, notify)
 
 
 async def _extract_text(
@@ -181,6 +186,7 @@ async def _extract_text(
     user_id: int,
     extractor: InvoiceExtractor,
     in_flight: InFlightLimit,
+    notify: Notifier,
 ):
     source_hash = text_hash(text)
     async with single_flight.guard(user_id, source_hash):
@@ -194,6 +200,7 @@ async def _extract_text(
             in_flight,
             lambda categories: extractor.extract(text, categories),
             source_hash,
+            notify,
         )
 
 
@@ -208,6 +215,7 @@ async def extract_batch(
     user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
+    notify: NotifierDep,
 ):
     """Extract several texts, one after another. The answer is always 200 with one
     result per text, in order, each carrying the status its own request would have had
@@ -217,7 +225,7 @@ async def extract_batch(
         item_response = Response()
         try:
             invoice = await _extract_text(
-                text, item_response, db, user_id, extractor, in_flight
+                text, item_response, db, user_id, extractor, in_flight, notify
             )
         except HTTPException as exc:
             await db.rollback()
@@ -294,6 +302,7 @@ async def extract_invoice_from_file(
     user_id: ExtractionUserId,
     extractor: Annotated[InvoiceExtractor, Depends(get_extractor)],
     in_flight: Annotated[InFlightLimit, Depends(get_in_flight_limit)],
+    notify: NotifierDep,
 ):
     """Extract an invoice from an uploaded PDF and store it as a pending invoice.
 
@@ -332,4 +341,6 @@ async def extract_invoice_from_file(
             def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
                 return extractor.extract(text, categories)
 
-        return await _extract_and_store(db, user_id, extractor, in_flight, call, source_hash)
+        return await _extract_and_store(
+            db, user_id, extractor, in_flight, call, source_hash, notify
+        )

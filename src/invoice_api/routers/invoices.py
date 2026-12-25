@@ -12,7 +12,7 @@ from sqlalchemy import and_, false, func, not_, or_, select, tuple_
 from invoice_api.config import settings
 from invoice_api.constants import DEFAULT_PAGE_SIZE, INVOICE_DUPLICATE_DETAIL
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
+from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, NotifierDep, Skip
 from invoice_api.models import (
     Category,
     Invoice,
@@ -45,6 +45,7 @@ from invoice_api.schemas.summary import (
 from invoice_api.services.duplicates import find_pairs
 from invoice_api.services.trash import SupplierGone, move_to_trash, purge_expired
 from invoice_api.services.trash import restore as restore_from_trash
+from invoice_api.services.webhooks import CREATED, DELETED, UPDATED
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -87,7 +88,9 @@ async def _ensure_references(
 
 
 @router.post("", response_model=InvoiceRead, status_code=status.HTTP_201_CREATED)
-async def create_invoice(data: InvoiceCreate, db: DbSession, user_id: CurrentUserId):
+async def create_invoice(
+    data: InvoiceCreate, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
+):
     await _ensure_references(db, user_id, data.supplier_id, data.category_id)
     invoice = Invoice(**data.model_dump(), user_id=user_id)
     if invoice.status is InvoiceStatus.PAID:
@@ -99,6 +102,7 @@ async def create_invoice(data: InvoiceCreate, db: DbSession, user_id: CurrentUse
         unique_detail=INVOICE_DUPLICATE_DETAIL,
         fk_detail=_REFERENCE_REMOVED,
     )
+    await notify.invoice(CREATED, user_id, invoice)
     return invoice
 
 
@@ -351,7 +355,9 @@ async def list_trash(db: DbSession, user_id: CurrentUserId):
         422: {"description": "The supplier was deleted meanwhile"},
     },
 )
-async def restore_invoice(trash_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def restore_invoice(
+    trash_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
+):
     item = await _get_owned_trash(db, trash_id, user_id)
     try:
         invoice = await restore_from_trash(db, user_id, item)
@@ -362,6 +368,7 @@ async def restore_invoice(trash_id: IdPath, db: DbSession, user_id: CurrentUserI
     await commit_or_conflict(
         db, unique_detail=INVOICE_DUPLICATE_DETAIL, fk_detail=_REFERENCE_REMOVED
     )
+    await notify.invoice(CREATED, user_id, invoice)
     return invoice
 
 
@@ -582,7 +589,11 @@ async def get_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId)
 
 @router.patch("/{invoice_id}", response_model=InvoiceRead)
 async def update_invoice(
-    invoice_id: IdPath, data: InvoiceUpdate, db: DbSession, user_id: CurrentUserId
+    invoice_id: IdPath,
+    data: InvoiceUpdate,
+    db: DbSession,
+    user_id: CurrentUserId,
+    notify: NotifierDep,
 ):
     invoice = await _get_owned_invoice(db, invoice_id, user_id)
     changes = data.model_dump(exclude_unset=True)
@@ -656,6 +667,7 @@ async def update_invoice(
         unique_detail=INVOICE_DUPLICATE_DETAIL,
         fk_detail=_REFERENCE_REMOVED,
     )
+    await notify.invoice(UPDATED, user_id, invoice)
     return invoice
 
 
@@ -678,7 +690,9 @@ async def invoice_history(invoice_id: IdPath, db: DbSession, user_id: CurrentUse
 
 
 @router.post("/{invoice_id}/review", response_model=InvoiceRead)
-async def confirm_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def confirm_invoice(
+    invoice_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
+):
     """The owner looked at an extracted invoice and it is right: it no longer needs review.
     Editing a field (PATCH) clears the flag too."""
     invoice = await _get_owned_invoice(db, invoice_id, user_id)
@@ -694,13 +708,17 @@ async def confirm_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUse
             )
         )
         await db.commit()
+        await notify.invoice(UPDATED, user_id, invoice)
     return invoice
 
 
 @router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+async def delete_invoice(
+    invoice_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
+):
     """Moves the invoice to the trash, where it can be restored for a while."""
     invoice = await _get_owned_invoice(db, invoice_id, user_id)
     await move_to_trash(db, invoice)
     await db.commit()
+    await notify.invoice(DELETED, user_id, invoice)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
