@@ -3,7 +3,8 @@
 Uses the Have I Been Pwned range API: only the first 5 characters of the password's
 SHA-1 are sent, and the answer is a list of suffixes that is searched here, so the
 service never learns the password or even its full hash. If the service cannot be
-reached, the password is accepted: signing up must not depend on a third party.
+reached, the password is accepted: signing up must not depend on a third party. A short
+list of the most common passwords is refused either way (see common_passwords.py).
 """
 
 import hashlib
@@ -12,6 +13,7 @@ import logging
 import httpx
 
 from invoice_api.config import settings
+from invoice_api.services.common_passwords import COMMON_PASSWORDS
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +31,8 @@ async def _fetch_range(prefix: str) -> str:
 
 
 async def is_breached(password: str) -> bool:
+    if password.casefold() in COMMON_PASSWORDS:
+        return True
     if not settings.BREACHED_PASSWORD_CHECK:
         return False
     digest = hashlib.sha1(password.encode(), usedforsecurity=False).hexdigest().upper()

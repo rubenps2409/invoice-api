@@ -4,6 +4,7 @@ import hashlib
 import logging
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from pydantic import SecretStr
 
@@ -177,3 +178,34 @@ async def test_the_check_can_be_turned_off(monkeypatch):
     monkeypatch.setattr(passwords, "_fetch_range", fail)
 
     assert await passwords.is_breached("hunter2") is False
+
+
+# --- the local list of common passwords ---------------------------------------------------
+
+
+@pytest.mark.parametrize("password", ["password123", "PASSWORD123", "Qwerty123", "12345678"])
+async def test_a_common_password_is_refused_even_with_the_remote_check_off(
+    password, monkeypatch
+):
+    monkeypatch.setattr(settings, "BREACHED_PASSWORD_CHECK", False)
+
+    assert await passwords.is_breached(password) is True
+
+
+async def test_a_common_password_is_refused_when_the_service_is_down(check_on, monkeypatch):
+    async def down(prefix):
+        raise httpx.ConnectError("no network")
+
+    monkeypatch.setattr(passwords, "_fetch_range", down)
+
+    assert await passwords.is_breached("welcome123") is True
+    assert await passwords.is_breached("a-long-unusual-passphrase-7") is False
+
+
+def test_the_list_only_holds_passwords_the_policy_would_accept_by_length():
+    from invoice_api.schemas.user import PASSWORD_MIN_LENGTH
+    from invoice_api.services.common_passwords import COMMON_PASSWORDS
+
+    assert all(len(p) >= PASSWORD_MIN_LENGTH for p in COMMON_PASSWORDS)
+    assert all(p == p.casefold() for p in COMMON_PASSWORDS)
+    assert len(COMMON_PASSWORDS) > 100
