@@ -8,7 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import ClientIp, DbSession, SessionUser, lock_account
+from invoice_api.dependencies import (
+    ClientIp,
+    DbSession,
+    SessionClaims,
+    SessionUser,
+    lock_account,
+)
 from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauthorized
 from invoice_api.models import ApiKey, AuditEventType, TokenPurpose, User
 from invoice_api.schemas.token import Token
@@ -23,12 +29,20 @@ from invoice_api.schemas.user import (
     is_the_email,
 )
 from invoice_api.security import (
+    SessionInfo,
     create_access_token,
     hash_password,
     hash_password_async,
     verify_password_async,
 )
-from invoice_api.services import audit, devices, one_time_tokens, two_factor, webhooks
+from invoice_api.services import (
+    audit,
+    devices,
+    one_time_tokens,
+    sessions,
+    two_factor,
+    webhooks,
+)
 from invoice_api.services.email import (
     Mailer,
     get_mailer,
@@ -42,6 +56,7 @@ from invoice_api.services.rate_limit import (
     Limit,
     RateLimitAction,
     RateLimitExceeded,
+    allowed,
     check,
     hash_key,
     release,
@@ -77,11 +92,26 @@ def _minutes(minutes: int) -> timedelta:
     return timedelta(minutes=minutes)
 
 
-def _token_for(user: User) -> Token:
-    return Token(
-        access_token=create_access_token(user.id, user.token_version),
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+# A flood of these would bury the one that matters. The audit trail keeps them all.
+_MAX_SIGN_IN_NOTICES_A_DAY = 3
+_ONE_DAY = timedelta(days=1)
+
+
+def token_for(user_id: int, version: int, session: SessionInfo | None = None) -> Token:
+    """The answer with a token of this session, or of a new one."""
+    token = create_access_token(user_id, version, session)
+    return Token(access_token=token.value, expires_in=token.expires_in)
+
+
+async def _may_email(db: AsyncSession, kind: TokenPurpose, email: str) -> bool:
+    """Whether this mailbox can get another email of this kind. Whoever asks can change
+    their IP or their account, but not the mailbox they want to flood."""
+    limit = Limit(
+        hash_key("mailbox", kind, email.lower()),
+        settings.EMAIL_MAX_PER_ADDRESS,
+        _minutes(settings.EMAIL_WINDOW_MINUTES),
     )
+    return await allowed(db, RateLimitAction.EMAIL_REQUESTED, limit)
 
 
 async def reserve_or_429(
@@ -138,6 +168,8 @@ async def ensure_not_breached(password: str) -> None:
 async def _send_verification(
     db: AsyncSession, mailer: MailerDep, tasks: BackgroundTasks, user_id: int, email: str
 ) -> None:
+    if not await _may_email(db, TokenPurpose.VERIFY_EMAIL, email):
+        return
     secret = await one_time_tokens.issue(
         db,
         user_id,
@@ -196,13 +228,9 @@ async def _lockout_notice(
     except RateLimitExceeded:
         pass
     # Once a day per account, or failing on purpose would be a way to flood a mailbox.
-    once_a_day = Limit(hash_key("lockout", email), 1, timedelta(days=1))
-    try:
-        await reserve(db, RateLimitAction.LOCKOUT_NOTICE, once_a_day)
-    except RateLimitExceeded:
-        await db.rollback()
+    once_a_day = Limit(hash_key("lockout", email), 1, _ONE_DAY)
+    if not await allowed(db, RateLimitAction.LOCKOUT_NOTICE, once_a_day):
         return None
-    await db.commit()
     if not has_account or not settings.LOCKOUT_EMAIL:
         return None
     tasks = BackgroundTasks()
@@ -231,6 +259,12 @@ async def login(
     # Failures are counted per IP+email and per IP. Counting by email alone would
     # let anyone lock somebody else out by failing on purpose with their email.
     window = _minutes(settings.LOGIN_WINDOW_MINUTES)
+    # This count is never given back: a right password costs the same hash as a wrong one.
+    await reserve_or_429(
+        db,
+        RateLimitAction.LOGIN_ATTEMPT,
+        Limit(hash_key("login", ip), settings.LOGIN_MAX_PER_IP, window),
+    )
     # Counted BEFORE the password is checked, and atomically, so a burst of parallel
     # guesses cannot all slip under the limit; a success takes its count back. A locked-out
     # client also never costs an Argon2 hash.
@@ -270,30 +304,45 @@ async def login(
                 db, mailer, email, failures, has_account=True, password_known=True
             )
             raise unauthorized(_INVALID_SECOND_FACTOR, notice)
-    token = _token_for(user)
-    email = user.email
+    token = token_for(user.id, user.token_version)
+    user_id, email = user.id, user.email
     new_place = settings.NEW_SIGN_IN_EMAIL and await devices.register_sign_in(db, user.id, ip)
     if new_place:
         await audit.record(db, user.id, AuditEventType.SIGN_IN_NEW_PLACE)
     await release(db, ids)
     await db.commit()
-    if new_place:
+    if new_place and await allowed(
+        db,
+        RateLimitAction.SIGN_IN_NOTICE,
+        Limit(hash_key("sign-in", str(user_id)), _MAX_SIGN_IN_NOTICES_A_DAY, _ONE_DAY),
+    ):
         tasks.add_task(mailer.send, new_sign_in_email(email, datetime.now(UTC)))
     return token
 
 
 @router.post("/refresh", response_model=Token)
-async def refresh(user: SessionUser):
-    """A fresh token for a signed-in user, so an active session does not end abruptly."""
-    return _token_for(user)
+async def refresh(user: SessionUser, claims: SessionClaims):
+    """A fresh token for a signed-in user, so an active session does not end abruptly. The
+    session still ends some hours after the sign-in, however often it is renewed."""
+    return token_for(user.id, user.token_version, claims.session)
+
+
+@router.post("/sign-out", status_code=status.HTTP_204_NO_CONTENT)
+async def sign_out(user: SessionUser, claims: SessionClaims, db: DbSession):
+    """End this session: its tokens stop working. The other ones go on (see `/logout`)."""
+    await sessions.end(db, claims.session)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(user: SessionUser, db: DbSession):
-    """End every session of this account: the tokens issued so far stop working."""
+    """End every session of this account, for somebody who fears that one is not theirs:
+    the tokens issued so far stop working and the webhooks are switched off."""
     await db.execute(
         update(User).where(User.id == user.id).values(token_version=User.token_version + 1)
     )
+    await webhooks.disable_all(db, user.id)
     await audit.record(db, user.id, AuditEventType.SESSIONS_ENDED)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -304,7 +353,9 @@ async def logout(user: SessionUser, db: DbSession):
     response_model=Token,
     responses={422: {"description": "Wrong current password, or a leaked new one"}},
 )
-async def change_password(data: PasswordChange, user: SessionUser, db: DbSession):
+async def change_password(
+    data: PasswordChange, user: SessionUser, claims: SessionClaims, db: DbSession
+):
     """Sets a new password, ends every other session and switches the webhooks off: the
     owner enables again the ones they recognise. The answer carries a token for this
     session, so the caller stays signed in."""
@@ -327,10 +378,7 @@ async def change_password(data: PasswordChange, user: SessionUser, db: DbSession
     await one_time_tokens.revoke(db, user_id, TokenPurpose.RESET_PASSWORD)
     await audit.record(db, user_id, AuditEventType.PASSWORD_CHANGED)
     await db.commit()
-    return Token(
-        access_token=create_access_token(user_id, version),
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-    )
+    return token_for(user_id, version, claims.session)
 
 
 @router.post(
@@ -356,8 +404,10 @@ async def forgot_password(
             _minutes(settings.EMAIL_WINDOW_MINUTES),
         ),
     )
+    # Counted whether it has an account or not, so the time of the answer does not tell.
+    may_send = await _may_email(db, TokenPurpose.RESET_PASSWORD, data.email)
     user = await db.scalar(select(User).where(User.email == data.email))
-    if user is not None:
+    if user is not None and may_send:
         secret = await one_time_tokens.issue(
             db,
             user.id,
@@ -428,6 +478,7 @@ async def reset_password(data: ResetPassword, db: DbSession, ip: ClientIp):
     await one_time_tokens.revoke(db, user_id, TokenPurpose.RESET_PASSWORD)
     if not was_verified:
         await two_factor.disable(db, user_id)
+    await devices.forget_all(db, user_id)
     await audit.record(db, user_id, AuditEventType.PASSWORD_RESET)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

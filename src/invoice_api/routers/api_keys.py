@@ -7,9 +7,10 @@ from invoice_api.dependencies import DbSession, IdPath, SessionUser, lock_accoun
 from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import ApiKey, AuditEventType
 from invoice_api.ownership import get_owned
+from invoice_api.routers.auth import check_current_password
 from invoice_api.schemas.api_key import ApiKeyCreate, ApiKeyCreated, ApiKeyRead
 from invoice_api.services import audit
-from invoice_api.services.api_keys import create_key
+from invoice_api.services.api_keys import create_key, forget_old_ones, is_active
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
@@ -18,18 +19,23 @@ router = APIRouter(prefix="/api-keys", tags=["api-keys"])
     "",
     response_model=ApiKeyCreated,
     status_code=status.HTTP_201_CREATED,
-    responses={409: {"description": "The user already has the maximum of active keys"}},
+    responses={
+        409: {"description": "The user already has the maximum of active keys"},
+        422: {"description": "Invalid data, or a wrong password"},
+        429: {"description": "Too many wrong passwords"},
+    },
 )
 async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
     """Create a key for a script. The answer carries the key itself: it is not stored and
     cannot be shown again. Use it as a bearer token. A key never reaches the account or
-    the keys (those need a session), and a `read` key only does GET."""
-    user_id = user.id
-    await lock_account(db, user_id, user.token_version)
+    the keys (those need a session), and a `read` key only does GET. It outlives the session,
+    so it needs the password, and it works for 90 days unless told otherwise."""
+    user_id, token_version = user.id, user.token_version
+    await check_current_password(db, user, data.password)
+    await lock_account(db, user_id, token_version)
+    await forget_old_ones(db, user_id)
     active = await db.scalar(
-        select(func.count())
-        .select_from(ApiKey)
-        .where(ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
+        select(func.count()).select_from(ApiKey).where(ApiKey.user_id == user_id, is_active())
     )
     if (active or 0) >= settings.MAX_API_KEYS_PER_USER:
         raise ApiError(
@@ -48,7 +54,7 @@ async def list_api_keys(user: SessionUser, db: DbSession):
     listed = (
         select(ApiKey.id)
         .where(ApiKey.user_id == user.id)
-        .order_by(ApiKey.revoked_at.is_not(None), ApiKey.id.desc())
+        .order_by(is_active().desc(), ApiKey.id.desc())
         .limit(LIST_MAX_ROWS)
     )
     rows = await db.scalars(

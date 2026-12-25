@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 # Our own retries only cover bad model OUTPUT. Network/server failures are
 # retried by the SDK (LLM_MAX_RETRIES); counting both here would multiply cost.
-_MAX_OUTPUT_ATTEMPTS = 2
+MAX_OUTPUT_ATTEMPTS = 2
 
 SYSTEM_PROMPT = """\
 You extract structured data from the text of a single invoice.
@@ -180,6 +180,8 @@ class AttemptOutcome(StrEnum):
     OK = "ok"
     INVALID_OUTPUT = "invalid_output"
     TIMEOUT = "timeout"
+    # Written before the call and replaced by its result: it stays only if that was lost.
+    UNFINISHED = "unfinished"
     API_ERROR = "api_error"
 
 
@@ -415,6 +417,20 @@ def _pdf_messages(
     return messages
 
 
+# Two characters for each token is on the safe side: European languages use three or four.
+_CHARS_PER_TOKEN = 2
+# The most a page costs, its text and its image (the figures of the API's PDF guide).
+_TOKENS_PER_PDF_PAGE = 3_000 + 1_568
+
+
+def most_input_tokens(*, chars: int = 0, pages: int = 0) -> int:
+    """An upper estimate of what one try reads: the fixed prompt, the categories, and a text
+    of this many characters or a scan of this many pages."""
+    fixed = len(SYSTEM_PROMPT) + len(json.dumps(_few_shot_messages("json")))
+    text = fixed + _MAX_PROMPT_CATEGORY_CHARS + chars
+    return text // _CHARS_PER_TOKEN + pages * _TOKENS_PER_PDF_PAGE
+
+
 def _parse_json_object(raw: str) -> dict:
     candidate = raw.strip()
     if candidate.startswith(_FENCE) and candidate.removeprefix(_FENCE).endswith(_FENCE):
@@ -539,7 +555,7 @@ class InvoiceExtractor:
         *,
         model: str,
         max_output_tokens: int,
-        max_attempts: int = _MAX_OUTPUT_ATTEMPTS,
+        max_attempts: int = MAX_OUTPUT_ATTEMPTS,
         output_mode: OutputMode = "json",
         fallback_model: str | None = None,
         prompt_caching: bool = False,

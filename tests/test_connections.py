@@ -16,7 +16,7 @@ from invoice_api.services.extraction import get_extractor
 from invoice_api.services.webhooks import get_sender
 from tests.conftest import PASSWORD, create_user, login_headers
 from tests.pdf_factory import INVOICE_LINES, make_pdf
-from tests.test_concurrency import GatedExtractor
+from tests.test_concurrency import GatedExtractor, in_line
 from tests.test_extract_endpoint import TEXT, succeed
 from tests.test_webhooks import HOOK, FakeSender, hook
 from tests.test_webhooks import sender as sender  # the fixture
@@ -122,7 +122,9 @@ async def test_a_host_that_takes_too_long_to_be_found_is_refused(
     app.dependency_overrides[get_sender] = Stuck
 
     response = await client.post(
-        "/api/webhooks", json={"url": HOOK, "events": ["invoice.created"]}, headers=headers_a
+        "/api/webhooks",
+        json={"password": PASSWORD, "url": HOOK, "events": ["invoice.created"]},
+        headers=headers_a,
     )
 
     assert response.status_code == 422
@@ -176,7 +178,7 @@ async def test_whoever_waits_for_the_same_extraction_holds_no_connection(
     first = asyncio.create_task(client.post(EXTRACT, json={"text": TEXT}, headers=headers_a))
     await extractor.entered.wait()
     second = asyncio.create_task(client.post(EXTRACT, json={"text": TEXT}, headers=headers_a))
-    await asyncio.sleep(0.1)
+    await in_line(2)
 
     assert not db.in_transaction()
 
@@ -192,9 +194,10 @@ async def test_too_many_of_the_same_extraction_are_refused(client, headers_a):
         return await client.post(EXTRACT, json={"text": TEXT}, headers=headers_a)
 
     waiting = []
-    for _ in range(6):  # the one being served and five in line
+    for n in range(6):  # the one being served and five in line
         waiting.append(asyncio.create_task(one()))
-        await asyncio.sleep(0.03)
+        await in_line(n + 1)
+        await extractor.entered.wait()
     refused = await one()
     extractor.gate.set()
     answers = [response.status_code for response in await asyncio.gather(*waiting)]

@@ -4,7 +4,7 @@ import hashlib
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.constants import API_KEY_PREFIX
@@ -14,6 +14,27 @@ from invoice_api.models.api_key import API_KEY_PREFIX_MAX_LENGTH, ApiKeyScope
 # last_used_at is a hint for the owner, not a log: writing it on every request would turn
 # every read into a write.
 _TOUCH_EVERY = timedelta(minutes=5)
+# Per user: the keys that no longer work are kept as a record, but not all of them forever.
+_KEPT_INACTIVE = 100
+
+
+def is_active() -> ColumnElement[bool]:
+    """SQL for a key that still works: neither revoked nor expired."""
+    return and_(
+        ApiKey.revoked_at.is_(None),
+        or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > func.now()),
+    )
+
+
+async def forget_old_ones(db: AsyncSession, user_id: int) -> None:
+    """The caller commits."""
+    oldest = (
+        select(ApiKey.id)
+        .where(ApiKey.user_id == user_id, ~is_active())
+        .order_by(ApiKey.id.desc())
+        .offset(_KEPT_INACTIVE)
+    )
+    await db.execute(delete(ApiKey).where(ApiKey.id.in_(oldest)))
 
 
 def hash_key(key: str) -> str:

@@ -24,10 +24,15 @@ class Metrics:
             self._buckets: dict[tuple[str, str], list[int]] = {}
             self._sums: dict[tuple[str, str], float] = defaultdict(float)
             self._csp_violations = 0
+            self._csp_reports_dropped = 0
 
     def count_csp_violation(self) -> None:
         with self._lock:
             self._csp_violations += 1
+
+    def count_dropped_csp_report(self) -> None:
+        with self._lock:
+            self._csp_reports_dropped += 1
 
     def observe(self, method: str, route: str, status: int, seconds: float) -> None:
         with self._lock:
@@ -77,6 +82,9 @@ class Metrics:
                 "# HELP invoice_api_csp_violations_total Reports of blocked page content.",
                 "# TYPE invoice_api_csp_violations_total counter",
                 f"invoice_api_csp_violations_total {self._csp_violations}",
+                "# HELP invoice_api_csp_reports_dropped_total Reports over the limit.",
+                "# TYPE invoice_api_csp_reports_dropped_total counter",
+                f"invoice_api_csp_reports_dropped_total {self._csp_reports_dropped}",
             ]
         return "\n".join(lines) + "\n"
 

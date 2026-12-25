@@ -207,6 +207,25 @@ async def test_a_supplier_known_only_by_name_learns_its_tax_id(db, user):
     assert await count(db, Supplier) == 1
 
 
+async def test_a_learned_tax_id_asks_for_a_person_and_the_next_invoice_does_not(db, user):
+    """Whoever writes the first invoice decides whose tax id it is from then on."""
+    await add_supplier(db, user, "Acme S.L.")
+
+    first = await create_invoice_from_extraction(
+        db, user.id, extracted(supplier_tax_id="B12345678")
+    )
+    second = await create_invoice_from_extraction(
+        db,
+        user.id,
+        extracted(
+            supplier_tax_id="B12345678", invoice_number="INV-2", issue_date="2026-01-05"
+        ),
+    )
+
+    assert first.needs_review and first.review_reasons == ["tax_id_learned"]
+    assert not second.needs_review
+
+
 async def test_an_invoice_without_tax_id_reuses_a_supplier_that_has_one(db, user):
     existing = await add_supplier(db, user, "Acme S.L.", tax_id="B12345678")
 

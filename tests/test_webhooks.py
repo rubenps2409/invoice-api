@@ -22,6 +22,7 @@ from invoice_api.services.webhooks import (
     check_public,
     get_sender,
 )
+from tests.conftest import PASSWORD
 
 URL = "/api/webhooks"
 HOOK = "https://hooks.example.com/invoices"
@@ -68,7 +69,7 @@ async def supplier(headers_a, make_supplier):
 
 async def register(client, headers, url=HOOK, events=("invoice.created",)):
     response = await client.post(
-        URL, json={"url": url, "events": list(events)}, headers=headers
+        URL, json={"password": PASSWORD, "url": url, "events": list(events)}, headers=headers
     )
     return response
 
@@ -152,12 +153,12 @@ async def test_a_name_that_does_not_resolve_is_refused(client, headers_a, sender
 @pytest.mark.parametrize(
     "body",
     [
-        {"url": HOOK, "events": []},
-        {"url": HOOK, "events": ["invoice.exploded"]},
-        {"url": HOOK},
+        {"password": PASSWORD, "url": HOOK, "events": []},
+        {"password": PASSWORD, "url": HOOK, "events": ["invoice.exploded"]},
+        {"password": PASSWORD, "url": HOOK},
         {"events": ["invoice.created"]},
-        {"url": "x" * 600, "events": ["invoice.created"]},
-        {"url": HOOK, "events": ["invoice.created"], "extra": 1},
+        {"password": PASSWORD, "url": "x" * 600, "events": ["invoice.created"]},
+        {"password": PASSWORD, "url": HOOK, "events": ["invoice.created"], "extra": 1},
     ],
 )
 async def test_invalid_bodies_are_422(client, headers_a, sender, body):
@@ -189,7 +190,7 @@ async def test_webhooks_are_private_and_need_a_session(client, headers_a, header
 
 
 async def test_an_api_key_cannot_manage_webhooks(client, headers_a, sender):
-    body = {"name": "k", "scope": "full"}
+    body = {"password": PASSWORD, "name": "k", "scope": "full"}
     key = (await client.post("/api/api-keys", json=body, headers=headers_a)).json()["key"]
 
     response = await client.get(URL, headers={"Authorization": f"Bearer {key}"})
@@ -349,8 +350,6 @@ async def test_the_test_endpoint_sends_a_ping_and_reports(client, headers_a, sen
 
 
 async def test_deleting_the_account_removes_the_webhooks(client, db, headers_a, sender):
-    from tests.conftest import PASSWORD
-
     await hook(client, headers_a)
 
     response = await client.request(
@@ -586,3 +585,37 @@ async def test_deliveries_that_do_not_fit_are_dropped_and_said(
 
 async def test_a_host_name_too_long_for_dns_does_not_resolve():
     assert await HttpSender().resolve("a" * 70 + ".example.com", 443) == []
+
+
+async def test_a_webhook_needs_the_password_before_anything_is_looked_up(
+    client, db, headers_a, sender
+):
+    """It copies every invoice out for as long as it lives."""
+    looked_up = []
+    real = sender.resolve
+
+    async def resolve(host, port):
+        looked_up.append(host)
+        return await real(host, port)
+
+    sender.resolve = resolve
+    body = {"url": HOOK, "events": ["invoice.created"]}
+
+    without = await client.post(URL, json=body, headers=headers_a)
+    wrong = await client.post(URL, json={**body, "password": "guess"}, headers=headers_a)
+
+    assert without.status_code == wrong.status_code == 422
+    assert wrong.json()["code"] == "wrong_password"
+    assert looked_up == []
+    assert (await db.scalars(select(Webhook))).all() == []
+
+
+async def test_guessing_the_password_with_webhooks_is_limited(client, headers_a, monkeypatch):
+    monkeypatch.setattr(settings, "PASSWORD_CHECK_MAX_FAILURES", 1)
+    body = {"password": "guess", "url": HOOK, "events": ["invoice.created"]}
+
+    statuses = [
+        (await client.post(URL, json=body, headers=headers_a)).status_code for _ in range(2)
+    ]
+
+    assert statuses == [422, 429]

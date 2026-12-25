@@ -15,6 +15,8 @@
                 "type": "null"
               }
             ],
+            "default": 90,
+            "description": "`null`: it works until it is revoked",
             "title": "Expires In Days"
           },
           "name": {
@@ -23,12 +25,19 @@
             "title": "Name",
             "type": "string"
           },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
           "scope": {
             "$ref": "#/components/schemas/ApiKeyScope",
             "default": "read"
           }
         },
         "required": [
+          "password",
           "name"
         ],
         "title": "ApiKeyCreate",
@@ -613,6 +622,7 @@
           "extraction_provider_error",
           "upload_invalid",
           "upload_timeout",
+          "storage_limit",
           "not_a_pdf",
           "pdf_rejected",
           "duplicate_invoice",
@@ -1671,6 +1681,38 @@
         "title": "TwoFactorEnable",
         "type": "object"
       },
+      "TwoFactorEnabled": {
+        "description": "The other sessions ended: this one goes on with the token of the answer.",
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "recovery_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "expires_in",
+          "recovery_codes"
+        ],
+        "title": "TwoFactorEnabled",
+        "type": "object"
+      },
       "TwoFactorSetup": {
         "description": "What the authenticator app needs: scan the URI as a QR code, or type the secret.",
         "properties": {
@@ -1824,6 +1866,12 @@
             "title": "Events",
             "type": "array"
           },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
           "url": {
             "maxLength": 500,
             "minLength": 8,
@@ -1832,6 +1880,7 @@
           }
         },
         "required": [
+          "password",
           "url",
           "events"
         ],
@@ -2085,7 +2134,7 @@
         ]
       },
       "post": {
-        "description": "Create a key for a script. The answer carries the key itself: it is not stored and\ncannot be shown again. Use it as a bearer token. A key never reaches the account or\nthe keys (those need a session), and a `read` key only does GET.",
+        "description": "Create a key for a script. The answer carries the key itself: it is not stored and\ncannot be shown again. Use it as a bearer token. A key never reaches the account or\nthe keys (those need a session), and a `read` key only does GET. It outlives the session,\nso it needs the password, and it works for 90 days unless told otherwise.",
         "operationId": "create_api_key_api_v1_api_keys_post",
         "requestBody": {
           "content": {
@@ -2110,6 +2159,12 @@
           },
           "409": {
             "description": "The user already has the maximum of active keys"
+          },
+          "422": {
+            "description": "Invalid data, or a wrong password"
+          },
+          "429": {
+            "description": "Too many wrong passwords"
           },
           "4XX": {
             "content": {
@@ -2257,7 +2312,7 @@
     },
     "/api/v1/auth/2fa/enable": {
       "post": {
-        "description": "Confirm the app works by sending a code from it. Returns the recovery codes, once.\nNeeds the password, so a stolen session alone cannot lock the owner out.",
+        "description": "Confirm the app works by sending a code from it. Returns the recovery codes, once.\nNeeds the password, so a stolen session alone cannot lock the owner out. Every other\nsession ends, as they were opened without a code; the answer carries a token for this\none.",
         "operationId": "enable_api_v1_auth_2fa_enable_post",
         "requestBody": {
           "content": {
@@ -2274,7 +2329,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RecoveryCodes"
+                  "$ref": "#/components/schemas/TwoFactorEnabled"
                 }
               }
             },
@@ -2537,7 +2592,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "End every session of this account: the tokens issued so far stop working.",
+        "description": "End every session of this account, for somebody who fears that one is not theirs:\nthe tokens issued so far stop working and the webhooks are switched off.",
         "operationId": "logout_api_v1_auth_logout_post",
         "responses": {
           "204": {
@@ -2567,7 +2622,7 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "A fresh token for a signed-in user, so an active session does not end abruptly.",
+        "description": "A fresh token for a signed-in user, so an active session does not end abruptly. The\nsession still ends some hours after the sign-in, however often it is renewed.",
         "operationId": "refresh_api_v1_auth_refresh_post",
         "responses": {
           "200": {
@@ -2719,6 +2774,36 @@
           }
         },
         "summary": "Reset Password",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/sign-out": {
+      "post": {
+        "description": "End this session: its tokens stop working. The other ones go on (see `/logout`).",
+        "operationId": "sign_out_api_v1_auth_sign_out_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Any error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Sign Out",
         "tags": [
           "auth"
         ]
@@ -4129,13 +4214,13 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The invoice already exists for that supplier"
+            "description": "The invoice already exists for that supplier, or the user stores as much as is allowed"
           },
           "422": {
             "description": "Invalid input, or no valid invoice could be extracted"
           },
           "429": {
-            "description": "The user's daily extraction budget is spent (see Retry-After)"
+            "description": "The user's daily extraction budget is spent, or too many of their extractions are running (see Retry-After)"
           },
           "4XX": {
             "content": {
@@ -4256,7 +4341,7 @@
             "description": "The file took too long to arrive"
           },
           "409": {
-            "description": "The invoice already exists for that supplier"
+            "description": "The invoice already exists for that supplier, or the user stores as much as is allowed"
           },
           "413": {
             "description": "The file is larger than the upload limit"
@@ -4268,7 +4353,7 @@
             "description": "Invalid input, or no valid invoice could be extracted"
           },
           "429": {
-            "description": "The user's daily extraction budget is spent (see Retry-After)"
+            "description": "The user's daily extraction budget is spent, or too many of their extractions are running (see Retry-After)"
           },
           "4XX": {
             "content": {
@@ -5526,7 +5611,7 @@
         ]
       },
       "post": {
-        "description": "Register an address to be called (POST, JSON) when an invoice is created, updated or\ndeleted. Each call is signed: `X-Webhook-Signature: t=<unix time>,v1=<hex>`, where the\nhex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once.",
+        "description": "Register an address to be called (POST, JSON) when an invoice is created, updated or\ndeleted. Each call is signed: `X-Webhook-Signature: t=<unix time>,v1=<hex>`, where the\nhex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once. It is a\nlasting copy of the invoices, so it needs the password.",
         "operationId": "create_webhook_api_v1_webhooks_post",
         "requestBody": {
           "content": {
@@ -5553,7 +5638,10 @@
             "description": "The user already has the maximum number of webhooks"
           },
           "422": {
-            "description": "The address is not acceptable (not https, or not public)"
+            "description": "The address is not acceptable (not https, or not public), or the password is wrong"
+          },
+          "429": {
+            "description": "Too many wrong passwords"
           },
           "4XX": {
             "content": {

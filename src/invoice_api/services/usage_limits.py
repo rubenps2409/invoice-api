@@ -69,7 +69,8 @@ async def check_budget(db: AsyncSession, user_id: int, now: datetime | None = No
 
     The global limit is checked first: when it is hit nobody can extract, whatever
     their own budget. The call that crosses a limit is still served, so the
-    spending can overshoot by one extraction (and by a few under concurrency).
+    spending can overshoot by one extraction. Those under way count for what they can
+    cost at most (see `reserve_cost`).
     """
     now = now or datetime.now(UTC)
     start, end = _day(now)

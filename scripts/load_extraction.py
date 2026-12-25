@@ -77,7 +77,7 @@ async def main(requests: int, delay: float, limit: int) -> None:
         db.add(user)
         await db.commit()
         user_id = user.id
-    headers = {"Authorization": f"Bearer {create_access_token(user_id)}"}
+    headers = {"Authorization": f"Bearer {create_access_token(user_id).value}"}
 
     async def session_per_request():
         async with sessions() as db:

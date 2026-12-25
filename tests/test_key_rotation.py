@@ -17,13 +17,13 @@ def header(token):
 def test_a_token_names_the_key_that_signed_it(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", None)
 
-    assert header(create_access_token(1))["kid"] == key_id(settings.SECRET_KEY)
+    assert header(create_access_token(1).value)["kid"] == key_id(settings.SECRET_KEY)
 
 
 def test_the_signing_key_can_be_separate_from_the_secret_key(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", NEW)
 
-    token = create_access_token(7, 2)
+    token = create_access_token(7, 2).value
 
     assert header(token)["kid"] == key_id(NEW)
     claims = decode_access_token(token)
@@ -33,12 +33,12 @@ def test_the_signing_key_can_be_separate_from_the_secret_key(monkeypatch):
 
 def test_a_token_signed_before_the_rotation_works_until_the_old_key_is_removed(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", OLD)
-    old_token = create_access_token(1)
+    old_token = create_access_token(1).value
 
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", NEW)
     monkeypatch.setattr(settings, "JWT_PREVIOUS_SECRET_KEY", OLD)
     assert decode_access_token(old_token) is not None  # still accepted
-    assert decode_access_token(create_access_token(1)) is not None
+    assert decode_access_token(create_access_token(1).value) is not None
 
     monkeypatch.setattr(settings, "JWT_PREVIOUS_SECRET_KEY", None)
     assert decode_access_token(old_token) is None  # the old key is gone
@@ -46,7 +46,7 @@ def test_a_token_signed_before_the_rotation_works_until_the_old_key_is_removed(m
 
 def test_a_token_that_names_an_unknown_key_is_refused(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", OLD)
-    token = create_access_token(1)
+    token = create_access_token(1).value
 
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", NEW)
 
@@ -56,7 +56,7 @@ def test_a_token_that_names_an_unknown_key_is_refused(monkeypatch):
 def test_a_token_cannot_name_one_key_and_be_signed_with_another(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", NEW)
     monkeypatch.setattr(settings, "JWT_PREVIOUS_SECRET_KEY", OLD)
-    good = create_access_token(1)
+    good = create_access_token(1).value
     claims = jwt.decode(good, NEW, algorithms=["HS256"], options={"verify_aud": False})
 
     forged = jwt.encode(claims, "x" * 40, algorithm="HS256", headers={"kid": key_id(NEW)})
@@ -67,7 +67,7 @@ def test_a_token_cannot_name_one_key_and_be_signed_with_another(monkeypatch):
 def test_tokens_without_a_key_name_still_work_with_the_current_key(monkeypatch):
     monkeypatch.setattr(settings, "JWT_SECRET_KEY", None)
     claims = jwt.decode(
-        create_access_token(3), settings.SECRET_KEY, algorithms=["HS256"],
+        create_access_token(3).value, settings.SECRET_KEY, algorithms=["HS256"],
         options={"verify_aud": False},
     )  # fmt: skip
     legacy = jwt.encode(claims, settings.SECRET_KEY, algorithm="HS256")
@@ -96,7 +96,7 @@ def _signed_by_hand(header_fields, claims):
 @pytest.mark.parametrize("kid", [123, ["a"], {"a": 1}, True])
 def test_a_key_name_that_is_not_a_string_is_refused(kid):
     claims = jwt.decode(
-        create_access_token(3), settings.SECRET_KEY, algorithms=["HS256"],
+        create_access_token(3).value, settings.SECRET_KEY, algorithms=["HS256"],
         options={"verify_aud": False},
     )  # fmt: skip
     claims["exp"] = (

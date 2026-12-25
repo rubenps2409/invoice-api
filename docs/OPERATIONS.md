@@ -49,7 +49,9 @@ Alerts worth having, in this order: `ready` failing for 5 minutes, any `5xx` abo
 - `extraction_not_configured`: `ANTHROPIC_API_KEY` is missing in that environment.
 - `extraction_unavailable`: the budget of the whole service is spent, or too many calls are in
   flight. The logs tell them apart; the budget starts again at 00:00 UTC. Raise
-  `GLOBAL_DAILY_BUDGET_USD` only after looking in `llm_calls` for who spent it.
+  `GLOBAL_DAILY_BUDGET_USD` only after looking in `llm_calls` for who spent it. Rows with the outcome
+  `unfinished` are calls whose result was never written (a restart, a database that did not answer):
+  they count at the most they can have cost. A few after a deploy are normal; many are not.
 
 **Extractions answer 502 or 504** (`extraction_provider_error`, `extraction_timeout`). The model
 API is failing: check its status page and the key's credit. Everything else keeps working and nothing
@@ -67,8 +69,17 @@ the visitor's address, everyone shares one: see `FORWARDED_ALLOW_IPS` in the REA
 `PDF_MAX_CONCURRENT_PARSES` at once, up to `PDF_PARSE_MEMORY_MB` and `PDF_PARSE_TIMEOUT_SECONDS`
 each. On a small machine start with one at a time: it takes 2 or 3 seconds with a tenth of a CPU.
 
-**A user says their webhooks stopped.** Changing or resetting the password switches them off on
-purpose, and so do too many failed deliveries in a row. They enable them again in *Account*.
+**A user is told that they store too much** (`409`, `storage_limit`). The limits are
+`MAX_INVOICES_PER_USER` (the trash counts), `MAX_SUPPLIERS_PER_USER` and `MAX_CATEGORIES_PER_USER`.
+
+**A user has to sign in again in the middle of the day.** A session lasts `SESSION_MAX_AGE_HOURS` (12)
+from the sign-in, however often it is renewed.
+
+**A script stopped with a 401.** API keys expire after 90 days unless they were created with another
+life. The list in *Account* says which one and when.
+
+**A user says their webhooks stopped.** Changing or resetting the password, or signing out everywhere,
+switches them off on purpose, and so do too many failed deliveries in a row. They enable them again in *Account*.
 
 **The database is unreachable** (`database_unavailable`, `ready` fails). The app recovers by itself
 when the database comes back; a restart is not needed.
@@ -117,5 +128,6 @@ A leaked secret is in the git history for good, even after the commit is removed
 ## Data kept, and for how long
 
 Invoice texts and files are never stored. Deleted invoices stay `TRASH_RETENTION_DAYS` (30) in the
-trash; the log of model calls `LLM_CALLS_RETENTION_DAYS` (90); deleting an account removes all its
+trash; the log of model calls `LLM_CALLS_RETENTION_DAYS` (90); the id of a session that was signed out,
+twice the life of a token (an hour); of the API keys that no longer work, the last 100; deleting an account removes all its
 data and leaves only anonymous spending rows.

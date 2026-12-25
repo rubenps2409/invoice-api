@@ -26,7 +26,15 @@ from invoice_api.models import (
 from invoice_api.routers import api_keys, auth, users
 from invoice_api.services import passwords
 from invoice_api.services.email import get_mailer
-from tests.conftest import PASSWORD, add_llm_call, create_user, login_headers, user_id_of
+from invoice_api.services.rate_limit import RateLimitAction
+from tests.conftest import (
+    PASSWORD,
+    add_llm_call,
+    create_user,
+    login_headers,
+    make_client,
+    user_id_of,
+)
 
 EMAIL = "ana@example.com"
 NEW_PASSWORD = "a-brand-new-password-9"
@@ -71,13 +79,17 @@ async def test_login_says_when_the_token_expires(client):
     assert body["expires_in"] == settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
 
 
-@pytest.mark.parametrize("missing", ["iss", "aud", "iat", "ver", "exp", "sub"])
+@pytest.mark.parametrize(
+    "missing", ["iss", "aud", "iat", "ver", "exp", "sub", "sid", "auth_time"]
+)
 async def test_a_token_without_a_required_claim_is_refused(client, missing):
     user = await create_user(client, EMAIL)
     now = datetime.now(UTC)
     claims = {
         "sub": str(user["id"]),
         "ver": 0,
+        "sid": "0" * 32,
+        "auth_time": int(now.timestamp()),
         "iss": TOKEN_ISSUER,
         "aud": TOKEN_AUDIENCE,
         "iat": now,
@@ -93,7 +105,16 @@ async def test_a_token_without_a_required_claim_is_refused(client, missing):
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"iss": "someone-else"}, {"aud": "another-service"}, {"ver": "0"}, {"ver": -1}],
+    [
+        {"iss": "someone-else"},
+        {"aud": "another-service"},
+        {"ver": "0"},
+        {"ver": -1},
+        {"sid": 5},
+        {"sid": "not hexadecimal"},
+        {"auth_time": "0"},
+        {"auth_time": True},
+    ],
 )
 async def test_a_token_with_a_wrong_claim_is_refused(client, overrides):
     user = await create_user(client, EMAIL)
@@ -101,6 +122,8 @@ async def test_a_token_with_a_wrong_claim_is_refused(client, overrides):
     claims = {
         "sub": str(user["id"]),
         "ver": 0,
+        "sid": "0" * 32,
+        "auth_time": int(now.timestamp()),
         "iss": TOKEN_ISSUER,
         "aud": TOKEN_AUDIENCE,
         "iat": now,
@@ -713,9 +736,58 @@ async def test_a_successful_login_does_not_count_against_the_limit(client, db):
     for _ in range(3):
         await login(client)
 
-    assert (
-        await db.scalar(select(func.count()).select_from(RateLimitEvent)) == 1
-    )  # the register
+    failures = select(func.count()).where(
+        RateLimitEvent.action == RateLimitAction.LOGIN_FAILED
+    )
+    assert await db.scalar(failures) == 0
+
+
+async def test_sign_ins_are_limited_per_address_even_with_the_right_password(
+    client, monkeypatch
+):
+    """Each one costs a password hash: an account of one's own is no free way to ask."""
+    monkeypatch.setattr(settings, "LOGIN_MAX_PER_IP", 2)
+    await create_user(client, EMAIL)
+
+    statuses = [(await login(client)).status_code for _ in range(3)]
+    async with make_client(("203.0.113.9", 5000)) as other:
+        elsewhere = await login(other)
+
+    assert statuses == [200, 200, 429]
+    assert elsewhere.status_code == 200
+
+
+async def test_a_mailbox_gets_a_few_reset_emails_whoever_asks(client, mailer, monkeypatch):
+    monkeypatch.setattr(settings, "EMAIL_MAX_PER_ADDRESS", 2)
+    await create_user(client, EMAIL)
+    mailer.sent.clear()
+
+    answers = []
+    for i in range(4):
+        async with make_client((f"203.0.113.{i}", 5000)) as other:
+            answers.append(await forgot(other, EMAIL.upper()))
+
+    assert len(mailer.sent) == 2
+    # Whoever asks is told the same, and the last link that was sent still works.
+    assert {(a.status_code, a.text) for a in answers} == {(202, answers[0].text)}
+    assert (await reset(client, mailer.last_secret())).status_code == 204
+
+
+async def test_registering_and_deleting_in_a_loop_does_not_flood_a_mailbox(
+    client, mailer, monkeypatch
+):
+    monkeypatch.setattr(settings, "EMAIL_MAX_PER_ADDRESS", 2)
+    monkeypatch.setattr(settings, "REGISTER_MAX_PER_IP", 100)
+
+    for _ in range(4):
+        await create_user(client, EMAIL)
+        headers = await login_headers(client, EMAIL)
+        gone = await client.request(
+            "DELETE", "/api/users/me", json={"password": PASSWORD}, headers=headers
+        )
+        assert gone.status_code == 204
+
+    assert len(mailer.sent) == 2
 
 
 # --- getting an account back ---------------------------------------------------------------
@@ -793,7 +865,9 @@ async def test_nothing_is_added_for_a_session_that_has_just_ended(client, db, mo
 
     monkeypatch.setattr(api_keys, "lock_account", ended_meanwhile)
 
-    response = await client.post("/api/api-keys", json={"name": "k"}, headers=headers)
+    response = await client.post(
+        "/api/api-keys", json={"password": PASSWORD, "name": "k"}, headers=headers
+    )
 
     assert response.status_code == 401
     assert await db.scalar(select(func.count()).select_from(ApiKey)) == 0

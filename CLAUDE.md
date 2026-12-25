@@ -50,7 +50,13 @@ The project uses a `src` layout:
     event loop. Alembic stays synchronous.
 -   `src/invoice_api/services/concurrency.py`: cap on model calls in flight per
     process (`LLM_MAX_CONCURRENT_CALLS`); past it extraction answers 503. `Slots` is the
-    share per user of slow work (PDFs, webhooks, downloads, the same extraction twice).
+    share per user of slow work (model calls, PDFs, webhooks, downloads, the same extraction twice).
+-   Sessions: a token carries its session (`sid`, `auth_time`; `SessionInfo` in `security.py`).
+    `services/sessions.py` ends one (table `ended_sessions`), raising `User.token_version` ends all.
+    Whoever renews a token passes `claims.session` to `token_for`, or the session would never end.
+-   Whatever outlives a session (an API key, a webhook) asks for the password
+    (`check_current_password`). `quotas.py` limits the rows per user: call it before adding a kind of row
+    that a user can create without end.
 -   No slow step (model, PDF, upload, webhook, DNS, password hash) may hold a database
     connection: `rollback()` or `commit()` before it (`tests/test_connections.py`).
     `DbSession` has `scope="function"`, so it closes before the answer and the background
@@ -238,8 +244,9 @@ run.
     or isolation tests to make a test pass.
 -   Extraction spending is capped per user and for the whole service in
     USD per UTC day (`USER_DAILY_BUDGET_USD`, `GLOBAL_DAILY_BUDGET_USD`),
-    summed from `llm_calls`, which also holds failed attempts. It is checked
-    in `routers/extraction.py` before the model is called: 429 for the
+    summed from `llm_calls`, which also holds failed attempts. `reserve_cost`
+    (`services/llm_usage.py`) checks it and sets the highest cost aside (`unfinished`) before the
+    model is called, and `record_attempts` replaces that with the result: 429 for the
     user's own limit, 503 (saying nothing about budgets) for the global
     one, both with `Retry-After`. The extraction that crosses a limit is
     still served. `GET /api/usage` shows the user's own figures only.

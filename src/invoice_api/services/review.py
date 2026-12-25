@@ -38,6 +38,8 @@ class ReviewReason(StrEnum):
     # Another live invoice of the same supplier has the same total a few days apart.
     # Added when the invoice is stored (it needs the database), not by review_reasons().
     POSSIBLE_DUPLICATE = "possible_duplicate"
+    # The supplier had no tax id and got the one of this invoice. Same as above.
+    TAX_ID_LEARNED = "tax_id_learned"
 
 
 _SYMBOL_CURRENCIES = {

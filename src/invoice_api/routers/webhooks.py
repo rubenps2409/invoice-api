@@ -10,6 +10,7 @@ from invoice_api.dependencies import DbSession, IdPath, SessionUser, lock_accoun
 from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later
 from invoice_api.models import AuditEventType, Webhook
 from invoice_api.ownership import get_owned
+from invoice_api.routers.auth import check_current_password
 from invoice_api.schemas.webhook import WebhookCreate, WebhookCreated, WebhookRead, WebhookTest
 from invoice_api.services import audit, webhooks
 from invoice_api.services.concurrency import TooManyInFlight
@@ -36,7 +37,11 @@ def _host_of(url: str) -> str:
     status_code=status.HTTP_201_CREATED,
     responses={
         409: {"description": "The user already has the maximum number of webhooks"},
-        422: {"description": "The address is not acceptable (not https, or not public)"},
+        422: {
+            "description": "The address is not acceptable (not https, or not public), or the "
+            "password is wrong"
+        },
+        429: {"description": "Too many wrong passwords"},
     },
 )
 async def create_webhook(
@@ -44,10 +49,12 @@ async def create_webhook(
 ):
     """Register an address to be called (POST, JSON) when an invoice is created, updated or
     deleted. Each call is signed: `X-Webhook-Signature: t=<unix time>,v1=<hex>`, where the
-    hex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once."""
+    hex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once. It is a
+    lasting copy of the invoices, so it needs the password."""
     user_id, token_version = user.id, user.token_version
-    # The host may take seconds to be found: do not hold a database connection meanwhile.
-    await db.rollback()
+    await check_current_password(db, user, data.password)
+    # The host may take seconds to be found. No database connection is held meanwhile: checking
+    # the password ended with a commit.
     try:
         await webhooks.validate_url(sender, data.url)
     except UnsafeUrl as exc:

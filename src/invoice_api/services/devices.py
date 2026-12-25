@@ -41,6 +41,14 @@ def fingerprint(user_id: int, ip: str) -> str:
     return hmac.new(settings.SECRET_KEY.encode(), material, hashlib.sha256).hexdigest()
 
 
+async def forget_all(db: AsyncSession, user_id: int) -> None:
+    """After a password reset no place is known: the next sign-in, wherever it is from, is
+    news. The mark left behind tells this from an account that nobody has used yet."""
+    await db.execute(delete(LoginDevice).where(LoginDevice.user_id == user_id))
+    db.add(LoginDevice(user_id=user_id, fingerprint=fingerprint(user_id, "none")))
+    await db.flush()
+
+
 async def register_sign_in(db: AsyncSession, user_id: int, ip: str) -> bool:
     """Record the sign-in. True when it is from a place this user had not signed in from
     before, and the user had signed in somewhere else already (the first sign-in is not

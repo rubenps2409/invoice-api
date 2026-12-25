@@ -16,6 +16,7 @@ def test_every_outcome_fits_the_column_and_is_stored_as_plain_text():
         "invalid_output",
         "timeout",
         "api_error",
+        "unfinished",
     }
 
 

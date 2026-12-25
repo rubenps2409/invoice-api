@@ -11,12 +11,13 @@ from invoice_api.constants import API_KEY_PREFIX, POSTGRES_INT_MAX
 from invoice_api.database import get_db
 from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauthorized
 from invoice_api.models import ApiKeyScope, User
-from invoice_api.security import decode_access_token
+from invoice_api.security import TokenClaims, decode_access_token
 from invoice_api.services.api_keys import authenticate as authenticate_key
 from invoice_api.services.concurrency import Slots, TooManyInFlight
 from invoice_api.services.devices import client_place
 from invoice_api.services.rate_limit import RateLimitExceeded
 from invoice_api.services.request_limiter import limiter
+from invoice_api.services.sessions import was_ended
 from invoice_api.services.webhooks import Notifier, Sender, get_sender
 
 _MAX_PAGE_SIZE = 100
@@ -68,7 +69,7 @@ def _hit_user_limit(user: User, *, by_key: bool = False) -> None:
 async def get_current_user(token: AccessToken, db: DbSession, request: Request) -> User:
     """The user behind a session token or a personal API key (data endpoints)."""
     if not token.startswith(API_KEY_PREFIX):
-        return await _session_user(token, db)
+        return await _session_user(_claims(token), db)
     found = await authenticate_key(db, token)
     if found is None:
         raise unauthorized(_BAD_CREDENTIALS)
@@ -82,16 +83,36 @@ async def get_current_user(token: AccessToken, db: DbSession, request: Request) 
     return user
 
 
-async def get_session_user(token: AccessToken, db: DbSession) -> User:
-    """Only a session token: for the account and the keys, never a personal API key."""
-    return await _session_user(token, db)
-
-
-async def _session_user(token: str, db: AsyncSession) -> User:
+def _claims(token: str) -> TokenClaims:
     claims = decode_access_token(token)
-    user = await db.get(User, claims.user_id) if claims is not None else None
-    # A version that is not the account's current one means the token was revoked.
-    if user is None or claims is None or claims.version != user.token_version:
+    if claims is None:
+        raise unauthorized(_BAD_CREDENTIALS)
+    return claims
+
+
+async def get_session_claims(token: AccessToken) -> TokenClaims:
+    """Only a session token: for the account and the keys, never a personal API key."""
+    return _claims(token)
+
+
+SessionClaims = Annotated[TokenClaims, Depends(get_session_claims)]
+
+
+async def get_session_user(claims: SessionClaims, db: DbSession) -> User:
+    return await _session_user(claims, db)
+
+
+async def _session_user(claims: TokenClaims, db: AsyncSession) -> User:
+    # A version that is not the account's current one means that every session was ended;
+    # `was_ended`, that this one was.
+    user = await db.scalar(
+        select(User).where(
+            User.id == claims.user_id,
+            User.token_version == claims.version,
+            ~was_ended(claims.session),
+        )
+    )
+    if user is None:
         raise unauthorized(_BAD_CREDENTIALS)
     _hit_user_limit(user)
     return user

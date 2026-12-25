@@ -72,6 +72,8 @@ async def enable(client, headers, offset=0):
         headers=headers,
     )
     assert response.status_code == 200, response.text
+    # The other sessions ended, and so did the old token of this one: go on with the new.
+    headers["Authorization"] = f"Bearer {response.json()['access_token']}"
     return secret, response.json()["recovery_codes"], step
 
 
@@ -300,7 +302,9 @@ async def test_everything_needs_a_session_and_an_api_key_is_not_one(client, acco
     _, headers = account
     key = (
         await client.post(
-            "/api/api-keys", json={"name": "k", "scope": "full"}, headers=headers
+            "/api/api-keys",
+            json={"password": PASSWORD, "name": "k", "scope": "full"},
+            headers=headers,
         )
     ).json()["key"]
 

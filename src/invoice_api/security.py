@@ -1,5 +1,8 @@
 import asyncio
 import hashlib
+import math
+import re
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -34,10 +37,33 @@ async def verify_password_async(plain_password: str, hashed_password: str) -> bo
     return await asyncio.to_thread(verify_password, plain_password, hashed_password)
 
 
+_SESSION_ID = re.compile(r"[0-9a-f]{32}")
+
+
+@dataclass(frozen=True)
+class SessionInfo:
+    """What a session keeps while its tokens are renewed: which one it is, so that it can be
+    ended alone, and when it was opened (Unix time), so that it cannot be renewed forever."""
+
+    id: str
+    opened_at: int
+
+    @classmethod
+    def new(cls) -> "SessionInfo":
+        return cls(uuid.uuid4().hex, int(datetime.now(UTC).timestamp()))
+
+
 @dataclass(frozen=True)
 class TokenClaims:
     user_id: int
     version: int
+    session: SessionInfo
+
+
+@dataclass(frozen=True)
+class AccessToken:
+    value: str
+    expires_in: int  # seconds
 
 
 def key_id(key: str) -> str:
@@ -59,18 +85,36 @@ def _verification_keys(token_key_id: str | None) -> list[str]:
     return [key for key in keys if key and key_id(key) == token_key_id]
 
 
-def create_access_token(user_id: int, version: int = 0) -> str:
+def create_access_token(
+    user_id: int, version: int = 0, session: SessionInfo | None = None
+) -> AccessToken:
+    """A token of this session, or of a new one. It never outlives the longest a session may
+    last, so renewing it cannot stretch the session."""
+    session = session or SessionInfo.new()
     now = datetime.now(UTC)
+    longest = datetime.fromtimestamp(session.opened_at, UTC) + timedelta(
+        hours=settings.SESSION_MAX_AGE_HOURS
+    )
+    expires = min(now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES), longest)
     payload = {
         "sub": str(user_id),
         "ver": version,
+        "sid": session.id,
+        "auth_time": session.opened_at,
         "iss": TOKEN_ISSUER,
         "aud": TOKEN_AUDIENCE,
         "iat": now,
-        "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
+        "exp": expires,
     }
     key = _signing_key()
-    return jwt.encode(payload, key, algorithm=settings.ALGORITHM, headers={"kid": key_id(key)})
+    return AccessToken(
+        jwt.encode(payload, key, algorithm=settings.ALGORITHM, headers={"kid": key_id(key)}),
+        expires_in=max(math.ceil((expires - now).total_seconds()), 0),
+    )
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def decode_access_token(token: str) -> TokenClaims | None:
@@ -87,16 +131,20 @@ def decode_access_token(token: str) -> TokenClaims | None:
             algorithms=[settings.ALGORITHM],
             audience=TOKEN_AUDIENCE,
             issuer=TOKEN_ISSUER,
-            options={"require": ["exp", "sub", "iat", "iss", "aud", "ver"]},
+            options={
+                "require": ["exp", "sub", "iat", "iss", "aud", "ver", "sid", "auth_time"]
+            },
         )
         user_id = int(payload["sub"])
-        version = payload["ver"]
+        version, session_id, opened_at = payload["ver"], payload["sid"], payload["auth_time"]
     except (InvalidTokenError, ValueError):
         return None
 
     # A validly signed token must still carry an id the database can look up.
     if not 1 <= user_id <= POSTGRES_INT_MAX:
         return None
-    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+    if not _is_count(version) or not _is_count(opened_at):
         return None
-    return TokenClaims(user_id, version)
+    if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
+        return None
+    return TokenClaims(user_id, version, SessionInfo(session_id, opened_at))

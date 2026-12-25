@@ -6,6 +6,7 @@ from invoice_api.dependencies import AfterId, CurrentUserId, DbSession, IdPath, 
 from invoice_api.errors import ErrorCode, Problem
 from invoice_api.models import Category
 from invoice_api.ownership import get_owned, list_owned
+from invoice_api.quotas import ensure_room_for_category
 from invoice_api.schemas.category import CategoryCreate, CategoryRead, CategoryUpdate
 
 router = APIRouter(prefix="/categories", tags=["categories"])
@@ -17,6 +18,7 @@ _IN_USE = Problem(ErrorCode.IN_USE, "Category is used by invoices and cannot be 
 
 @router.post("", response_model=CategoryRead, status_code=status.HTTP_201_CREATED)
 async def create_category(data: CategoryCreate, db: DbSession, user_id: CurrentUserId):
+    await ensure_room_for_category(db, user_id)
     category = Category(**data.model_dump(), user_id=user_id)
     db.add(category)
     await commit_or_conflict(db, unique=_DUPLICATE)

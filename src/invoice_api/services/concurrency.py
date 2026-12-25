@@ -66,6 +66,11 @@ def _limit() -> InFlightLimit:
     return InFlightLimit(settings.LLM_MAX_CONCURRENT_CALLS)
 
 
+@lru_cache
+def model_calls_per_user() -> Slots:
+    return Slots(settings.LLM_MAX_CONCURRENT_CALLS_PER_USER)
+
+
 async def get_in_flight_limit() -> InFlightLimit:
     """FastAPI dependency; tests replace it with a small limit."""
     return _limit()

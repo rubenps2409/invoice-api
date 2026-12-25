@@ -3,8 +3,10 @@
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from invoice_api.constants import LIST_MAX_ROWS
 from invoice_api.models import Invoice, InvoiceChange, InvoiceCorrection, InvoiceStatus
 from invoice_api.models.invoice import STATUS_TRANSITIONS
 from invoice_api.schemas.invoice import check_amounts, check_due_date
@@ -102,6 +104,20 @@ def confirm(db: AsyncSession, invoice: Invoice) -> None:
             invoice_id=invoice.id, field="needs_review", old_value="True", new_value="False"
         )
     )
+
+
+async def forget_old_changes(db: AsyncSession, invoice: Invoice) -> None:
+    """Keep what the history shows, the newest changes of an invoice: editing one in a loop
+    must not fill the table. Called before adding new ones, in the same transaction."""
+    for model in (InvoiceChange, InvoiceCorrection):
+        same_invoice = model.invoice_id == invoice.id
+        oldest = (
+            select(model.id)
+            .where(same_invoice)
+            .order_by(model.id.desc())
+            .offset(LIST_MAX_ROWS)
+        )
+        await db.execute(delete(model).where(same_invoice, model.id.in_(oldest)))
 
 
 def _history_text(value: object) -> str | None:

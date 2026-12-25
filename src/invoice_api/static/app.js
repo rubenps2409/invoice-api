@@ -145,6 +145,13 @@ function signOut(message) {
   showAuth(message);
 }
 
+// The server ends this session too. Nobody waits for it: with no connection the page must still
+// sign out, and the token expires by itself.
+function onSignOut() {
+  request("POST", "/auth/sign-out").catch(() => {});
+  signOut(text.auth.signedOut);
+}
+
 const ctx = {
   go,
   refreshUsage,
@@ -240,7 +247,7 @@ function shell() {
           "?",
         ),
         h("span", { class: "who-email" }, user.email),
-        h("button", { class: "btn ghost small", type: "button", onclick: () => signOut(text.auth.signedOut) }, text.shell.signOut),
+        h("button", { class: "btn ghost small", type: "button", onclick: onSignOut }, text.shell.signOut),
       ),
     ),
     unverified

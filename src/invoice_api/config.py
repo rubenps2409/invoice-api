@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     # downgrade the signature to something that checks nothing.
     ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    # A session is renewed while it is used, but after this long the password is asked again:
+    # a stolen token cannot be renewed forever.
+    SESSION_MAX_AGE_HOURS: int = Field(12, ge=1)
 
     @field_validator("DATABASE_URL")
     @classmethod
@@ -139,6 +142,8 @@ class Settings(BaseSettings):
     LLM_MAX_OUTPUT_TOKENS: int = 1024
     # Model calls in flight at once, per process. Past it, extraction answers 503.
     LLM_MAX_CONCURRENT_CALLS: int = Field(20, ge=1)
+    # And of one user, so that two or three cannot take every slot. Past it, 429.
+    LLM_MAX_CONCURRENT_CALLS_PER_USER: int = Field(3, ge=1)
     MAX_INVOICE_TEXT_CHARS: int = 20_000
     # Largest request body the server reads, checked before the JSON is parsed. 20 000
     # characters are at most 120 000 bytes once escaped, so this leaves room.
@@ -199,6 +204,12 @@ class Settings(BaseSettings):
     # a PDF, a webhook) should have one open, and this is what happens if one does.
     DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = Field(30_000, ge=0)
 
+    # What one user can store. Far above real use: they keep one account from filling the
+    # database of everybody. Invoices in the trash count too.
+    MAX_INVOICES_PER_USER: int = Field(20_000, ge=1)
+    MAX_SUPPLIERS_PER_USER: int = Field(2_000, ge=1)
+    MAX_CATEGORIES_PER_USER: int = Field(200, ge=1)
+
     # The model-call log is kept this long: the budgets only need today.
     LLM_CALLS_RETENTION_DAYS: int = Field(90, ge=1)
     # A deleted invoice can be restored for this long, then it is gone for good.
@@ -206,9 +217,14 @@ class Settings(BaseSettings):
 
     LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL: int = 5
     LOGIN_MAX_FAILURES_PER_IP: int = 20
+    # Sign-ins of any kind, right or wrong: each one costs a deliberately slow hash.
+    LOGIN_MAX_PER_IP: int = Field(100, ge=1)
     LOGIN_WINDOW_MINUTES: int = Field(15, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     # Password-reset and verification emails: per IP, and per account for the resend.
     EMAIL_MAX_PER_IP: int = 5
+    # Per mailbox and kind of email, whoever asks: past it nothing is sent, and the answer
+    # does not say so.
+    EMAIL_MAX_PER_ADDRESS: int = Field(5, ge=1)
     EMAIL_WINDOW_MINUTES: int = Field(60, ge=1, le=RATE_LIMIT_MAX_WINDOW_MINUTES)
     # Wrong current passwords when changing a password or deleting an account, per user.
     PASSWORD_CHECK_MAX_FAILURES: int = 5

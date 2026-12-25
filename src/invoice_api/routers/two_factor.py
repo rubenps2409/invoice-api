@@ -3,15 +3,16 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from invoice_api.dependencies import DbSession, SessionUser, lock_account
+from invoice_api.dependencies import DbSession, SessionClaims, SessionUser, lock_account
 from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import AuditEventType, User
-from invoice_api.routers.auth import WRONG_CODE, check_current_password
+from invoice_api.routers.auth import WRONG_CODE, check_current_password, token_for
 from invoice_api.schemas.two_factor import (
     RecoveryCodes,
     RecoveryCodesRequest,
     TwoFactorDisable,
     TwoFactorEnable,
+    TwoFactorEnabled,
     TwoFactorSetup,
     TwoFactorStatus,
 )
@@ -68,25 +69,31 @@ async def setup(user: SessionUser, db: DbSession):
 
 @router.post(
     "/enable",
-    response_model=RecoveryCodes,
+    response_model=TwoFactorEnabled,
     responses={
         409: {"description": "Already enabled"},
         422: {"description": "No setup in progress, or the password or code is wrong"},
     },
 )
-async def enable(data: TwoFactorEnable, user: SessionUser, db: DbSession):
+async def enable(
+    data: TwoFactorEnable, user: SessionUser, claims: SessionClaims, db: DbSession
+):
     """Confirm the app works by sending a code from it. Returns the recovery codes, once.
-    Needs the password, so a stolen session alone cannot lock the owner out."""
+    Needs the password, so a stolen session alone cannot lock the owner out. Every other
+    session ends, as they were opened without a code; the answer carries a token for this
+    one."""
     user_id = user.id
     await check_current_password(db, user, data.password)
     await _lock_for_setup(db, user)
     if user.totp_salt is None or not await two_factor.verify_totp(db, user, data.code):
         raise ApiError(_UNPROCESSABLE, WRONG_CODE)
     user.totp_enabled_at = datetime.now(UTC)
+    user.token_version += 1
     codes = await two_factor.issue_recovery_codes(db, user_id)
     await audit.record(db, user_id, AuditEventType.TWO_FACTOR_ENABLED)
     await db.commit()
-    return RecoveryCodes(recovery_codes=codes)
+    token = token_for(user_id, user.token_version, claims.session)
+    return TwoFactorEnabled(recovery_codes=codes, **token.model_dump())
 
 
 @router.post(

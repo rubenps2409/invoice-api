@@ -2,6 +2,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import CurrentPassword
 
 # An app code has six digits, a recovery code ten hex characters and a dash.
@@ -45,3 +46,7 @@ class RecoveryCodes(BaseModel):
     """Shown once. Each works one time."""
 
     recovery_codes: list[str]
+
+
+class TwoFactorEnabled(RecoveryCodes, Token):
+    """The other sessions ended: this one goes on with the token of the answer."""

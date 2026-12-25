@@ -1,14 +1,21 @@
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
 from invoice_api.models import LlmCall, User
 from invoice_api.models.llm_call import LLM_CALL_COST_SCALE, LLM_CALL_DETAIL_MAX_LENGTH
-from invoice_api.services.extraction import Attempt
+from invoice_api.services.extraction import (
+    MAX_OUTPUT_ATTEMPTS,
+    Attempt,
+    AttemptOutcome,
+    most_input_tokens,
+)
+from invoice_api.services.usage_limits import check_budget
 
 _PER_MILLION = Decimal(1_000_000)
 _COST_STEP = Decimal(1).scaleb(-LLM_CALL_COST_SCALE)  # smallest step of the column
@@ -46,6 +53,55 @@ def estimate_cost_usd(
     return cost.quantize(_COST_STEP, rounding=ROUND_HALF_UP)
 
 
+@dataclass(frozen=True)
+class Reservation:
+    """Money set aside for an extraction that is about to call the model."""
+
+    call_id: int
+    # What one try can cost at most. A call that times out may be charged all the same, and
+    # nobody says how much, so this is what it counts for.
+    cost_per_try_usd: Decimal
+
+
+async def reserve_cost(
+    db: AsyncSession,
+    user_id: int,
+    *,
+    model: str,
+    chars: int = 0,
+    pages: int = 0,
+    purpose: str = _PURPOSE_INVOICE_EXTRACTION,
+) -> Reservation:
+    """Check the budgets and set the cost aside, as one step, and COMMIT.
+
+    Extractions at the same time see each other's reservation, so together they cannot go far
+    over a budget. If the process dies, or the database is unreachable when the model
+    answers, the reservation stays and the money still counts.
+    Raises UsageLimitExceeded, reserving nothing, if a budget is spent."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("budget", 0))))
+    await check_budget(db, user_id)
+    input_price, output_price = _prices_of(model)
+    per_try = estimate_cost_usd(
+        most_input_tokens(chars=chars, pages=pages),
+        settings.LLM_MAX_OUTPUT_TOKENS,
+        input_price_per_mtok=input_price,
+        output_price_per_mtok=output_price,
+    )
+    call = LlmCall(
+        user_id=user_id,
+        purpose=purpose,
+        model=model,
+        outcome=AttemptOutcome.UNFINISHED,
+        input_tokens=0,
+        output_tokens=0,
+        cost_usd=per_try * MAX_OUTPUT_ATTEMPTS,
+        latency_ms=0,
+    )
+    db.add(call)
+    await db.commit()
+    return Reservation(call.id, per_try)
+
+
 async def record_attempts(
     db: AsyncSession,
     user_id: int,
@@ -53,8 +109,9 @@ async def record_attempts(
     *,
     model: str,
     purpose: str = _PURPOSE_INVOICE_EXTRACTION,
+    reservation: Reservation | None = None,
 ) -> list[LlmCall]:
-    """Store one row per attempt and COMMIT.
+    """Store one row per attempt, in place of the reservation, and COMMIT.
 
     The commit is deliberate: the tokens were spent whether or not the rest of
     the request succeeds, so this log must survive a later rollback or error.
@@ -68,6 +125,15 @@ async def record_attempts(
     for attempt in attempts:
         used_model = attempt.model or model
         input_price, output_price = _prices_of(used_model)
+        cost = estimate_cost_usd(
+            attempt.input_tokens,
+            attempt.output_tokens,
+            input_price_per_mtok=input_price,
+            output_price_per_mtok=output_price,
+        )
+        if attempt.outcome == AttemptOutcome.TIMEOUT and reservation is not None:
+            # The SDK tried this many times before giving up.
+            cost = reservation.cost_per_try_usd * (settings.LLM_MAX_RETRIES + 1)
         calls.append(
             LlmCall(
                 user_id=owner_id,
@@ -76,17 +142,14 @@ async def record_attempts(
                 outcome=attempt.outcome,
                 input_tokens=attempt.input_tokens,
                 output_tokens=attempt.output_tokens,
-                cost_usd=estimate_cost_usd(
-                    attempt.input_tokens,
-                    attempt.output_tokens,
-                    input_price_per_mtok=input_price,
-                    output_price_per_mtok=output_price,
-                ),
+                cost_usd=cost,
                 latency_ms=attempt.latency_ms,
                 detail=attempt.detail[:LLM_CALL_DETAIL_MAX_LENGTH] if attempt.detail else None,
             )
         )
     db.add_all(calls)
+    if reservation is not None:
+        await db.execute(delete(LlmCall).where(LlmCall.id == reservation.call_id))
     # Old rows are of no use (the budgets look at today only) and are personal data.
     cutoff = datetime.now(UTC) - timedelta(days=settings.LLM_CALLS_RETENTION_DAYS)
     await db.execute(delete(LlmCall).where(LlmCall.created_at < cutoff))

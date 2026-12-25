@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from invoice_api.models.webhook import WEBHOOK_URL_MAX_LENGTH
+from invoice_api.schemas.user import CurrentPassword
 
 Event = Literal["invoice.created", "invoice.updated", "invoice.deleted"]
 
@@ -15,6 +16,7 @@ def _unique(events: list[str]) -> list[str]:
 class WebhookCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    password: CurrentPassword
     url: Annotated[str, Field(min_length=8, max_length=WEBHOOK_URL_MAX_LENGTH)]
     events: Annotated[list[Event], Field(min_length=1), AfterValidator(_unique)]
 

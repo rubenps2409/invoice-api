@@ -110,13 +110,14 @@ async def _learn_tax_id(db: AsyncSession, supplier: Supplier, tax_id: str) -> Su
 
 async def _get_or_create_supplier(
     db: AsyncSession, user_id: int, name: str, tax_id: str | None
-) -> Supplier:
+) -> tuple[Supplier, bool]:
+    """The supplier, and whether this invoice gave a tax id to one that had none."""
     supplier = await _find_supplier(db, user_id, name, tax_id)
     if supplier is None:
-        return await _create_supplier(db, user_id, name, tax_id)
+        return await _create_supplier(db, user_id, name, tax_id), False
     if tax_id is not None and supplier.tax_id is None:
-        return await _learn_tax_id(db, supplier, tax_id)
-    return supplier
+        return await _learn_tax_id(db, supplier, tax_id), True
+    return supplier, False
 
 
 async def _find_category_id(db: AsyncSession, user_id: int, name: str | None) -> int | None:
@@ -139,10 +140,13 @@ async def create_invoice_from_extraction(
 
     Raises DuplicateInvoiceError if the number already exists for the supplier.
     """
-    supplier = await _get_or_create_supplier(
+    supplier, learned_tax_id = await _get_or_create_supplier(
         db, user_id, extracted.supplier_name, extracted.supplier_tax_id
     )
     reasons = list(review_reasons)
+    if learned_tax_id:
+        # From now on that tax id decides whose invoice it is: somebody should look at it.
+        reasons.append(ReviewReason.TAX_ID_LEARNED.value)
     if await find_similar(
         db,
         user_id,

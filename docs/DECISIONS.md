@@ -26,6 +26,22 @@ hashed, so a blocked attacker also cannot burn CPU on Argon2.
 Stateless tokens cannot be revoked. A `ver` claim compared with `users.token_version` gives
 logout-everywhere and password-change revocation for one integer column and one comparison.
 
+**And why a session id too?**
+The version ends every session or none. Signing out of one device must end that one, also for
+whoever copied its token, without closing the others. The token carries a session id and the time
+of the sign-in; renewing it keeps both. Signing out writes the id in `ended_sessions` until its
+tokens have expired, so the table stays small: it holds the sessions that were ended by hand in the
+last hour, not every open one. The check is part of the query that already reads the user. The time
+of the sign-in puts an end to the renewals: 12 hours, or a stolen token could live for ever.
+
+**Why is the cost of an extraction written before calling the model?**
+Counting it afterwards leaves three holes: extractions that start together all see the budget as it
+was, a process that dies (or a database that does not answer) loses the record of money already
+spent, and a call that times out may be charged without saying how much. So the most it can cost is
+set aside first, in a transaction that lets one through at a time, and the real figures replace it.
+What stays without an answer (`unfinished`) counts at that highest cost: a wrong guess stops
+extractions a little early, never late.
+
 **Why is the database connection released during the model call?**
 A model call takes seconds. Holding a pooled connection that long caps concurrency at the pool
 size. The endpoint rolls back before the call and takes a connection again to save. A semaphore
@@ -159,6 +175,12 @@ The rule is simpler to keep than to remember: no slow step holds a connection, a
 Whoever changes it may be putting somebody else out, and a webhook is a copy of every invoice sent to
 an address. Switching it on again takes the owner one click; finding out that it was never theirs
 could take months.
+
+**Why ask for the password to create an API key or a webhook?**
+Both outlive the session. Without it, a few minutes with somebody's open browser were enough to keep
+a copy of every invoice from then on. It is a breaking change of the API, accepted because creating
+one is rare and done by a person. Keys also expire in 90 days unless asked otherwise: a forgotten key
+should stop by itself.
 
 **What was deliberately not done?**
 Per-line tax rates (a modelling decision: how to store, show and total several rates, and it

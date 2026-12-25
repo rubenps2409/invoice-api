@@ -6,7 +6,7 @@ import { webhooksSection } from "./webhooks.js";
 import { alertBox, confirmButton, field, fillWith, infoBox, loading, named, show } from "./ui.js";
 
 // The second factor: turn it on with an authenticator app, keep the recovery codes, turn it off.
-function twoFactor() {
+function twoFactor(ctx) {
   const body = h("div", null, loading());
   const error = alertBox();
   const info = infoBox();
@@ -63,6 +63,7 @@ function twoFactor() {
           show(error, "");
           try {
             const done = await request("POST", "/auth/2fa/enable", { json: { password: password.value, code: code.value.trim() } });
+            ctx.tokenRenewed(done); // the other sessions ended, and so did the old token of this one
             clear(body).append(h("p", { class: "info" }, text.security.enabled), codesView(done.recovery_codes));
           } catch (failure) {
             show(error, failure?.status === 422 ? text.security.wrongPasswordOrCode : explain(failure));
@@ -138,6 +139,13 @@ function twoFactor() {
   );
 }
 
+function keyState(key) {
+  if (key.revoked_at) return text.security.revokedOn(dateTime(key.revoked_at));
+  if (key.expires_at && new Date(key.expires_at) <= new Date()) return text.security.expiredOn(dateTime(key.expires_at));
+  const used = key.last_used_at ? text.security.lastUsed(dateTime(key.last_used_at)) : text.security.neverUsed;
+  return key.expires_at ? `${used} · ${text.security.expiresOn(dateTime(key.expires_at))}` : used;
+}
+
 // Keys for scripts: shown once, read-only or full, revocable.
 function apiKeys() {
   const list = h("div");
@@ -150,6 +158,13 @@ function apiKeys() {
     h("option", { value: "read" }, text.security.scopeRead),
     h("option", { value: "full" }, text.security.scopeFull),
   );
+  const life = h(
+    "select",
+    { id: "key-life" },
+    Object.entries(text.security.keyLives).map(([days, label]) => h("option", { value: days }, label)),
+  );
+  life.value = "90";
+  const password = h("input", { id: "key-password", type: "password", autocomplete: "current-password", required: true, maxLength: 128 });
 
   async function refresh() {
     try {
@@ -173,11 +188,7 @@ function apiKeys() {
               " · ",
               named(text.security.scopes, key.scope),
               " · ",
-              key.revoked_at
-                ? text.security.revokedOn(dateTime(key.revoked_at))
-                : key.last_used_at
-                  ? text.security.lastUsed(dateTime(key.last_used_at))
-                  : text.security.neverUsed,
+              keyState(key),
               " ",
               key.revoked_at
                 ? null
@@ -209,8 +220,16 @@ function apiKeys() {
     event.preventDefault();
     show(error, "");
     try {
-      const key = await request("POST", "/api-keys", { json: { name: name.value.trim(), scope: scope.value } });
+      const key = await request("POST", "/api-keys", {
+        json: {
+          password: password.value,
+          name: name.value.trim(),
+          scope: scope.value,
+          expires_in_days: life.value === "never" ? null : Number(life.value),
+        },
+      });
       name.value = "";
+      password.value = "";
       clear(created).append(
         h("p", { class: "info" }, text.security.keyShownOnce),
         h("p", { class: "mono secret" }, key.key),
@@ -232,6 +251,8 @@ function apiKeys() {
       { onsubmit: onCreate },
       field(text.security.keyName, name),
       field(text.security.keyScope, scope),
+      field(text.security.keyLife, life),
+      field(text.account.currentPassword, password),
       h("button", { class: "btn primary", type: "submit" }, text.security.createKey),
     ),
     created,
@@ -266,6 +287,6 @@ function activity() {
   );
 }
 
-export function securitySections() {
-  return [twoFactor(), apiKeys(), webhooksSection(), activity()];
+export function securitySections(ctx) {
+  return [twoFactor(ctx), apiKeys(), webhooksSection(), activity()];
 }

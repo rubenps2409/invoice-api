@@ -11,6 +11,7 @@ from invoice_api.services.concurrency import (
     get_in_flight_limit,
 )
 from invoice_api.services.extraction import ExtractionTimeout, get_extractor
+from invoice_api.services.idempotency import single_flight
 from tests.test_extract_endpoint import TEXT, URL, FakeExtractor, llm_calls, succeed
 
 # --- the limit itself -------------------------------------------------------------
@@ -66,6 +67,16 @@ class GatedExtractor(FakeExtractor):
         self.entered.set()
         await self.gate.wait()
         return await super().extract(text, categories)
+
+
+async def in_line(requests: int) -> None:
+    """Wait until this many requests with the same input are being served or waiting.
+
+    A pause is no substitute: on a busy machine the next request would start before this one
+    is done with the database session they share in the tests, and both would hang."""
+    async with asyncio.timeout(10):
+        while sum(users for _, users in single_flight._slots._keys.values()) < requests:
+            await asyncio.sleep(0.005)
 
 
 @pytest.fixture
@@ -135,7 +146,7 @@ async def test_the_same_text_sent_twice_at_once_calls_the_model_once(
     first = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
     await extractor.entered.wait()
     second = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
-    await asyncio.sleep(0.05)
+    await in_line(2)
     extractor.gate.set()
 
     created, replayed = await first, await second

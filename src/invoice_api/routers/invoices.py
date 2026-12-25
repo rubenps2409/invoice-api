@@ -16,6 +16,7 @@ from invoice_api.errors import (
 )
 from invoice_api.models import Category, Invoice, InvoiceChange, InvoiceStatus, Supplier
 from invoice_api.ownership import find_owned, get_owned
+from invoice_api.quotas import ensure_room_for_invoice
 from invoice_api.routers.invoice_params import Filters, Order, Sort
 from invoice_api.schemas.invoice import (
     InvoiceChangeRead,
@@ -31,6 +32,7 @@ from invoice_api.services.invoice_changes import (
     check_merged,
     check_status_change,
     confirm,
+    forget_old_changes,
 )
 from invoice_api.services.invoice_queries import InvalidCursor, SortField, SortOrder, list_page
 from invoice_api.services.trash import move_to_trash
@@ -65,6 +67,7 @@ async def _ensure_references(
 async def create_invoice(
     data: InvoiceCreate, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
 ):
+    await ensure_room_for_invoice(db, user_id)
     await _ensure_references(db, user_id, data.supplier_id, data.category_id)
     invoice = Invoice(**data.model_dump(), user_id=user_id)
     if invoice.status is InvoiceStatus.PAID:
@@ -159,6 +162,7 @@ async def update_invoice(
         raise ApiError(_UNPROCESSABLE, Problem(ErrorCode.INVALID_AMOUNTS, str(exc))) from exc
     except InvalidDueDate as exc:
         raise ApiError(_UNPROCESSABLE, Problem(ErrorCode.INVALID_DUE_DATE, str(exc))) from exc
+    await forget_old_changes(db, invoice)
     apply_changes(db, invoice, changes)
     await commit_or_conflict(db, unique=DUPLICATE_INVOICE, foreign_key=REFERENCE_REMOVED)
     await notify.invoice(UPDATED, user_id, invoice)

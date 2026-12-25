@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -26,6 +27,7 @@ from invoice_api.errors import (
     retry_later,
 )
 from invoice_api.models import Category, Invoice
+from invoice_api.quotas import ensure_room_for_invoice, ensure_room_for_supplier
 from invoice_api.schemas.extraction import (
     BatchExtractionRequest,
     BatchExtractionResult,
@@ -37,6 +39,7 @@ from invoice_api.services.concurrency import (
     InFlightLimit,
     TooManyInFlight,
     get_in_flight_limit,
+    model_calls_per_user,
 )
 from invoice_api.services.extraction import (
     MAX_PROMPT_CATEGORIES,
@@ -53,7 +56,7 @@ from invoice_api.services.invoice_creation import (
     DuplicateInvoiceError,
     create_invoice_from_extraction,
 )
-from invoice_api.services.llm_usage import record_attempts
+from invoice_api.services.llm_usage import record_attempts, reserve_cost
 from invoice_api.services.pdf_text import (
     NotAPdf,
     PdfRejected,
@@ -89,9 +92,15 @@ _ERROR_STATUS: dict[type[ExtractionError], tuple[int, ErrorCode]] = {
 
 
 _EXTRACT_RESPONSES: dict[int | str, dict[str, Any]] = {
-    409: {"description": "The invoice already exists for that supplier"},
+    409: {
+        "description": "The invoice already exists for that supplier, or the user stores as "
+        "much as is allowed"
+    },
     422: {"description": "Invalid input, or no valid invoice could be extracted"},
-    429: {"description": "The user's daily extraction budget is spent (see Retry-After)"},
+    429: {
+        "description": "The user's daily extraction budget is spent, or too many of their "
+        "extractions are running (see Retry-After)"
+    },
     502: {"description": "The model API failed"},
     503: {
         "description": "Extraction is not configured, the daily budget of the whole "
@@ -114,10 +123,11 @@ async def _replay(
     return previous
 
 
-async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
-    """Before anything is spent. The extraction that crosses the limit is served."""
+@asynccontextmanager
+async def _budgets_enforced() -> AsyncGenerator[None]:
+    """Answers for a budget that is spent. The extraction that crosses the limit is served."""
     try:
-        await check_budget(db, user_id)
+        yield
     except UsageLimitExceeded as exc:
         if exc.scope == UsageScope.GLOBAL:
             logger.warning(
@@ -131,6 +141,12 @@ async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
         raise retry_later(
             status.HTTP_429_TOO_MANY_REQUESTS, _USER_BUDGET_REACHED, exc.retry_after_seconds
         ) from exc
+
+
+async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
+    """Before the work that comes ahead of the model call, such as reading a PDF."""
+    async with _budgets_enforced():
+        await check_budget(db, user_id)
 
 
 def _busy() -> ApiError:
@@ -155,17 +171,44 @@ async def _one_at_a_time(
         raise too_many_extractions(_BUSY_RETRY_AFTER_SECONDS) from exc
 
 
+@asynccontextmanager
+async def _model_slot(user_id: int, in_flight: InFlightLimit) -> AsyncGenerator[None]:
+    """A turn to call the model: one of the few of this user, and one of the service's."""
+    try:
+        async with model_calls_per_user().slot(user_id):
+            try:
+                async with in_flight.slot():
+                    yield
+            except TooManyInFlight as exc:
+                logger.warning("extraction refused: too many model calls in flight")
+                raise _busy() from exc
+    except TooManyInFlight as exc:
+        raise too_many_extractions(_BUSY_RETRY_AFTER_SECONDS) from exc
+
+
+@dataclass(frozen=True)
+class _Input:
+    """What the model is given, and how big it is: a text, or a scan of some pages."""
+
+    call: ExtractCall
+    chars: int = 0
+    pages: int = 0
+
+
 async def _extract_and_store(
     db: AsyncSession,
     user_id: int,
     extractor: InvoiceExtractor,
     in_flight: InFlightLimit,
-    call: ExtractCall,
+    given: _Input,
     source_hash: str,
     notify: Notifier,
 ):
     """The part that text and files share: the user's categories, the model call inside
     a slot, the usage record, and the stored invoice."""
+    # Refused now rather than after paying for the call.
+    await ensure_room_for_invoice(db, user_id)
+    await ensure_room_for_supplier(db, user_id)
     names = await db.scalars(
         select(Category.name)
         .where(Category.user_id == user_id)
@@ -178,19 +221,24 @@ async def _extract_and_store(
     # pooled connection is not held while the (slow) model call runs.
     await db.rollback()
 
-    try:
-        async with in_flight.slot():
-            result = await call(categories)
-    except TooManyInFlight as exc:
-        logger.warning("extraction refused: too many model calls in flight")
-        raise _busy() from exc
-    except ExtractionError as exc:
-        # The tokens were spent even though the extraction failed.
-        await record_attempts(db, user_id, exc.attempts, model=extractor.model)
-        status_code, code = _ERROR_STATUS[type(exc)]
-        raise ApiError(status_code, Problem(code, str(exc))) from exc
+    async with _model_slot(user_id, in_flight):
+        async with _budgets_enforced():
+            reservation = await reserve_cost(
+                db, user_id, model=extractor.model, chars=given.chars, pages=given.pages
+            )
+        try:
+            result = await given.call(categories)
+        except ExtractionError as exc:
+            # The tokens were spent even though the extraction failed.
+            await record_attempts(
+                db, user_id, exc.attempts, model=extractor.model, reservation=reservation
+            )
+            status_code, code = _ERROR_STATUS[type(exc)]
+            raise ApiError(status_code, Problem(code, str(exc))) from exc
 
-    await record_attempts(db, user_id, result.attempts, model=extractor.model)
+    await record_attempts(
+        db, user_id, result.attempts, model=extractor.model, reservation=reservation
+    )
 
     try:
         invoice = await create_invoice_from_extraction(
@@ -248,7 +296,7 @@ async def _extract_text(
             user_id,
             extractor,
             in_flight,
-            lambda categories: extractor.extract(text, categories),
+            _Input(lambda categories: extractor.extract(text, categories), chars=len(text)),
             source_hash,
             notify,
         )
@@ -430,13 +478,14 @@ async def extract_invoice_from_file(
                     ),
                 )
 
-            def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
-                return extractor.extract_pdf(data, categories)
+            given = _Input(
+                lambda categories: extractor.extract_pdf(data, categories), pages=content.pages
+            )
         else:
-
-            def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
-                return extractor.extract(text, categories)
+            given = _Input(
+                lambda categories: extractor.extract(text, categories), chars=len(text)
+            )
 
         return await _extract_and_store(
-            db, user_id, extractor, in_flight, call, source_hash, notify
+            db, user_id, extractor, in_flight, given, source_hash, notify
         )

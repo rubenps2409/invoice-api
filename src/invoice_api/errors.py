@@ -44,6 +44,7 @@ class ErrorCode(StrEnum):
     EXTRACTION_PROVIDER_ERROR = "extraction_provider_error"
     UPLOAD_INVALID = "upload_invalid"
     UPLOAD_TIMEOUT = "upload_timeout"
+    STORAGE_LIMIT = "storage_limit"
     NOT_A_PDF = "not_a_pdf"
     PDF_REJECTED = "pdf_rejected"
     # Data

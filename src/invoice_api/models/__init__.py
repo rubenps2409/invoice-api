@@ -2,6 +2,7 @@ from invoice_api.models.api_key import ApiKey, ApiKeyScope
 from invoice_api.models.audit_event import AuditEvent, AuditEventType
 from invoice_api.models.base import Base
 from invoice_api.models.category import Category
+from invoice_api.models.ended_session import EndedSession
 from invoice_api.models.invoice import Invoice, InvoiceCorrection, InvoiceStatus
 from invoice_api.models.invoice_change import InvoiceChange
 from invoice_api.models.invoice_trash import InvoiceTrash
@@ -20,6 +21,7 @@ __all__ = [
     "ApiKeyScope",
     "Base",
     "Category",
+    "EndedSession",
     "Invoice",
     "InvoiceChange",
     "InvoiceCorrection",

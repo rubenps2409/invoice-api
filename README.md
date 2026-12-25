@@ -49,7 +49,7 @@ that rejects what does not add up, and the controls a public endpoint that spend
 
 | Method | Path | |
 |---|---|---|
-| POST | `/api/auth/register`, `/login`, `/refresh`, `/logout` | accounts, JWT with revocable sessions |
+| POST | `/api/auth/register`, `/login`, `/refresh`, `/sign-out`, `/logout` | accounts, JWT with revocable sessions (`/sign-out` ends one, `/logout` all of them) |
 | POST | `/api/auth/change-password`, `/forgot-password`, `/reset-password`, `/verify-email` | account lifecycle |
 | GET, DELETE | `/api/users/me`, `/api/users/me/export` | profile, data export, account deletion |
 | GET | `/api/usage`, `/api/usage/quality`, `/api/features` | own daily spend, extraction quality counts, public settings |
@@ -61,19 +61,20 @@ that rejects what does not add up, and the controls a public endpoint that spend
 | POST | `/api/invoices/extract-batch` | up to 5 texts, one result each |
 | GET | `/api/invoices/export.json`, `/duplicates`, `/tags`, `/{id}/history` | JSON export, likely duplicates, tags in use, change history |
 | GET, POST, DELETE | `/api/invoices/trash`, `/trash/{id}/restore`, `/trash/{id}` | deleted invoices, restorable for 30 days |
-| GET, POST, DELETE | `/api/api-keys` | personal keys for scripts (read-only or full) |
+| GET, POST, DELETE | `/api/api-keys` | personal keys for scripts (read-only or full, 90 days by default); creating one needs the password |
 | GET, POST | `/api/auth/2fa`, `/setup`, `/enable`, `/disable`, `/recovery-codes` | two-factor sign-in |
-| GET, POST, DELETE | `/api/webhooks`, `/{id}/test`, `/{id}/enable` | signed callbacks on invoice events |
+| GET, POST, DELETE | `/api/webhooks`, `/{id}/test`, `/{id}/enable` | signed callbacks on invoice events; creating one needs the password |
 | GET | `/api/users/me/audit` | what happened to the account |
 | POST, GET, PUT, DELETE | `/api/suppliers`, `/api/categories` (and `/{id}`) | |
 
 ### Calling it from a script
 
 ```bash
-# 1. Sign in once and create a key (it is shown only now)
+# 1. Sign in once and create a key (it is shown only now, and works for 90 days: ask for
+#    "expires_in_days": 365, or null for one that lasts until you revoke it)
 TOKEN=$(curl -s -d "username=you@example.com&password=..." https://HOST/api/v1/auth/login | jq -r .access_token)
 KEY=$(curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name":"backup script","scope":"read"}' https://HOST/api/v1/api-keys | jq -r .key)
+  -d '{"password":"...","name":"backup script","scope":"read"}' https://HOST/api/v1/api-keys | jq -r .key)
 
 # 2. Use it like a token (a read key can only GET)
 curl -H "Authorization: Bearer $KEY" 'https://HOST/api/v1/invoices?status=pending&overdue=true&tag=office'
@@ -134,7 +135,7 @@ the same FastAPI app, so there is no CORS to configure and nothing else to deplo
   `sessionStorage`, so it disappears with the tab. Tests keep these rules.
 - It works with the keyboard alone (`?` lists the shortcuts, which can be switched off), and an
   axe-core audit of every section, in both themes, reported no violations.
-- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 46 checks): sign-up, two-factor sign-in,
+- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 48 checks): sign-up, two-factor sign-in,
   editing, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.

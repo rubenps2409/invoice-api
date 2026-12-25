@@ -14,6 +14,7 @@ export function webhooksSection() {
   const error = alertBox();
   const info = infoBox();
   const url = h("input", { id: "wh-url", type: "url", maxLength: 500, required: true, autocomplete: "off" });
+  const password = h("input", { id: "wh-password", type: "password", autocomplete: "current-password", required: true, maxLength: 128 });
   const boxes = EVENTS.map((event) => h("input", { id: `wh-${event}`, type: "checkbox", value: event, checked: true }));
 
   // Runs an action, shows what went wrong, and reads the list again.
@@ -80,8 +81,9 @@ export function webhooksSection() {
       return;
     }
     await attempt(async () => {
-      const hook = await request("POST", "/webhooks", { json: { url: url.value.trim(), events } });
+      const hook = await request("POST", "/webhooks", { json: { password: password.value, url: url.value.trim(), events } });
       url.value = "";
+      password.value = "";
       clear(created).append(h("p", { class: "info" }, text.webhooks.secretOnce), h("p", { class: "mono secret" }, hook.secret));
     });
   }
@@ -105,6 +107,7 @@ export function webhooksSection() {
         h("legend", null, text.webhooks.when),
         boxes.map((box) => check(box, text.webhooks.events[box.value])),
       ),
+      field(text.account.currentPassword, password),
       h("button", { class: "btn primary", type: "submit" }, text.webhooks.add),
     ),
     created,

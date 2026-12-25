@@ -5,15 +5,21 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from invoice_api.models.api_key import ApiKeyScope
 from invoice_api.schemas.common import Str100
+from invoice_api.schemas.user import CurrentPassword
+
+_DEFAULT_LIFE_DAYS = 90
 
 
 class ApiKeyCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    password: CurrentPassword
     name: Str100
     scope: ApiKeyScope = ApiKeyScope.READ
-    # None: it does not expire (until it is revoked).
-    expires_in_days: Annotated[int | None, Field(ge=1, le=365)] = None
+    expires_in_days: Annotated[
+        int | None,
+        Field(ge=1, le=365, description="`null`: it works until it is revoked"),
+    ] = _DEFAULT_LIFE_DAYS
 
 
 class ApiKeyRead(BaseModel):

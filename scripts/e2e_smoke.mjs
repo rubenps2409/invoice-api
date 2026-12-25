@@ -232,20 +232,28 @@ try {
 
   // --- the account: keys and the second factor
   check("the account page loads", await seen("#main", email));
-  await fill({ "key-name": "smoke" });
+  await fill({ "key-name": "smoke", "key-password": PASSWORD });
   await press("Create a key", "#main");
   check("a new API key is shown once", await waitFor(`[...document.querySelectorAll('.secret')].some((e) => e.textContent.startsWith('inv_'))`));
   await press("Set it up", "#main");
   await waitFor(`!!document.getElementById('tf-code')`);
   const secret = await ev(`document.getElementById('tf-code').closest('form').querySelector('.secret').textContent`);
+  const storedToken = () => ev(`sessionStorage.getItem('invoice-api.token')`);
+  const before = await storedToken();
   await fill({ "tf-new-password": PASSWORD, "tf-code": totp(secret) });
   await press("Turn it on", "#main");
   check("the second factor gives recovery codes", await waitFor(`document.querySelectorAll('.recovery li').length > 5`));
   const recovery = await ev(`document.querySelector('.recovery li').textContent`);
+  const enabled = await storedToken();
+  check("and a new token, so this session goes on", !!enabled && enabled !== before);
   await press("Sign out");
   await waitFor(`!!document.querySelector('#email')`);
+  expected401 = true; // from here on some are asked for, and the browser logs the answers
+  const statusOf = (value) => ev(`fetch('/api/v1/users/me', { headers: { Authorization: 'Bearer ${value}' } }).then((r) => r.status)`);
+  let ended = 200;
+  for (let i = 0; i < 20 && ended === 200; i++, await sleep(100)) ended = await statusOf(enabled);
+  check("the token of the session that was signed out is refused", ended === 401);
   await fill({ email, password: PASSWORD });
-  expected401 = true; // the first try has no code yet, and the browser logs the answer
   await ev(`document.querySelector('form').requestSubmit()`);
   check("signing in asks for the code", await waitFor(`document.getElementById('otp')?.offsetParent != null`));
   await fill({ otp: recovery });

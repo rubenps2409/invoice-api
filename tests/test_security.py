@@ -38,14 +38,14 @@ def test_verify_returns_false_for_a_stored_value_that_is_not_a_hash():
 
 
 def test_token_roundtrip():
-    claims = decode_access_token(create_access_token(42, 3))
+    claims = decode_access_token(create_access_token(42, 3).value)
 
     assert claims is not None
     assert (claims.user_id, claims.version) == (42, 3)
 
 
 def test_token_expires_after_configured_minutes():
-    token = create_access_token(1)
+    token = create_access_token(1).value
 
     payload = jwt.decode(
         token,

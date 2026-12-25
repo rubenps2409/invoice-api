@@ -19,21 +19,34 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
 
 - **Authentication**: Argon2id passwords (hashed off the event loop), checked against the
   Have I Been Pwned range API with k-anonymity (only a 5-character hash prefix leaves the
-  server; fails open). JWTs carry `iss`, `aud`, `iat`, `exp` and a per-user `ver` that is bumped
-  by logout, password change and reset, so every older token stops working at once.
+  server; fails open). JWTs carry `iss`, `aud`, `iat`, `exp`, a per-user `ver` and the session they
+  belong to (`sid`, `auth_time`). Signing out ends that session on the server; signing out
+  everywhere, a password change or reset, and turning two-factor on bump `ver`, so every older
+  token stops working at once. A session ends 12 hours after the sign-in, however often it is
+  renewed (`SESSION_MAX_AGE_HOURS`).
+- **Lasting access asks for the password**: creating an API key or a webhook needs it, with the same
+  limit of wrong tries as the rest, so a session left open cannot be turned into a permanent way
+  in. Keys work for 90 days unless told otherwise.
 - **Getting an account back**: a password reset ends the sessions, revokes the API keys, cancels
   the other reset links and switches the webhooks off (the owner enables again the ones they
   recognise); it also turns two-factor off if the address had never been verified. A password
-  change does the same except for the keys. Changes to how an account is reached lock its row
+  change, and signing out everywhere, switch the webhooks off too. After a reset every place is
+  new, so the next sign-in is told by email. Changes to how an account is reached lock its row
   and check the session again, so a request already running cannot undo a reset. Turning
   two-factor on, off or renewing its recovery codes asks for the password and a code.
 - **Abuse limits**: login, registration and invalid reset links per client IP (keyed hashes in
   PostgreSQL; an IPv6 client is its /64), failed logins per IP+email and per IP (never per email
-  alone), a per-user request flood limit (API keys counted apart from sessions), a per-user
-  extraction rate, and daily USD budgets per user and for the whole service.
+  alone), all sign-ins per IP (each costs a password hash), a per-user request flood limit (API
+  keys counted apart from sessions), a per-user extraction rate, and daily USD budgets per user and
+  for the whole service. The cost of a call is set aside before it is made, so extractions at the
+  same time see each other, and one whose result is lost or that times out still counts.
+- **Mailboxes**: each address gets a few emails of each kind per hour whoever asks, and an account at
+  most three new-sign-in notices a day; the audit trail keeps them all.
+- **Storage**: invoices (the trash included), suppliers and categories per user are limited, and the
+  history of an invoice keeps its latest changes (`409`, `storage_limit`).
 - **Fair shares**: no slow step (the model, a PDF, an upload, a webhook, a password hash) holds a
-  database connection, and each user has a bounded share of the PDF readers, the webhook
-  deliveries and the downloads, with a deadline for each.
+  database connection, and each user has a bounded share of the model calls, the PDF readers, the
+  webhook deliveries and the downloads, with a deadline for each.
 - **Authorization**: every query filters by the owner; there is a cross-user test per resource.
 - **Untrusted input**: invoice text is delimited and treated as data (and the delimiter tags are
   stripped from it); the model's answer must pass schema and arithmetic checks and the total
@@ -45,8 +58,8 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   'none'`, no inline code), HSTS in production, log lines that never carry query strings,
   headers, bodies or IPs, and a request id on every response.
 - **Violation reports**: the page's policy reports what it blocks to `/api/v1/csp-report`, an
-  unauthenticated route that accepts 16 KB and 60 reports a minute per process, and logs only the
-  directive and the host.
+  unauthenticated route that accepts 16 KB, 10 reports a minute per client and 60 per process, counts
+  the ones it drops, and logs only the directive and the host.
 - **Privacy**: account export (`GET /api/users/me/export`), account deletion
   (`DELETE /api/users/me`), optional retention for the LLM call log. Invoice text is never
   stored; only extracted fields are.
@@ -69,7 +82,12 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
 - The default setup uses one database role. For production use `docker/db-roles.sql` and
   `MIGRATION_DATABASE_URL` so the running app cannot change the schema.
 - Personal API keys and sessions are independent: logging out or changing the password ends
-  sessions but not keys (a password *reset* revokes them). Revoke a key from the account page.
+  sessions but not keys (a password *reset* revokes them), because scripts depend on them. The page
+  says so next to the button. Revoke a key from the account page.
+- A supplier known only by its name takes the tax id of the first extracted invoice that has one.
+  That invoice is flagged for review, so a person sees it, but the tax id is stored at once.
+- The storage limits are counted without a lock: requests at the same time can pass them by a few
+  rows.
 - The memory ceiling of the PDF reader exists on Linux only (the image, the CI). On Windows, a
   development machine, only the deadline applies.
 - Two-factor guesses are limited per IP and per IP+email like passwords, not per account: an

@@ -57,12 +57,20 @@ async def test_keys_and_webhooks_are_recorded_by_name_never_by_secret(
 
     app.dependency_overrides[get_sender] = lambda: FakeSender()
     key = (
-        await client.post("/api/api-keys", json={"name": "backup script"}, headers=headers_a)
+        await client.post(
+            "/api/api-keys",
+            json={"password": PASSWORD, "name": "backup script"},
+            headers=headers_a,
+        )
     ).json()
     hook = (
         await client.post(
             "/api/webhooks",
-            json={"url": "https://hooks.example.com/a", "events": ["invoice.created"]},
+            json={
+                "password": PASSWORD,
+                "url": "https://hooks.example.com/a",
+                "events": ["invoice.created"],
+            },
             headers=headers_a,
         )
     ).json()
@@ -84,7 +92,11 @@ async def test_keys_and_webhooks_are_recorded_by_name_never_by_secret(
 
 
 async def test_revoking_twice_records_once(client, headers_a):
-    key = (await client.post("/api/api-keys", json={"name": "k"}, headers=headers_a)).json()
+    key = (
+        await client.post(
+            "/api/api-keys", json={"password": PASSWORD, "name": "k"}, headers=headers_a
+        )
+    ).json()
 
     await client.delete(f"/api/api-keys/{key['id']}", headers=headers_a)
     await client.delete(f"/api/api-keys/{key['id']}", headers=headers_a)
@@ -135,7 +147,9 @@ async def test_a_sign_in_from_a_new_place_is_recorded(client):
 async def test_the_trail_is_private_and_needs_a_session(client, headers_a, headers_b):
     await client.post("/api/auth/logout", headers=headers_a)
     # logging out ended headers_a's session; b has its own events only
-    await client.post("/api/api-keys", json={"name": "mine"}, headers=headers_b)
+    await client.post(
+        "/api/api-keys", json={"password": PASSWORD, "name": "mine"}, headers=headers_b
+    )
 
     assert names(await events(client, headers_b)) == ["api_key_created"]
     assert (await client.get(URL)).status_code == 401
@@ -144,7 +158,9 @@ async def test_the_trail_is_private_and_needs_a_session(client, headers_a, heade
 async def test_an_api_key_cannot_read_the_trail(client, headers_a):
     key = (
         await client.post(
-            "/api/api-keys", json={"name": "k", "scope": "full"}, headers=headers_a
+            "/api/api-keys",
+            json={"password": PASSWORD, "name": "k", "scope": "full"},
+            headers=headers_a,
         )
     ).json()["key"]
 
@@ -156,7 +172,9 @@ async def test_an_api_key_cannot_read_the_trail(client, headers_a):
 async def test_only_the_latest_events_are_kept(client, db, headers_a, monkeypatch):
     monkeypatch.setattr(audit, "KEPT_EVENTS", 3)
     for i in range(5):
-        await client.post("/api/api-keys", json={"name": f"k{i}"}, headers=headers_a)
+        await client.post(
+            "/api/api-keys", json={"password": PASSWORD, "name": f"k{i}"}, headers=headers_a
+        )
 
     trail = await events(client, headers_a)
 
@@ -164,7 +182,9 @@ async def test_only_the_latest_events_are_kept(client, db, headers_a, monkeypatc
 
 
 async def test_deleting_the_account_removes_the_trail(client, db, headers_a):
-    await client.post("/api/api-keys", json={"name": "k"}, headers=headers_a)
+    await client.post(
+        "/api/api-keys", json={"password": PASSWORD, "name": "k"}, headers=headers_a
+    )
 
     await client.request(
         "DELETE", "/api/users/me", json={"password": PASSWORD}, headers=headers_a
@@ -186,9 +206,15 @@ async def test_many_events_of_one_kind_do_not_push_out_the_others(
     client, headers_a, monkeypatch
 ):
     monkeypatch.setattr(audit, "KEPT_EVENTS", 2)
-    key = (await client.post("/api/api-keys", json={"name": "k"}, headers=headers_a)).json()
+    key = (
+        await client.post(
+            "/api/api-keys", json={"password": PASSWORD, "name": "k"}, headers=headers_a
+        )
+    ).json()
     for _ in range(4):
-        other = await client.post("/api/api-keys", json={"name": "x"}, headers=headers_a)
+        other = await client.post(
+            "/api/api-keys", json={"password": PASSWORD, "name": "x"}, headers=headers_a
+        )
         await client.delete(f"/api/api-keys/{other.json()['id']}", headers=headers_a)
     await client.delete(f"/api/api-keys/{key['id']}", headers=headers_a)
 

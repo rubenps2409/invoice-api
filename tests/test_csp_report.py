@@ -5,6 +5,7 @@ import json
 import pytest
 
 from invoice_api.services.metrics import metrics
+from tests.conftest import make_client
 
 URL = "/api/v1/csp-report"
 
@@ -74,10 +75,25 @@ async def test_a_big_body_is_refused(client):
     assert (await send(client, b"x" * 20_000)).status_code == 413
 
 
-async def test_a_flood_is_dropped(client, caplog):
-    report = {"csp-report": {"effective-directive": "img-src", "blocked-uri": "data"}}
+REPORT = {"csp-report": {"effective-directive": "img-src", "blocked-uri": "data"}}
 
+
+async def test_a_flood_from_one_client_does_not_hide_the_reports_of_the_others(client, caplog):
+    metrics.reset()
     for _ in range(70):
-        assert (await send(client, report)).status_code == 204
+        assert (await send(client, REPORT)).status_code == 204
+    assert len(logged(caplog)) == 10
+    assert "invoice_api_csp_reports_dropped_total 60" in metrics.render()
+
+    async with make_client(("203.0.113.9", 5000)) as other:
+        await send(other, REPORT)
+
+    assert len(logged(caplog)) == 11
+
+
+async def test_a_flood_from_many_clients_is_dropped(client, caplog):
+    for i in range(70):
+        async with make_client((f"203.0.113.{i}", 5000)) as other:
+            await send(other, REPORT)
 
     assert len(logged(caplog)) == 60

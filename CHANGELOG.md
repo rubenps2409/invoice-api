@@ -4,6 +4,25 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### Security, second part (2026-12-25)
+- **API change**: `POST /api-keys` and `POST /webhooks` need the `password`. New keys expire in 90 days
+  unless `expires_in_days` says otherwise (`null`: never). Existing keys and webhooks do not change.
+- **API change**: `POST /auth/2fa/enable` ends the other sessions and returns a new token for this
+  one. Tokens issued before this version stop working: everybody signs in once more.
+- `POST /auth/sign-out` ends one session on the server; the page's *Sign out* uses it. A session
+  ends 12 hours after the sign-in. `/auth/logout` also switches the webhooks off.
+- The cost of an extraction is set aside before the model is called, timeouts count, and one user
+  has at most three calls in flight (`429`).
+- Limits of invoices, suppliers and categories per user (`409`, `storage_limit`); the history of an
+  invoice, and the keys that no longer work, are pruned.
+- Emails limited per mailbox, all sign-ins per IP, new-sign-in notices per day; after a password reset
+  every place is new. A review reason for a supplier that takes its tax id from an invoice
+  (`tax_id_learned`). Security-policy reports limited per client, and the dropped ones counted.
+- New settings: `SESSION_MAX_AGE_HOURS`, `LLM_MAX_CONCURRENT_CALLS_PER_USER`,
+  `MAX_INVOICES_PER_USER`, `MAX_SUPPLIERS_PER_USER`, `MAX_CATEGORIES_PER_USER`, `LOGIN_MAX_PER_IP`,
+  `EMAIL_MAX_PER_ADDRESS`. New table: `ended_sessions`.
+- Tests that shared a database session no longer rely on pauses for their order.
+
 ### Security (2026-12-25)
 - **API change**: `POST /auth/2fa/enable` needs the `password`, and `POST /auth/2fa/recovery-codes`
   a two-factor `code`. Wrong codes count towards the same limit as wrong passwords.

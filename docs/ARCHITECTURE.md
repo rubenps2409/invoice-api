@@ -13,7 +13,7 @@ flowchart LR
         Edge --> Deps --> Routers --> Services
     end
 
-    Services -->|AsyncSession, psycopg| PG[("PostgreSQL<br/>users, invoices, suppliers, categories,<br/>llm_calls, rate_limit_events, webhooks,<br/>api_keys, invoice_changes, invoice_trash,<br/>audit_events and others")]
+    Services -->|AsyncSession, psycopg| PG[("PostgreSQL<br/>users, invoices, suppliers, categories,<br/>llm_calls, rate_limit_events, webhooks,<br/>api_keys, ended_sessions, invoice_changes,<br/>invoice_trash, audit_events and others")]
     Services -->|"AsyncAnthropic<br/>(slot-limited, no DB connection held)"| LLM["Anthropic API"]
     Services -->|SMTP, optional| Mail["Mail server"]
     Services -->|"signed POST, public addresses only"| Hooks["User webhooks"]
@@ -37,13 +37,13 @@ sequenceDiagram
         R-->>C: 200 stored invoice (Idempotent-Replay: true)
     else new input
         R->>DB: spent today (user, service) under the caps?
-        R->>DB: roll back: release the connection
+        R->>DB: set aside the most it can cost, commit: release the connection
         R->>X: extract(text | pdf, user's categories)
         X->>M: prompt + delimited, sanitised invoice
         M-->>X: JSON (or tool call)
         X->>X: schema, arithmetic, total printed? (one repair retry)
         X-->>R: invoice + attempts + review reasons
-        R->>DB: record every attempt in llm_calls
+        R->>DB: record every attempt in llm_calls, in place of what was set aside
         R->>DB: create supplier/category/invoice (unique constraint → 409)
         R-->>C: 201 invoice (needs_review when evidence is weak)
     end
@@ -71,5 +71,6 @@ history stays correct.
 ## Where state lives
 
 PostgreSQL: everything durable, including the rate-limit counters and daily budgets. Process
-memory: the per-user flood limiter and the cap on model calls in flight. The JWT is stateless
-except for its `ver` claim, compared with `users.token_version`.
+memory: the per-user flood limiter and the caps on model calls in flight. The JWT is stateless
+except for its `ver` claim, compared with `users.token_version`, and its session id, looked up in
+`ended_sessions`.

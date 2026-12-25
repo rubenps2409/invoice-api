@@ -13,13 +13,17 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request, Response, status
 
+from invoice_api.dependencies import ClientIp
 from invoice_api.services.metrics import metrics
 from invoice_api.services.rate_limit import RateLimitExceeded
 from invoice_api.services.request_limiter import limiter
 
 PATH = "/csp-report"
 MAX_BYTES = 16 * 1024
-_MAX_PER_MINUTE = 60  # for the whole process: past it, reports are dropped
+# Past either, reports are dropped, and counted. The share of each client is what keeps one
+# from using up the total to hide the reports of the others.
+_MAX_PER_MINUTE = 60
+_MAX_PER_MINUTE_AND_CLIENT = 10
 _MAX_PER_REQUEST = 10
 _UNSAFE = re.compile(r"[^A-Za-z0-9.:_-]")
 
@@ -67,10 +71,12 @@ def _violations(body: bytes) -> list[tuple[str, str]]:
 
 
 @router.post(PATH, status_code=status.HTTP_204_NO_CONTENT)
-async def report_csp_violation(request: Request) -> Response:
+async def report_csp_violation(request: Request, ip: ClientIp) -> Response:
     try:
+        limiter.hit(f"csp-report:{ip}", _MAX_PER_MINUTE_AND_CLIENT)
         limiter.hit("csp-report", _MAX_PER_MINUTE)
     except RateLimitExceeded:
+        metrics.count_dropped_csp_report()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     for directive, blocked in _violations(await request.body()):
         metrics.count_csp_violation()

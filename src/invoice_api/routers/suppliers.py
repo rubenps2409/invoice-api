@@ -7,6 +7,7 @@ from invoice_api.errors import ErrorCode, Problem
 from invoice_api.models import Supplier
 from invoice_api.models.supplier import SUPPLIER_NAME_UNIQUE, SUPPLIER_TAX_ID_UNIQUE
 from invoice_api.ownership import get_owned, list_owned
+from invoice_api.quotas import ensure_room_for_supplier
 from invoice_api.schemas.supplier import SupplierCreate, SupplierRead, SupplierUpdate
 
 router = APIRouter(prefix="/suppliers", tags=["suppliers"])
@@ -27,6 +28,7 @@ _CONSTRAINTS = {
 
 @router.post("", response_model=SupplierRead, status_code=status.HTTP_201_CREATED)
 async def create_supplier(data: SupplierCreate, db: DbSession, user_id: CurrentUserId):
+    await ensure_room_for_supplier(db, user_id)
     supplier = Supplier(**data.model_dump(), user_id=user_id)
     db.add(supplier)
     await commit_or_conflict(db, unique=_DUPLICATE, constraints=_CONSTRAINTS)

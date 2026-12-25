@@ -179,6 +179,7 @@ function dataSection(ctx) {
     h("p", { class: "hint" }, text.account.exportLead),
     h("div", { class: "actions" }, h("button", { class: "btn ghost", type: "button", onclick: onExport }, text.account.exportData)),
     h("h3", null, text.account.sessionsTitle),
+    h("p", { class: "hint" }, text.account.logoutLead),
     h("div", { class: "actions" }, h("button", { class: "btn ghost", type: "button", onclick: onLogoutAll }, text.account.logoutEverywhere)),
     h("h3", { class: "danger-title" }, text.account.deleteTitle),
     h("p", { class: "hint" }, text.account.deleteLead),
@@ -201,7 +202,7 @@ export function accountView(ctx) {
     profile(ctx),
     quality(),
     passwordForm(ctx),
-    ...securitySections(),
+    ...securitySections(ctx),
     dataSection(ctx),
   );
 }

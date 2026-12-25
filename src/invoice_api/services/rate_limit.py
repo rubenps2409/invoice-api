@@ -22,15 +22,19 @@ from invoice_api.models import RateLimitEvent
 
 class RateLimitAction(StrEnum):
     LOGIN_FAILED = "login_failed"
+    # Any sign-in, right or wrong, per IP.
+    LOGIN_ATTEMPT = "login_attempt"
     REGISTER = "register"
     # A wrong current password when changing it or deleting the account, per user.
     PASSWORD_FAILED = "password_failed"
     # A password reset with a link that does not exist, per IP.
     RESET_FAILED = "reset_failed"
-    # A password-reset or verification email asked for, per IP or per account.
+    # A password-reset or verification email asked for, per IP, account and mailbox.
     EMAIL_REQUESTED = "email_requested"
     # The owner was told that failed sign-ins locked somebody out, per account.
     LOCKOUT_NOTICE = "lockout_notice"
+    # The owner was told about a sign-in from a new place, per account.
+    SIGN_IN_NOTICE = "sign_in_notice"
 
 
 class RateLimitExceeded(Exception):
@@ -111,6 +115,18 @@ async def reserve(
     await db.flush()
     await _prune(db, now)
     return [event.id for event in events]
+
+
+async def allowed(db: AsyncSession, action: RateLimitAction, limit: Limit) -> bool:
+    """`reserve` for what is skipped in silence past its limit (an email). Commits."""
+    granted = True
+    try:
+        await reserve(db, action, limit)
+    except RateLimitExceeded:
+        granted = False
+    # Also when refused, which wrote nothing: a rollback would expire the caller's rows.
+    await db.commit()
+    return granted
 
 
 async def release(db: AsyncSession, event_ids: list[int]) -> None:
