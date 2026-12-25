@@ -26,7 +26,7 @@ from invoice_api.services.extraction import (
     InvoiceExtractor,
     get_extractor,
 )
-from invoice_api.services.idempotency import file_hash, find_previous, text_hash
+from invoice_api.services.idempotency import file_hash, find_previous, single_flight, text_hash
 from invoice_api.services.invoice_creation import (
     DuplicateInvoiceError,
     create_invoice_from_extraction,
@@ -167,17 +167,18 @@ async def extract_invoice(
     `Idempotent-Replay` header) instead of calling the model again.
     """
     source_hash = text_hash(data.text)
-    if (previous := await _replay(db, user_id, source_hash, response)) is not None:
-        return previous
-    await _enforce_budget(db, user_id)
-    return await _extract_and_store(
-        db,
-        user_id,
-        extractor,
-        in_flight,
-        lambda categories: extractor.extract(data.text, categories),
-        source_hash,
-    )
+    async with single_flight.guard(user_id, source_hash):
+        if (previous := await _replay(db, user_id, source_hash, response)) is not None:
+            return previous
+        await _enforce_budget(db, user_id)
+        return await _extract_and_store(
+            db,
+            user_id,
+            extractor,
+            in_flight,
+            lambda categories: extractor.extract(data.text, categories),
+            source_hash,
+        )
 
 
 _FILE_FIELD = "file"
@@ -244,32 +245,33 @@ async def extract_invoice_from_file(
     """
     data = await _read_upload(request)
     source_hash = file_hash(data)
-    if (previous := await _replay(db, user_id, source_hash, response)) is not None:
-        return previous
-    await _enforce_budget(db, user_id)
-    # Parsing a file is slow CPU work: do not hold a database connection meanwhile.
-    await db.rollback()
+    async with single_flight.guard(user_id, source_hash):
+        if (previous := await _replay(db, user_id, source_hash, response)) is not None:
+            return previous
+        await _enforce_budget(db, user_id)
+        # Parsing a file is slow CPU work: do not hold a database connection meanwhile.
+        await db.rollback()
 
-    try:
-        content = await read_pdf_async(data)
-    except NotAPdf as exc:
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
-    except PdfRejected as exc:
-        raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
+        try:
+            content = await read_pdf_async(data)
+        except NotAPdf as exc:
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, str(exc)) from exc
+        except PdfRejected as exc:
+            raise HTTPException(_UNPROCESSABLE, str(exc)) from exc
 
-    text = content.text
-    if text is None:
-        if content.pages > settings.MAX_SCANNED_PDF_PAGES:
-            raise HTTPException(
-                _UNPROCESSABLE,
-                f"A scanned PDF can have at most {settings.MAX_SCANNED_PDF_PAGES} pages",
-            )
+        text = content.text
+        if text is None:
+            if content.pages > settings.MAX_SCANNED_PDF_PAGES:
+                raise HTTPException(
+                    _UNPROCESSABLE,
+                    f"A scanned PDF can have at most {settings.MAX_SCANNED_PDF_PAGES} pages",
+                )
 
-        def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
-            return extractor.extract_pdf(data, categories)
-    else:
+            def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
+                return extractor.extract_pdf(data, categories)
+        else:
 
-        def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
-            return extractor.extract(text, categories)
+            def call(categories: Sequence[str]) -> Awaitable[ExtractionResult]:
+                return extractor.extract(text, categories)
 
-    return await _extract_and_store(db, user_id, extractor, in_flight, call, source_hash)
+        return await _extract_and_store(db, user_id, extractor, in_flight, call, source_hash)
