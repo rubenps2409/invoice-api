@@ -15,6 +15,8 @@ async def test_the_features_are_public_and_hold_no_secret(client):
         "max_upload_bytes",
         "max_pdf_pages",
         "max_scanned_pdf_pages",
+        "max_batch_items",
+        "trash_retention_days",
     }
 
 

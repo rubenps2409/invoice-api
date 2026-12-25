@@ -1,8 +1,10 @@
 import { h, clear } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
-import { money, integer, monthLabel } from "./format.js";
+import { money } from "./format.js";
 import { store } from "./store.js";
+import { monthChart, monthTable } from "./chart.js";
+import { errorBox, loading } from "./ui.js";
 
 // Bars are drawn with the share of the largest value, so what is plotted is only ever a ratio of
 // the amounts the API sent; nothing is added up here.
@@ -50,10 +52,8 @@ function currencyCard(summary) {
       stat(text.fields.withholding, money(summary.withholding_amount, cur)),
     ),
     h("h3", null, text.summary.byMonth),
-    bars(
-      summary.by_month.map((m) => ({ label: monthLabel(m.month), amount: m.total_amount, count: m.count })),
-      cur,
-    ),
+    monthChart(summary.by_month, cur),
+    monthTable(summary.by_month, cur),
     h("h3", null, text.summary.byCategory),
     bars(
       summary.by_category.map((c) => ({
@@ -72,7 +72,7 @@ export function summaryView() {
   const body = h("div", { class: "summary-body", "aria-live": "polite" });
 
   async function load() {
-    clear(body).append(h("p", { class: "muted" }, text.invoices.loading));
+    clear(body).append(loading(5));
     try {
       const summary = await request("GET", "/invoices/summary", {
         query: { date_from: from.value, date_to: to.value },
@@ -85,7 +85,7 @@ export function summaryView() {
       if (summary.currencies.length > 1) body.append(h("p", { class: "hint" }, text.summary.currenciesNote));
       body.append(...summary.currencies.map(currencyCard));
     } catch (error) {
-      clear(body).append(h("p", { class: "alert", role: "alert" }, explain(error)));
+      clear(body).append(errorBox(explain(error), load));
     }
   }
 

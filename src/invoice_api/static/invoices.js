@@ -1,28 +1,24 @@
 import { h, clear } from "./dom.js";
 import { request, explain, download } from "./api.js";
 import { text } from "./strings.js";
-import { money, isoDate, isZero, negate, integer, dateTime } from "./format.js";
+import { money, isoDate, isZero, negate, integer } from "./format.js";
+import { readPref, writePref } from "./prefs.js";
 import { store } from "./store.js";
-import { statusBadge, reviewBadge, reasonsText, confirmButton, field, alertBox, show } from "./ui.js";
+import { statusBadge, reviewBadge, alertBox, errorBox, loading, show } from "./ui.js";
+import { openDetail } from "./invoice-detail.js";
+import { openDuplicates, openTrash } from "./invoice-dialogs.js";
 
-const PAGE_SIZE = 25;
 const SEARCH_DELAY_MS = 300;
-const AMOUNT_FIELDS = ["base_amount", "tax_amount", "withholding_amount", "total_amount"];
-
-// The same rules as the API (STATUS_TRANSITIONS in models/invoice.py); the API has the last word.
-const TRANSITIONS = {
-  pending: ["partially_paid", "paid", "cancelled"],
-  partially_paid: ["pending", "paid", "cancelled"],
-  paid: ["partially_paid", "cancelled"],
-  cancelled: [],
-};
-
-function canMoveTo(from, to) {
-  return Object.hasOwn(TRANSITIONS, from) && TRANSITIONS[from].includes(to);
-}
+const PAGE_SIZES = [25, 50, 100];
+// Columns that can be hidden; date, number, supplier, total and status always show.
+const OPTIONAL_COLUMNS = ["category", "base", "tax", "withholding"];
 
 export function invoicesView(ctx) {
-  const filters = { q: "", status: "", needsReview: false, overdue: false, tag: "", from: "", to: "" };
+  const filters = { q: "", status: "", needsReview: false, overdue: false, tag: "", from: "", to: "", min: "", max: "" };
+  // On a phone only what fits is shown, until the person chooses.
+  const byDefault = window.matchMedia("(max-width: 640px)").matches ? OPTIONAL_COLUMNS : [];
+  const hidden = new Set([readPref("hidden-columns") ?? byDefault].flat().filter((c) => OPTIONAL_COLUMNS.includes(c)));
+  let pageSize = PAGE_SIZES.includes(readPref("page-size")) ? readPref("page-size") : PAGE_SIZES[0];
   const sorting = { sort: "issue_date", order: "desc" };
   let items = [];
   let total = 0;
@@ -59,6 +55,10 @@ export function invoicesView(ctx) {
   });
   const from = h("input", { id: "f-from", type: "date", onchange: () => reload() });
   const to = h("input", { id: "f-to", type: "date", onchange: () => reload() });
+  const amount = (id) =>
+    h("input", { id, type: "number", step: "0.01", inputMode: "decimal", class: "num-input", onchange: () => reload() });
+  const min = amount("f-min");
+  const max = amount("f-max");
   const reset = h(
     "button",
     {
@@ -72,13 +72,24 @@ export function invoicesView(ctx) {
         tag.value = "";
         from.value = "";
         to.value = "";
+        min.value = "";
+        max.value = "";
         reload();
       },
     },
     text.invoices.reset,
   );
-  const exporting = h("button", { class: "btn ghost", type: "button", onclick: () => exportCsv() }, text.invoices.exportCsv);
-  const trashButton = h("button", { class: "btn ghost", type: "button", onclick: () => openTrash() }, text.invoices.trash);
+  const exportButton = (label, file) => {
+    const button = h("button", { class: "btn ghost", type: "button", onclick: () => exportAs(file, button) }, label);
+    return button;
+  };
+  const showDetail = (invoice) => openDetail(invoice, { onSaved: afterChange });
+  const actions = [
+    h("button", { class: "btn ghost", type: "button", onclick: () => openDuplicates({ onOpen: showDetail }) }, text.duplicates.button),
+    h("button", { class: "btn ghost", type: "button", onclick: () => openTrash({ onChange: fetchPage }) }, text.invoices.trash),
+    exportButton(text.invoices.exportCsv, "invoices.csv"),
+    exportButton(text.invoices.exportJson, "invoices.json"),
+  ];
   const body = h("div", { class: "list-body", "aria-live": "polite" });
   const exportError = alertBox();
 
@@ -90,9 +101,11 @@ export function invoicesView(ctx) {
     filters.tag = tag.value.trim();
     filters.from = from.value;
     filters.to = to.value;
+    filters.min = min.value;
+    filters.max = max.value;
   }
 
-  const anyFilter = () => Boolean(filters.q || filters.status || filters.needsReview || filters.overdue || filters.tag || filters.from || filters.to);
+  const anyFilter = () => Object.values(filters).some(Boolean);
 
   function query(extra = {}) {
     return {
@@ -103,22 +116,29 @@ export function invoicesView(ctx) {
       tag: filters.tag,
       date_from: filters.from,
       date_to: filters.to,
+      min_total: filters.min,
+      max_total: filters.max,
       sort: sorting.sort,
       order: sorting.order,
       ...extra,
     };
   }
 
-  async function exportCsv() {
+  async function exportAs(file, button) {
     show(exportError, "");
-    exporting.disabled = true;
+    button.disabled = true;
     try {
-      await download("/invoices/export.csv", { query: query(), filename: "invoices.csv" });
+      await download(`/invoices/${file.replace("invoices", "export")}`, { query: query(), filename: file });
     } catch (error) {
       show(exportError, explain(error));
     } finally {
-      exporting.disabled = false;
+      button.disabled = false;
     }
+  }
+
+  async function afterChange() {
+    ctx.refreshUsage();
+    await fetchPage();
   }
 
   function sortHeader(label, key, extraClass = "") {
@@ -153,6 +173,8 @@ export function invoicesView(ctx) {
     );
   }
 
+  const optional = (column, tag, props, ...content) => (hidden.has(column) ? null : h(tag, props, ...content));
+
   function row(invoice) {
     const cur = invoice.currency;
     return h(
@@ -162,16 +184,17 @@ export function invoicesView(ctx) {
       h(
         "td",
         { class: "mono" },
-        h("button", { class: "link", type: "button", onclick: () => openDetail(invoice) }, invoice.number),
+        h("button", { class: "link", type: "button", onclick: () => showDetail(invoice) }, invoice.number),
         invoice.tags.length > 0
           ? h("div", { class: "tags" }, invoice.tags.map((name) => h("span", { class: "tag" }, name)))
           : null,
       ),
       h("td", null, store.supplierName(invoice.supplier_id)),
-      h("td", null, store.categoryName(invoice.category_id) ?? h("span", { class: "muted" }, "—")),
-      h("td", { class: "num" }, money(invoice.base_amount, cur)),
-      h("td", { class: "num" }, money(invoice.tax_amount, cur)),
-      h(
+      optional("category", "td", {}, store.categoryName(invoice.category_id) ?? h("span", { class: "muted" }, "—")),
+      optional("base", "td", { class: "num" }, money(invoice.base_amount, cur)),
+      optional("tax", "td", { class: "num" }, money(invoice.tax_amount, cur)),
+      optional(
+        "withholding",
         "td",
         { class: "num" },
         isZero(invoice.withholding_amount)
@@ -190,9 +213,9 @@ export function invoicesView(ctx) {
   }
 
   function pager() {
-    const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-    const first = total === 0 ? 0 : page * PAGE_SIZE + 1;
-    const last = Math.min(total, (page + 1) * PAGE_SIZE);
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+    const first = total === 0 ? 0 : page * pageSize + 1;
+    const last = Math.min(total, (page + 1) * pageSize);
     return h(
       "div",
       { class: "pager" },
@@ -210,11 +233,11 @@ export function invoicesView(ctx) {
   function draw({ error } = {}) {
     clear(body);
     if (error) {
-      body.append(h("p", { class: "alert", role: "alert" }, error));
+      body.append(errorBox(error, reload));
       return;
     }
     if (!loaded) {
-      body.append(h("p", { class: "muted" }, text.invoices.loading));
+      body.append(loading(6));
       return;
     }
     if (items.length === 0) {
@@ -248,10 +271,10 @@ export function invoicesView(ctx) {
               sortHeader(c.date, "issue_date"),
               sortHeader(c.number, "number"),
               h("th", { scope: "col" }, c.supplier),
-              h("th", { scope: "col" }, c.category),
-              h("th", { scope: "col", class: "num" }, c.base),
-              h("th", { scope: "col", class: "num" }, c.tax),
-              h("th", { scope: "col", class: "num" }, c.withholding),
+              optional("category", "th", { scope: "col" }, c.category),
+              optional("base", "th", { scope: "col", class: "num" }, c.base),
+              optional("tax", "th", { scope: "col", class: "num" }, c.tax),
+              optional("withholding", "th", { scope: "col", class: "num" }, c.withholding),
               sortHeader(c.total, "total_amount", "num"),
               h("th", { scope: "col" }, c.status),
             ),
@@ -266,14 +289,14 @@ export function invoicesView(ctx) {
   async function fetchPage() {
     try {
       const result = await request("GET", "/invoices", {
-        query: query({ skip: page * PAGE_SIZE, limit: PAGE_SIZE }),
+        query: query({ skip: page * pageSize, limit: pageSize }),
         withTotal: true,
       });
       items = result.items;
       total = result.total;
       // Deleting the last invoice of the last page leaves it empty: step back.
       if (items.length === 0 && page > 0 && total > 0) {
-        page = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+        page = Math.max(0, Math.ceil(total / pageSize) - 1);
         return fetchPage();
       }
       loaded = true;
@@ -297,270 +320,46 @@ export function invoicesView(ctx) {
     fetchPage();
   }
 
-  // --- the trash: deleted invoices, restorable for a while ---------------------------------
-
-  async function openTrash() {
-    const dialog = h("dialog", { class: "dialog", "aria-labelledby": "trash-title" });
-    const error = alertBox();
-    const list = h("div", { "aria-live": "polite" });
-
-    async function refreshTrash() {
-      try {
-        const deleted = await request("GET", "/invoices/trash");
-        clear(list);
-        if (deleted.length === 0) {
-          list.append(h("p", { class: "muted" }, text.invoices.trashEmpty));
-          return;
-        }
-        list.append(
-          h(
-            "ul",
-            { class: "plain trash" },
-            deleted.map((item) =>
-              h(
-                "li",
-                null,
-                h("strong", { class: "mono" }, item.number),
-                " · ",
-                store.supplierName(item.supplier_id),
-                " · ",
-                money(item.total_amount, item.currency),
-                " · ",
-                text.invoices.expires(isoDate(item.expires_at.slice(0, 10))),
-                " ",
-                h("button", { class: "btn ghost small", type: "button", onclick: () => onRestore(item.id) }, text.invoices.restore),
-                confirmButton({
-                  label: text.invoices.deleteForever,
-                  confirmLabel: text.invoices.deleteForeverConfirm,
-                  onConfirm: () => onForget(item.id),
-                }),
-              ),
-            ),
-          ),
-        );
-      } catch (failure) {
-        show(error, explain(failure));
-      }
-    }
-
-    async function onRestore(id) {
-      show(error, "");
-      try {
-        await request("POST", `/invoices/trash/${encodeURIComponent(id)}/restore`);
-        await refreshTrash();
-        await fetchPage();
-      } catch (failure) {
-        show(error, explain(failure));
-      }
-    }
-
-    async function onForget(id) {
-      show(error, "");
-      try {
-        await request("DELETE", `/invoices/trash/${encodeURIComponent(id)}`);
-        await refreshTrash();
-      } catch (failure) {
-        show(error, explain(failure));
-      }
-    }
-
-    dialog.append(
+  function viewOptions() {
+    const size = h(
+      "select",
+      {
+        id: "v-size",
+        onchange: () => {
+          pageSize = Number(size.value);
+          writePref("page-size", pageSize);
+          reload();
+        },
+      },
+      PAGE_SIZES.map((n) => h("option", { value: String(n), selected: n === pageSize }, String(n))),
+    );
+    const column = (name) => {
+      const box = h("input", {
+        id: `v-${name}`,
+        type: "checkbox",
+        checked: !hidden.has(name),
+        onchange: () => {
+          if (box.checked) hidden.delete(name);
+          else hidden.add(name);
+          writePref("hidden-columns", [...hidden]);
+          draw();
+        },
+      });
+      return h("div", { class: "check" }, box, h("label", { for: box.id }, text.invoices.columns[name]));
+    };
+    return h(
+      "details",
+      { class: "more-options" },
+      h("summary", null, text.invoices.moreOptions),
       h(
         "div",
-        { class: "detail-form" },
-        h(
-          "header",
-          { class: "dialog-head" },
-          h("h2", { id: "trash-title" }, text.invoices.trashTitle),
-          h("button", { class: "btn ghost small", type: "button", onclick: () => dialog.close(), "aria-label": text.common.close }, "✕"),
-        ),
-        h("p", { class: "hint" }, text.invoices.trashLead(30)),
-        error,
-        list,
+        { class: "filters" },
+        h("div", null, h("label", { for: "f-min" }, text.invoices.minTotal), min),
+        h("div", null, h("label", { for: "f-max" }, text.invoices.maxTotal), max),
+          h("div", null, h("label", { for: "v-size" }, text.invoices.pageSize), size),
+        h("fieldset", { class: "choices" }, h("legend", null, text.invoices.showColumns), OPTIONAL_COLUMNS.map(column)),
       ),
     );
-    dialog.addEventListener("close", () => dialog.remove());
-    document.body.append(dialog);
-    dialog.showModal();
-    await refreshTrash();
-  }
-
-  // --- the detail of one invoice ---------------------------------------------------------
-
-  function openDetail(invoice) {
-    const error = alertBox();
-    const inputs = {
-      number: h("input", { id: "d-number", type: "text", maxLength: 100, value: invoice.number, required: true }),
-      issue_date: h("input", { id: "d-date", type: "date", value: invoice.issue_date, required: true }),
-      due_date: h("input", { id: "d-due", type: "date", value: invoice.due_date ?? "" }),
-      tags: h("input", { id: "d-tags", type: "text", value: invoice.tags.join(", "), autocomplete: "off" }),
-      currency: h("input", { id: "d-currency", type: "text", maxLength: 3, value: invoice.currency, required: true, class: "mono" }),
-      supplier_id: h(
-        "select",
-        { id: "d-supplier" },
-        [...store.suppliers.values()]
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .map((s) => h("option", { value: String(s.id), selected: s.id === invoice.supplier_id }, s.name)),
-      ),
-      category_id: h(
-        "select",
-        { id: "d-category" },
-        h("option", { value: "" }, text.fields.none),
-        [...store.categories.values()]
-          .sort((a, b) => a.name.localeCompare(b.name))
-          .map((c) => h("option", { value: String(c.id), selected: c.id === invoice.category_id }, c.name)),
-      ),
-      status: h(
-        "select",
-        { id: "d-status" },
-        Object.entries(text.statuses)
-          .filter(([value]) => value === invoice.status || canMoveTo(invoice.status, value))
-          .map(([value, label]) => h("option", { value, selected: value === invoice.status }, label)),
-      ),
-    };
-    for (const name of AMOUNT_FIELDS) {
-      inputs[name] = h("input", {
-        id: `d-${name}`,
-        type: "text",
-        inputMode: "decimal",
-        class: "mono num-input",
-        value: invoice[name],
-        required: true,
-        autocomplete: "off",
-      });
-    }
-    inputs.supplier_id.value = String(invoice.supplier_id);
-    inputs.category_id.value = invoice.category_id === null ? "" : String(invoice.category_id);
-
-    const dialog = h("dialog", { class: "dialog", "aria-labelledby": "detail-title" });
-    const save = h("button", { class: "btn primary", type: "submit" }, text.detail.save);
-
-    function current() {
-      return {
-        number: inputs.number.value.trim(),
-        issue_date: inputs.issue_date.value,
-        due_date: inputs.due_date.value === "" ? null : inputs.due_date.value,
-        tags: [...new Set(inputs.tags.value.split(",").map((t) => t.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))].sort(),
-        currency: inputs.currency.value.trim().toUpperCase(),
-        supplier_id: Number(inputs.supplier_id.value),
-        category_id: inputs.category_id.value === "" ? null : Number(inputs.category_id.value),
-        status: inputs.status.value,
-        ...Object.fromEntries(AMOUNT_FIELDS.map((name) => [name, inputs[name].value.trim()])),
-      };
-    }
-
-    // Only what the person changed is sent, so a stale form never overwrites other fields.
-    function changes() {
-      const now = current();
-      const out = {};
-      for (const [name, value] of Object.entries(now)) {
-        const before = invoice[name];
-        const same = name === "tags"
-          ? value.join("\u0000") === [...before].sort().join("\u0000")
-          : AMOUNT_FIELDS.includes(name) ? Number(value) === Number(before) && value !== "" : value === before;
-        if (!same) out[name] = value;
-      }
-      return out;
-    }
-
-    async function onSave(event) {
-      event.preventDefault();
-      show(error, "");
-      const body = changes();
-      if (Object.keys(body).length === 0) {
-        dialog.close();
-        return;
-      }
-      save.disabled = true;
-      try {
-        await request("PATCH", `/invoices/${invoice.id}`, { json: body });
-        dialog.close();
-        ctx.refreshUsage();
-        await fetchPage();
-      } catch (failure) {
-        show(error, explain(failure));
-        save.disabled = false;
-      }
-    }
-
-    async function onConfirm() {
-      try {
-        await request("POST", `/invoices/${invoice.id}/review`);
-        dialog.close();
-        await fetchPage();
-      } catch (failure) {
-        show(error, explain(failure));
-      }
-    }
-
-    async function onDelete() {
-      try {
-        await request("DELETE", `/invoices/${invoice.id}`);
-        dialog.close();
-        await fetchPage();
-      } catch (failure) {
-        show(error, explain(failure));
-      }
-    }
-
-    const reviewBox = invoice.needs_review
-      ? h(
-          "div",
-          { class: "review-box", role: "note" },
-          h("strong", null, text.review.title),
-          h("p", null, text.review.explain),
-          h("p", { class: "hint" }, reasonsText(invoice.review_reasons)),
-          h("button", { class: "btn small", type: "button", onclick: onConfirm }, text.review.confirm),
-        )
-      : null;
-
-    dialog.append(
-      h(
-        "form",
-        { class: "detail-form", onsubmit: onSave },
-        h(
-          "header",
-          { class: "dialog-head" },
-          h("h2", { id: "detail-title" }, text.extract.invoiceNo(invoice.number)),
-          h("button", { class: "btn ghost small", type: "button", onclick: () => dialog.close(), "aria-label": text.common.close }, "✕"),
-        ),
-        h(
-          "p",
-          { class: "muted" },
-          invoice.extracted ? text.detail.fromExtraction : text.detail.manual,
-          " · ",
-          dateTime(invoice.created_at),
-        ),
-        reviewBox,
-        h(
-          "div",
-          { class: "grid-2" },
-          field(text.fields.number, inputs.number, { id: "d-number" }),
-          field(text.fields.issued, inputs.issue_date, { id: "d-date" }),
-          field(text.fields.due, inputs.due_date, { id: "d-due" }),
-          field(text.fields.supplier, inputs.supplier_id, { id: "d-supplier" }),
-          field(text.fields.category, inputs.category_id, { id: "d-category" }),
-          field(text.fields.base, inputs.base_amount, { id: "d-base_amount" }),
-          field(text.fields.tax, inputs.tax_amount, { id: "d-tax_amount" }),
-          field(text.fields.withholding, inputs.withholding_amount, { id: "d-withholding_amount", hint: text.detail.withholdingHint }),
-          field(text.fields.total, inputs.total_amount, { id: "d-total_amount" }),
-          field(text.fields.currency, inputs.currency, { id: "d-currency" }),
-          field(text.fields.status, inputs.status, { id: "d-status" }),
-          field(text.fields.tags, inputs.tags, { id: "d-tags", hint: text.fields.tagsHint }),
-        ),
-        h("p", { class: "hint" }, text.detail.checkHint),
-        error,
-        h(
-          "footer",
-          { class: "dialog-foot" },
-          confirmButton({ label: text.detail.delete, confirmLabel: text.detail.deleteConfirm, onConfirm: onDelete }),
-          h("div", { class: "actions" }, h("button", { class: "btn ghost", type: "button", onclick: () => dialog.close() }, text.common.cancel), save),
-        ),
-      ),
-    );
-    dialog.addEventListener("close", () => dialog.remove());
-    document.body.append(dialog);
-    dialog.showModal();
   }
 
   // Names first (the API returns ids), then the first page.
@@ -576,7 +375,7 @@ export function invoicesView(ctx) {
       "div",
       { class: "title-row" },
       h("h1", { id: "invoices-title" }, text.invoices.title),
-      h("div", { class: "actions" }, trashButton, exporting),
+      h("div", { class: "actions" }, actions),
     ),
     exportError,
     h(
@@ -591,6 +390,7 @@ export function invoicesView(ctx) {
       h("div", { class: "check" }, overdue, h("label", { for: "f-overdue" }, text.invoices.onlyOverdue)),
       reset,
     ),
+    viewOptions(),
     body,
   );
 }

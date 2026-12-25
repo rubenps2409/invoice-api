@@ -5,6 +5,8 @@ export const en = {
   brandSuffix: "/api",
 
   common: {
+    loading: "Loading…",
+    retry: "Try again",
     cancel: "Cancel",
     close: "Close",
     confirm: "Confirm",
@@ -70,6 +72,7 @@ export const en = {
   },
 
   notice: {
+    offline: "You are offline. What you see may be out of date, and nothing can be saved.",
     waking: "The server was asleep and is waking up. This can take up to a minute…",
   },
 
@@ -119,6 +122,12 @@ export const en = {
   },
 
   invoices: {
+    exportJson: "Export JSON",
+    moreOptions: "More filters and columns",
+    minTotal: "Total from",
+    maxTotal: "Total to",
+    pageSize: "Rows per page",
+    showColumns: "Columns",
     title: "Invoices",
     search: "Search",
     searchPlaceholder: "Number or supplier",
@@ -146,7 +155,6 @@ export const en = {
     next: "Next",
     pageOf: (page, pages) => `Page ${page} of ${pages}`,
     range: (first, last, total) => `${first}–${last} of ${total}`,
-    loading: "Loading…",
     empty: "No invoices match.",
     emptyFirst: "No invoices yet. Extract your first one.",
     goExtract: "Extract an invoice",
@@ -174,6 +182,9 @@ export const en = {
   },
 
   summary: {
+    month: "Month",
+    asTable: "See the months as a table",
+    chartLabel: (currency, peak) => `Totals per month in ${currency}. Highest: ${peak}. Use the arrow keys to read each month.`,
     title: "Summary",
     lead: "Totals of your invoices by currency, month of issue and category. Currencies are never added together.",
     empty: "No invoices to summarise yet.",
@@ -335,6 +346,7 @@ export const en = {
   },
 
   errors: {
+    offline: "You are offline. Check your connection and try again.",
     fileTooLarge: (size) => `The file is too large (${size} at most).`,
     notPdf: "That file is not a PDF.",
     pickPdf: "Choose a PDF file first.",
@@ -383,21 +395,91 @@ export const en = {
     webhook_url_refused: "That address cannot be used: it must be a public https address.",
     webhook_limit: "You have too many webhooks. Delete one first.",
     database_unavailable: "The service is temporarily unavailable.",
+    invalid_amounts: "The base plus the tax minus the withholding must equal the total.",
+    invalid_due_date: "The due date cannot be before the issue date.",
+    extraction_invalid_output: "The model did not return a valid invoice for this input.",
+    not_found: "That no longer exists.",
+    upload_invalid: "The upload is incomplete. Choose the file again.",
     internal_error: "Something went wrong. Please try again.",
   },
 
-  samples: [
-    {
-      name: "Services with VAT",
-      body: "FACTURA\nNº: F-2026-0042\nFecha: 15/10/2026\n\nEmisor: Estudio Lumbre Digital S.L.\nCIF: B12345678\nCalle Ejemplo 12, 28000 Madrid\n\nCliente: Taller Demo S.L.\nCIF: B87654321\n\nDescripción: Diseño y maquetación de sitio web\nBase imponible: 1.000,00 EUR\nIVA 21%: 210,00 EUR\nTOTAL: 1.210,00 EUR\n\nForma de pago: transferencia a 30 días.",
+  theme: {
+    label: "Colour theme",
+    system: "Auto",
+    light: "Light",
+    dark: "Dark",
+  },
+
+  shortcuts: {
+    title: "Keyboard shortcuts",
+    search: "Search invoices",
+    help: "Show this list",
+    close: "Close a dialog",
+    enable: "Use the single-key shortcuts",
+  },
+
+  batch: {
+    title: "Several invoices at once",
+    label: "Texts of the invoices",
+    placeholder: "First invoice…\n---\nSecond invoice…",
+    hint: (max) => `Put a line with only --- between one invoice and the next. Up to ${max}.`,
+    submit: "Extract them all",
+    tooMany: (n, max) => `That is ${n} invoices; the limit is ${max} at a time.`,
+    progress: (done, total) => `${done} of ${total} done…`,
+    finished: (stored, total) => `${stored} of ${total} stored.`,
+    replayed: "(already extracted)",
+    item: (n) => `Text ${n}`,
+  },
+
+  duplicates: {
+    button: "Duplicates",
+    title: "Possible duplicates",
+    lead: "Same supplier, currency and total, issued within 7 days of each other under different numbers. Open one to check it.",
+    empty: "Nothing looks repeated.",
+  },
+
+  history: {
+    title: "Change history",
+    empty: "Nothing has been changed by hand.",
+    fields: {
+      number: "Number",
+      issue_date: "Issue date",
+      due_date: "Due date",
+      supplier_id: "Supplier",
+      category_id: "Category",
+      base_amount: "Taxable base",
+      tax_amount: "Tax",
+      withholding_amount: "Withholding",
+      total_amount: "Total",
+      currency: "Currency",
+      status: "Status",
+      tags: "Tags",
+      needs_review: "Confirmed as right",
     },
-    {
-      name: "Freelancer with IRPF withholding",
-      body: "FACTURA Nº 2026/17\nFecha de emisión: 03/11/2026\n\nProfesional: Marina Vela Ejemplo\nNIF: 12345678Z\n\nCliente: Agencia Demo S.L.\n\nHonorarios por traducción técnica ........ 800,00 EUR\nIVA (21%) ................................ 168,00 EUR\nRetención IRPF (15%) ..................... -120,00 EUR\n\nTOTAL A PAGAR: 848,00 EUR",
+  },
+
+  webhooks: {
+    title: "Webhooks",
+    lead: "An address of yours that is called when an invoice changes. Every call is signed, so you can check that it comes from here.",
+    url: "Address (https, public)",
+    when: "Call it when an invoice is",
+    events: {
+      "invoice.created": "created",
+      "invoice.updated": "updated",
+      "invoice.deleted": "deleted",
     },
-    {
-      name: "English invoice in US dollars",
-      body: "INVOICE\nInvoice number: INV-3381\nDate: March 3, 2026\n\nFrom: Northwind Example LLC\nTax ID: 98-7654321\n\nBill to: Contoso Demo Inc.\n\nConsulting, 12 hours @ 150.00 USD ... 1,800.00 USD\nSales tax (8%) ....................... 144.00 USD\n\nTotal due: 1,944.00 USD",
-    },
-  ],
+    pickEvent: "Choose at least one event.",
+    add: "Add the webhook",
+    secretOnce: "Copy the signing secret now: it is not shown again.",
+    empty: "No webhooks yet.",
+    test: "Send a test",
+    testing: "Sending a test…",
+    testOk: (code) => `The address answered ${code}.`,
+    testFailed: (code) => `The test was not delivered (answer: ${code}).`,
+    enable: "Switch it back on",
+    disabled: "switched off after failing too many times",
+    lastDelivery: (when, code) => `last call ${when}, answered ${code}`,
+    never: "not called yet",
+    deleteConfirm: "Click again to delete",
+  },
 };

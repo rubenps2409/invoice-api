@@ -1,12 +1,15 @@
-// Every piece of text the page shows. The words live in strings-en.js and strings-es.js; this
-// module picks one of them. `text` is a live binding: whoever imports it sees the language that
-// is active at the moment it reads, and the page draws itself again when the language changes.
+// Every piece of text the page shows. The words live in one file per language (strings-*.js), and
+// only the one in use is loaded. `text` is a live binding: whoever imports it sees the language
+// that is active at the moment it reads, and the page draws itself again when it changes.
 
-import { en } from "./strings-en.js";
-import { es } from "./strings-es.js";
-
-const TABLES = { en, es };
+const TABLES = {
+  en: async () => (await import("./strings-en.js")).en,
+  es: async () => (await import("./strings-es.js")).es,
+  pt: async () => (await import("./strings-pt.js")).pt,
+  fr: async () => (await import("./strings-fr.js")).fr,
+};
 export const LANGUAGES = Object.keys(TABLES);
+const DEFAULT = "en";
 const STORAGE_KEY = "invoice-api.language";
 
 function stored() {
@@ -17,24 +20,24 @@ function stored() {
   }
 }
 
+// The choice made before, or else the first language of the browser that there is a table for.
 function initial() {
-  const saved = stored();
-  // hasOwn: a value from storage is never trusted to name a property.
-  if (saved && Object.hasOwn(TABLES, saved)) return saved;
-  return (navigator.language ?? "en").toLowerCase().startsWith("es") ? "es" : "en";
+  const preferred = (navigator.languages ?? []).map((code) => code.toLowerCase().split("-")[0]);
+  // hasOwn: a value from storage or from the browser is never trusted to name a property.
+  return [stored(), ...preferred].find((code) => code && Object.hasOwn(TABLES, code)) ?? DEFAULT;
 }
 
 let language = initial();
-export let text = TABLES[language];
+export let text = await TABLES[language]();
 
 export function currentLanguage() {
   return language;
 }
 
-export function setLanguage(code) {
+export async function setLanguage(code) {
   if (!Object.hasOwn(TABLES, code)) return;
+  text = await TABLES[code]();
   language = code;
-  text = TABLES[code];
   try {
     localStorage.setItem(STORAGE_KEY, code);
   } catch {

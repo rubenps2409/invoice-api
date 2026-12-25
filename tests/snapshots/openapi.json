@@ -664,6 +664,10 @@
             "title": "Email Enabled",
             "type": "boolean"
           },
+          "max_batch_items": {
+            "title": "Max Batch Items",
+            "type": "integer"
+          },
           "max_invoice_text_chars": {
             "title": "Max Invoice Text Chars",
             "type": "integer"
@@ -683,6 +687,10 @@
           "require_email_verification": {
             "title": "Require Email Verification",
             "type": "boolean"
+          },
+          "trash_retention_days": {
+            "title": "Trash Retention Days",
+            "type": "integer"
           }
         },
         "required": [
@@ -691,7 +699,9 @@
           "max_invoice_text_chars",
           "max_upload_bytes",
           "max_pdf_pages",
-          "max_scanned_pdf_pages"
+          "max_scanned_pdf_pages",
+          "max_batch_items",
+          "trash_retention_days"
         ],
         "title": "Features",
         "type": "object"

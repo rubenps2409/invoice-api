@@ -147,3 +147,13 @@ def test_a_patch_with_both_dates_checks_them():
     with pytest.raises(ValidationError, match="due_date"):
         InvoiceUpdate.model_validate({"issue_date": "2026-03-15", "due_date": "2026-03-14"})
     InvoiceUpdate.model_validate({"due_date": "2020-01-01"})
+
+
+def test_the_default_withholding_has_the_scale_of_the_column():
+    assert str(InvoiceCreate.model_validate(VALID).withholding_amount) == "0.00"
+
+
+def test_a_tag_can_be_one_letter_and_not_blank():
+    assert InvoiceCreate.model_validate({**VALID, "tags": ["A"]}).tags == ["a"]
+    with pytest.raises(ValidationError):
+        InvoiceCreate.model_validate({**VALID, "tags": ["   "]})

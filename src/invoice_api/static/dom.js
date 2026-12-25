@@ -25,6 +25,15 @@ export function h(tag, props, ...children) {
   return el;
 }
 
+// The same for SVG, whose elements live in their own namespace and only take attributes.
+const SVG = "http://www.w3.org/2000/svg"; // a name, not an address: nothing is fetched
+export function s(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attrs ?? {})) el.setAttribute(name, String(value));
+  el.append(...children);
+  return el;
+}
+
 export function clear(el) {
   el.replaceChildren();
   return el;

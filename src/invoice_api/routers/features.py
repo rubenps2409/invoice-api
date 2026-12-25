@@ -16,4 +16,6 @@ async def read_features():
         max_upload_bytes=settings.MAX_UPLOAD_BYTES,
         max_pdf_pages=settings.MAX_PDF_PAGES,
         max_scanned_pdf_pages=settings.MAX_SCANNED_PDF_PAGES,
+        max_batch_items=settings.MAX_BATCH_ITEMS,
+        trash_retention_days=settings.TRASH_RETENTION_DAYS,
     )

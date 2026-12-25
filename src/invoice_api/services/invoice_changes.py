@@ -107,4 +107,6 @@ def confirm(db: AsyncSession, invoice: Invoice) -> None:
 def _history_text(value: object) -> str | None:
     if value is None:
         return None
+    if isinstance(value, list):
+        return ", ".join(value) or None
     return value.value if isinstance(value, InvoiceStatus) else str(value)

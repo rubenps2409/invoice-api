@@ -25,6 +25,8 @@ from invoice_api.normalization import (
         ("12345678Z", "12345678Z"),
         ("DE123456789", "DE123456789"),
         ("FR12 345678901", "FR12345678901"),
+        ("AB123", "AB123"),  # the shortest and the longest that are accepted
+        ("1" * 20, "1" * 20),
     ],
 )
 def test_tax_ids_are_reduced_to_a_canonical_form(raw, expected):
@@ -41,6 +43,7 @@ def test_tax_ids_are_reduced_to_a_canonical_form(raw, expected):
         "none",
         "unknown",
         "B1",
+        "AB12",
         "12",
         "ABCDEFGH",
         "B123 45678 ñ",
@@ -139,6 +142,11 @@ def test_printed_amounts_does_not_invent_a_sum():
 
     assert Decimal("771.00") in printed_amounts(text)
     assert Decimal("726.00") not in printed_amounts(text)  # base + tax: never printed
+
+
+def test_repeated_separators_have_a_single_reading():
+    assert printed_amounts("Total 1.512.000") == {Decimal("1512000")}
+    assert printed_amounts("Total 1.512") == {Decimal("1512"), Decimal("1.51")}
 
 
 def test_printed_amounts_of_a_text_without_numbers_is_empty():

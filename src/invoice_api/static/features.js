@@ -10,6 +10,8 @@ export const features = {
   max_upload_bytes: 5 * 1024 * 1024,
   max_pdf_pages: 10,
   max_scanned_pdf_pages: 3,
+  max_batch_items: 5,
+  trash_retention_days: 30,
 };
 
 export async function loadFeatures() {

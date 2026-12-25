@@ -32,6 +32,14 @@ def test_the_window_accepts_one_step_each_way_only():
     assert totp.matching_step(secret, totp.code_at(secret, step - 2), now) is None
 
 
+def test_the_secret_has_the_size_the_rfc_asks_for_and_depends_on_user_and_salt():
+    salt = totp.new_salt()
+    assert len(salt) == 32  # 16 random bytes in hexadecimal
+    assert len(totp.secret_for(1, salt)) == 20  # the output of SHA-1 (RFC 4226, 4)
+    assert totp.secret_for(1, salt) != totp.secret_for(2, salt)
+    assert totp.secret_for(1, salt) != totp.secret_for(1, totp.new_salt())
+
+
 @pytest.mark.parametrize(
     "code", ["", "12345", "1234567", "abcdef", "١٢٣٤٥٦", " 12345", "12 456"]
 )

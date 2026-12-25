@@ -6,6 +6,8 @@ export const es = {
   brandSuffix: "/api",
 
   common: {
+    loading: "Cargando…",
+    retry: "Reintentar",
     cancel: "Cancelar",
     close: "Cerrar",
     confirm: "Confirmar",
@@ -71,6 +73,7 @@ export const es = {
   },
 
   notice: {
+    offline: "No tienes conexión. Lo que ves puede estar desactualizado y no se puede guardar nada.",
     waking: "El servidor estaba dormido y se está despertando. Puede tardar hasta un minuto…",
   },
 
@@ -120,6 +123,12 @@ export const es = {
   },
 
   invoices: {
+    exportJson: "Exportar JSON",
+    moreOptions: "Más filtros y columnas",
+    minTotal: "Total desde",
+    maxTotal: "Total hasta",
+    pageSize: "Filas por página",
+    showColumns: "Columnas",
     title: "Facturas",
     search: "Buscar",
     searchPlaceholder: "Número o proveedor",
@@ -147,7 +156,6 @@ export const es = {
     next: "Siguiente",
     pageOf: (page, pages) => `Página ${page} de ${pages}`,
     range: (first, last, total) => `${first}–${last} de ${total}`,
-    loading: "Cargando…",
     empty: "Ninguna factura coincide.",
     emptyFirst: "Todavía no hay facturas. Extrae la primera.",
     goExtract: "Extraer una factura",
@@ -175,6 +183,9 @@ export const es = {
   },
 
   summary: {
+    month: "Mes",
+    asTable: "Ver los meses en una tabla",
+    chartLabel: (currency, peak) => `Totales por mes en ${currency}. El más alto: ${peak}. Usa las flechas para leer cada mes.`,
     title: "Resumen",
     lead: "Totales de tus facturas por moneda, mes de emisión y categoría. Las monedas nunca se suman entre sí.",
     empty: "Todavía no hay facturas que resumir.",
@@ -336,6 +347,7 @@ export const es = {
   },
 
   errors: {
+    offline: "No tienes conexión. Compruébala e inténtalo de nuevo.",
     fileTooLarge: (size) => `El archivo es demasiado grande (${size} como máximo).`,
     notPdf: "Ese archivo no es un PDF.",
     pickPdf: "Elige primero un archivo PDF.",
@@ -384,21 +396,91 @@ export const es = {
     webhook_url_refused: "Esa dirección no se puede usar: tiene que ser una dirección https pública.",
     webhook_limit: "Tienes demasiados webhooks. Elimina uno primero.",
     database_unavailable: "El servicio no está disponible temporalmente.",
+    invalid_amounts: "La base más el impuesto menos la retención tiene que ser igual al total.",
+    invalid_due_date: "El vencimiento no puede ser anterior a la fecha de emisión.",
+    extraction_invalid_output: "El modelo no devolvió una factura válida para esta entrada.",
+    not_found: "Eso ya no existe.",
+    upload_invalid: "El archivo llegó incompleto. Elígelo otra vez.",
     internal_error: "Algo ha fallado. Inténtalo de nuevo.",
   },
 
-  samples: [
-    {
-      name: "Servicios con IVA",
-      body: "FACTURA\nNº: F-2026-0042\nFecha: 15/10/2026\n\nEmisor: Estudio Lumbre Digital S.L.\nCIF: B12345678\nCalle Ejemplo 12, 28000 Madrid\n\nCliente: Taller Demo S.L.\nCIF: B87654321\n\nDescripción: Diseño y maquetación de sitio web\nBase imponible: 1.000,00 EUR\nIVA 21%: 210,00 EUR\nTOTAL: 1.210,00 EUR\n\nForma de pago: transferencia a 30 días.",
+  theme: {
+    label: "Tema de color",
+    system: "Auto",
+    light: "Claro",
+    dark: "Oscuro",
+  },
+
+  shortcuts: {
+    title: "Atajos de teclado",
+    search: "Buscar facturas",
+    help: "Mostrar esta lista",
+    close: "Cerrar un diálogo",
+    enable: "Usar los atajos de una sola tecla",
+  },
+
+  batch: {
+    title: "Varias facturas a la vez",
+    label: "Textos de las facturas",
+    placeholder: "Primera factura…\n---\nSegunda factura…",
+    hint: (max) => `Pon una línea con solo --- entre una factura y la siguiente. Hasta ${max}.`,
+    submit: "Extraerlas todas",
+    tooMany: (n, max) => `Son ${n} facturas; el límite es de ${max} a la vez.`,
+    progress: (done, total) => `${done} de ${total} listas…`,
+    finished: (stored, total) => `${stored} de ${total} guardadas.`,
+    replayed: "(ya extraída)",
+    item: (n) => `Texto ${n}`,
+  },
+
+  duplicates: {
+    button: "Duplicadas",
+    title: "Posibles duplicadas",
+    lead: "Mismo proveedor, moneda y total, emitidas con menos de 7 días de diferencia y con números distintos. Abre una para revisarla.",
+    empty: "No parece haber ninguna repetida.",
+  },
+
+  history: {
+    title: "Historial de cambios",
+    empty: "No se ha cambiado nada a mano.",
+    fields: {
+      number: "Número",
+      issue_date: "Fecha de emisión",
+      due_date: "Vencimiento",
+      supplier_id: "Proveedor",
+      category_id: "Categoría",
+      base_amount: "Base imponible",
+      tax_amount: "Impuesto",
+      withholding_amount: "Retención",
+      total_amount: "Total",
+      currency: "Moneda",
+      status: "Estado",
+      tags: "Etiquetas",
+      needs_review: "Confirmada como correcta",
     },
-    {
-      name: "Autónoma con retención de IRPF",
-      body: "FACTURA Nº 2026/17\nFecha de emisión: 03/11/2026\n\nProfesional: Marina Vela Ejemplo\nNIF: 12345678Z\n\nCliente: Agencia Demo S.L.\n\nHonorarios por traducción técnica ........ 800,00 EUR\nIVA (21%) ................................ 168,00 EUR\nRetención IRPF (15%) ..................... -120,00 EUR\n\nTOTAL A PAGAR: 848,00 EUR",
+  },
+
+  webhooks: {
+    title: "Webhooks",
+    lead: "Una dirección tuya a la que se llama cuando cambia una factura. Cada llamada va firmada, para que puedas comprobar que viene de aquí.",
+    url: "Dirección (https, pública)",
+    when: "Llamar cuando una factura se",
+    events: {
+      "invoice.created": "crea",
+      "invoice.updated": "modifica",
+      "invoice.deleted": "elimina",
     },
-    {
-      name: "Factura en inglés en dólares",
-      body: "INVOICE\nInvoice number: INV-3381\nDate: March 3, 2026\n\nFrom: Northwind Example LLC\nTax ID: 98-7654321\n\nBill to: Contoso Demo Inc.\n\nConsulting, 12 hours @ 150.00 USD ... 1,800.00 USD\nSales tax (8%) ....................... 144.00 USD\n\nTotal due: 1,944.00 USD",
-    },
-  ],
+    pickEvent: "Elige al menos un evento.",
+    add: "Añadir el webhook",
+    secretOnce: "Copia ahora el secreto de firma: no se vuelve a mostrar.",
+    empty: "Todavía no hay webhooks.",
+    test: "Enviar una prueba",
+    testing: "Enviando una prueba…",
+    testOk: (code) => `La dirección respondió ${code}.`,
+    testFailed: (code) => `La prueba no se entregó (respuesta: ${code}).`,
+    enable: "Volver a activarlo",
+    disabled: "desactivado tras fallar demasiadas veces",
+    lastDelivery: (when, code) => `última llamada ${when}, respondió ${code}`,
+    never: "aún no se ha llamado",
+    deleteConfirm: "Pulsa otra vez para eliminar",
+  },
 };

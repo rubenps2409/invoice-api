@@ -3,6 +3,7 @@
 // Drives Chrome over the DevTools protocol (Node 22+, no dependencies). Exits 1 on any failure
 // or on any error in the page's console.
 import { spawn } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,8 @@ const chrome = spawn(
   { stdio: "ignore" },
 );
 
+const PASSWORD = "Correct-horse-9battery";
+let expected401 = false;
 const failures = [];
 const problems = [];
 const check = (name, ok, detail = "") => {
@@ -48,7 +51,10 @@ ws.onmessage = (m) => {
   if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); }
   if (d.method === "Runtime.exceptionThrown") problems.push(`exception: ${d.params.exceptionDetails.text}`);
   if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") problems.push("console.error");
-  if (d.method === "Log.entryAdded" && d.params.entry.level === "error") problems.push(`log: ${d.params.entry.text} ${d.params.entry.url ?? ""}`);
+  if (d.method === "Log.entryAdded" && d.params.entry.level === "error") {
+    if (expected401 && d.params.entry.text.includes("401")) return;
+    problems.push(`log: ${d.params.entry.text} ${d.params.entry.url ?? ""}`);
+  }
 };
 const send = (method, params = {}) =>
   new Promise((resolve) => { const id = ++nextId; pending.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
@@ -62,17 +68,44 @@ const waitFor = async (expression, ms = 8000) => {
   return false;
 };
 
+// The page's language menu; every label below is the English one unless it says otherwise.
+const pick = (id, value) =>
+  ev(`(() => { const s = document.querySelector('#${id}'); s.value = '${value}'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`);
+const fill = (values) =>
+  ev(`(() => { for (const [id, value] of Object.entries(${JSON.stringify(values)})) { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', {bubbles: true})); el.dispatchEvent(new Event('change', {bubbles: true})); } })()`);
+// Clicks the button (or tab, or summary) with this exact text, inside `scope`.
+const press = async (label, scope = "body") => {
+  const find = `[...document.querySelectorAll('${scope} button, ${scope} summary, ${scope} a')].find((b) => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`;
+  if (!(await waitFor(`!!${find}`))) throw new Error(`no button "${label}" in ${scope}`);
+  await ev(`${find}.click()`);
+};
+const key = (k) => ev(`document.dispatchEvent(new KeyboardEvent('keydown', {key: '${k}', bubbles: true}))`);
+const seen = (selector, words) => waitFor(`document.querySelector('${selector}')?.innerText.includes(${JSON.stringify(words)})`);
+const rows = (n) => waitFor(`document.querySelectorAll('#main tbody tr').length === ${n}`);
+
+// The code an authenticator app shows (RFC 6238).
+function totp(secret) {
+  let bits = "";
+  for (const c of secret.replace(/[^A-Z2-7]/g, "")) bits += "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0");
+  const bytes = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const digest = createHmac("sha1", bytes).update(step).digest();
+  const number = digest.readUInt32BE(digest[19] & 15) & 0x7fffffff;
+  return String(number % 1e6).padStart(6, "0");
+}
+
 try {
   await send("Runtime.enable"); await send("Log.enable"); await send("Page.enable");
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: `${BASE}/` });
 
   check("the sign-in page loads", await waitFor(`!!document.querySelector('#email')`));
-  await ev(`document.querySelector('.lang-btn[lang=en]').click()`);
+  await pick("language", "en");
 
   const email = `e2e-${Date.now()}@example.com`;
   await ev(`document.querySelectorAll('.seg')[1].click()`);
-  await ev(`(() => { const f = document.querySelector('form'); f.querySelector('#email').value = '${email}'; f.querySelector('#password').value = 'Correct-horse-9battery'; f.requestSubmit(); })()`);
+  await ev(`(() => { const f = document.querySelector('form'); f.querySelector('#email').value = '${email}'; f.querySelector('#password').value = '${PASSWORD}'; f.requestSubmit(); })()`);
   check("registering signs in", await waitFor(`!!document.querySelector('.tabs')`));
   check("the usage meter shows", await waitFor(`document.querySelector('.usage-value')?.textContent.includes('$')`));
 
@@ -89,21 +122,120 @@ try {
   check("the invoices list shows both rows", await waitFor(`document.querySelectorAll('#main tbody tr').length === 2`));
   check("a hostile name is shown as text and does not run", (await ev(`document.querySelector('#main tbody').textContent.includes('<img src=x')`)) && !(await ev(`window.__pwned`)));
 
-  await ev(`document.querySelector('#main tbody a, #main tbody button')?.click()`);
-  check("the detail dialog opens", await waitFor(`document.querySelector('dialog')?.open === true`));
-  await ev(`document.querySelector('dialog').close()`);
+  // --- one invoice: change it, see the change, delete it, bring it back
+  const open = async (number) => { await press(number, "#main tbody"); await waitFor(`document.querySelector('dialog')?.open === true`); };
+  await open("A-1");
+  check("the detail dialog opens", await ev(`document.querySelector('dialog').open`));
+  await fill({ "d-tags": "Office, travel" });
+  await press("Save changes", "dialog");
+  check("a tag added by hand shows in the list", await seen("#main tbody", "travel"));
+  await open("A-1");
+  await press("Change history", "dialog");
+  check("the history tells what was changed", await seen("dialog .history", "office, travel"));
+  await press("Delete invoice", "dialog");
+  await press("Click again to delete", "dialog");
+  check("a deleted invoice leaves the list", await rows(1));
+  await press("Trash", "#main");
+  await press("Restore", "dialog");
+  check("the trash brings it back", await rows(2));
+  await press("✕", "dialog");
 
-  await ev(`document.querySelector('#f-q').value = 'A-2'; document.querySelector('#f-q').dispatchEvent(new Event('input', {bubbles: true}))`);
-  check("searching narrows the list", await waitFor(`document.querySelectorAll('#main tbody tr').length === 1`));
+  // --- the list: search, amounts, columns
+  await fill({ "f-q": "A-2" });
+  check("searching narrows the list", await rows(1));
+  await press("Reset", "#main");
+  await rows(2);
+  await fill({ "f-max": "150" });
+  check("a range of totals narrows the list", await rows(1));
+  await press("Reset", "#main");
+  await rows(2);
+  await ev(`document.getElementById('v-category').click()`);
+  check("a column can be hidden", await waitFor(`!document.querySelector('#main thead').textContent.includes('Category')`));
+  await press("Duplicates", "#main");
+  check("the duplicates dialog answers", await seen("dialog", "Nothing looks repeated"));
+  await press("✕", "dialog");
 
+  // --- the summary
   await ev(`location.hash = 'summary'`);
-  check("the summary shows the total", await waitFor(`document.getElementById('main').innerText.includes('363')`));
+  check("the summary shows the total", await seen("#main", "363"));
+  check("the chart has a column for each month", await waitFor(`document.querySelectorAll('.chart .column').length === 2`));
+  await ev(`(() => { const c = document.querySelector('.chart'); c.dispatchEvent(new KeyboardEvent('keydown', {key: 'End'})); })()`);
+  check("the arrow keys read the chart", await seen(".chart-tip", "242"));
 
-  await ev(`location.hash = 'account'`);
-  check("the account page loads", await waitFor(`document.getElementById('main').innerText.includes('${email}')`));
+  // --- extraction, with the server's answers replaced: no model is called
+  await ev(`(() => {
+    const real = window.fetch;
+    const invoice = (number) => ({ id: 1, number, supplier_id: ${supplier.id}, category_id: null, base_amount: '10.00', tax_amount: '2.10', withholding_amount: '0.00', total_amount: '12.10', currency: 'EUR', issue_date: '2026-11-08', due_date: null, tags: [], status: 'pending', extracted: true, needs_review: false, review_reasons: [] });
+    const json = (body, status) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = (url, options) => {
+      if (String(url).endsWith('/invoices/extract')) return Promise.resolve(json(invoice('X-1'), 201));
+      if (String(url).endsWith('/invoices/extract-batch')) return Promise.resolve(json({ results: [
+        { index: 0, status_code: 201, invoice: invoice('X-2'), replay: false, detail: null, code: null },
+        { index: 1, status_code: 409, invoice: null, replay: false, detail: 'x', code: 'duplicate_invoice' } ] }, 200));
+      return real(url, options);
+    };
+  })()`);
+  await ev(`location.hash = 'extract'`);
+  await waitFor(`!!document.getElementById('invoice-text')`);
+  await press("Use a sample", "#main");
+  await press("Extract invoice", "#main");
+  check("an extraction shows its slip", await seen(".slip", "X-1"));
+  await press("Several invoices at once", "#main");
+  await fill({ "batch-text": "one\n---\ntwo" });
+  await press("Extract them all", "#main");
+  check("a batch tells which ones were stored", await seen(".batch-results", "X-2"));
+  check("and why the others were not", (await seen(".batch-results", "already have an invoice")) && (await seen("#main .result", "1 of 2 stored")));
 
-  await ev(`document.querySelector('.lang-btn[lang=es]').click()`);
-  check("switching language redraws the page", await waitFor(`document.querySelector('.tabs a')?.textContent === 'Extraer'`));
+  // --- keyboard, theme, languages
+  await key("2");
+  check("a digit goes to a section", await waitFor(`location.hash === '#invoices'`));
+  await key("?");
+  check("? lists the shortcuts", await seen("dialog", "Keyboard shortcuts"));
+  await press("✕", "dialog");
+  await ev(`document.querySelector('.skip').click()`);
+  check("the skip link stays in the section", await ev(`location.hash === '#invoices' && document.activeElement.tagName === 'H1'`));
+  const background = () => ev(`getComputedStyle(document.body).backgroundColor`);
+  await pick("theme", "light");
+  const light = await background();
+  await pick("theme", "dark");
+  check("the theme can be chosen", light !== (await background()));
+  await pick("theme", "system");
+  for (const [code, word] of [["es", "Extraer"], ["pt", "Extrair"], ["fr", "Extraire"], ["en", "Extract"]]) {
+    await pick("language", code);
+    check(`the page speaks ${code}`, await waitFor(`document.querySelector('.tabs a')?.textContent === '${word}'`));
+  }
+
+  // --- a phone: nothing wider than the screen
+  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
+  for (const tab of ["extract", "invoices", "summary", "suppliers", "categories", "account"]) {
+    await ev(`location.hash = '${tab}'`);
+    await waitFor(`!document.querySelector('.loading')`);
+    const wide = await ev(`document.documentElement.scrollWidth - window.innerWidth`);
+    check(`${tab} fits a phone`, wide <= 0, `${wide}px too wide`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 900, deviceScaleFactor: 1, mobile: false });
+
+  // --- the account: keys and the second factor
+  check("the account page loads", await seen("#main", email));
+  await fill({ "key-name": "smoke" });
+  await press("Create a key", "#main");
+  check("a new API key is shown once", await waitFor(`[...document.querySelectorAll('.secret')].some((e) => e.textContent.startsWith('inv_'))`));
+  await press("Set it up", "#main");
+  await waitFor(`!!document.getElementById('tf-code')`);
+  const secret = await ev(`document.getElementById('tf-code').closest('form').querySelector('.secret').textContent`);
+  await fill({ "tf-code": totp(secret) });
+  await press("Turn it on", "#main");
+  check("the second factor gives recovery codes", await waitFor(`document.querySelectorAll('.recovery li').length > 5`));
+  const recovery = await ev(`document.querySelector('.recovery li').textContent`);
+  await press("Sign out");
+  await waitFor(`!!document.querySelector('#email')`);
+  await fill({ email, password: PASSWORD });
+  expected401 = true; // the first try has no code yet, and the browser logs the answer
+  await ev(`document.querySelector('form').requestSubmit()`);
+  check("signing in asks for the code", await waitFor(`document.getElementById('otp')?.offsetParent != null`));
+  await fill({ otp: recovery });
+  await ev(`document.querySelector('form').requestSubmit()`);
+  check("a recovery code signs in", await waitFor(`!!document.querySelector('.tabs')`));
 
   check("no errors in the console", problems.length === 0, JSON.stringify(problems));
 } catch (error) {

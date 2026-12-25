@@ -1,15 +1,18 @@
 """The web page: it is served next to the API without changing it, and its code keeps the
 rules that make a page that shows other people's text safe."""
 
+import gzip
 import re
 from pathlib import Path
 
 import pytest
 
+from invoice_api.errors import ErrorCode
 from invoice_api.main import _STATIC_DIR
 
 PAGE_FILES = sorted(_STATIC_DIR.glob("*"))
 SCRIPTS = sorted(_STATIC_DIR.glob("*.js"))
+LANGUAGES = [p.stem.removeprefix("strings-") for p in SCRIPTS if "strings-" in p.name]
 
 
 def index_html() -> str:
@@ -128,7 +131,8 @@ def test_the_page_loads_nothing_from_other_sites():
     for url in re.findall(r'(?:src|href)="([^"]+)"', html):
         assert not url.startswith(("http://", "https://", "//")), url
     for script in SCRIPTS:
-        assert not re.search(r"https?://", script.read_text(encoding="utf-8")), script.name
+        code = script.read_text(encoding="utf-8").replace("http://www.w3.org/2000/svg", "")
+        assert not re.search(r"https?://", code), script.name
 
 
 @pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
@@ -172,7 +176,7 @@ def test_the_login_form_matches_what_the_api_expects():
     assert "/auth/login" in auth
 
 
-# --- the two languages ----------------------------------------------------------------
+# --- the languages ---------------------------------------------------------------------
 
 
 def _key_shape(value, prefix=""):
@@ -194,14 +198,16 @@ def _dump_tables() -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
+    imports = "".join(f"import {{{c}}} from './strings-{c}.js';" for c in LANGUAGES)
+    shapes = ", ".join(f"{c}: shape({c})" for c in LANGUAGES)
     script = (
-        "import {en} from './strings-en.js'; import {es} from './strings-es.js';"
+        f"{imports}"
         "const shape = (v) => typeof v === 'function' ? 'fn:' + v.length"
         " : Array.isArray(v) ? v.map(shape)"
         " : v && typeof v === 'object'"
         " ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)]))"
         " : typeof v;"
-        "console.log(JSON.stringify({en: shape(en), es: shape(es)}));"
+        f"console.log(JSON.stringify({{{shapes}}}));"
     )
     result = subprocess.run(
         [node, "--input-type=module", "-e", script],
@@ -213,10 +219,57 @@ def _dump_tables() -> dict:
     return json.loads(result.stdout)
 
 
-def test_both_languages_have_the_same_keys_and_function_arities():
+def test_every_language_has_the_same_keys_and_function_arities():
     tables = _dump_tables()
 
-    assert tables["en"] == tables["es"]
+    for code in LANGUAGES:
+        assert tables[code] == tables["en"], code
+
+
+def test_the_page_offers_exactly_the_languages_that_have_a_file():
+    source = (_STATIC_DIR / "strings.js").read_text(encoding="utf-8")
+    names = (_STATIC_DIR / "ui.js").read_text(encoding="utf-8")
+
+    assert set(re.findall(r'import\("\./strings-(\w+)\.js"\)', source)) == set(LANGUAGES)
+    menu = re.search(r"const LANGUAGE_NAMES = \{(.*?)\}", names)
+    assert menu is not None
+    assert set(re.findall(r"(\w+):", menu.group(1))) == set(LANGUAGES)
+
+
+# The server's own sentence says more than a fixed one could, or the page never gets them.
+SHOWN_AS_SENT = {
+    ErrorCode.VALIDATION_ERROR,
+    ErrorCode.PDF_REJECTED,
+    ErrorCode.INVALID_FILTER,
+    ErrorCode.INVALID_CURSOR,
+    ErrorCode.READ_ONLY_KEY,
+    ErrorCode.METHOD_NOT_ALLOWED,
+    ErrorCode.HTTP_ERROR,
+}
+
+
+def test_every_error_code_has_a_translation():
+    translated = set(_dump_tables()["en"]["errorCodes"])
+
+    assert translated == {code.value for code in set(ErrorCode) - SHOWN_AS_SENT}
+
+
+# --- weight ---------------------------------------------------------------------------
+
+
+def test_the_page_stays_light():
+    """What a first visit downloads: everything but the other languages. There is no build
+    step to shrink it, so a limit keeps an eye on it."""
+    first_visit = [
+        path
+        for path in PAGE_FILES
+        if not path.name.startswith("strings-") or path.name == "strings-en.js"
+    ]
+    raw = sum(path.stat().st_size for path in first_visit)
+    compressed = sum(len(gzip.compress(path.read_bytes())) for path in first_visit)
+
+    assert raw < 210_000
+    assert compressed < 70_000
 
 
 def test_every_text_key_the_scripts_use_exists():
@@ -246,7 +299,7 @@ def test_the_page_offers_the_same_status_transitions_as_the_api():
 
     from invoice_api.models.invoice import STATUS_TRANSITIONS
 
-    source = (_STATIC_DIR / "invoices.js").read_text(encoding="utf-8")
+    source = (_STATIC_DIR / "invoice-detail.js").read_text(encoding="utf-8")
     found = re.search(r"const TRANSITIONS = (\{.*?\n\});", source, re.S)
     assert found is not None
     block = found.group(1)

@@ -38,7 +38,10 @@ async def test_patch_replaces_the_tags_and_clearing_is_an_empty_list(
     assert cleared.json()["tags"] == []
     assert null.status_code == 422
     history = (await client.get(f"{url}/history", headers=headers_a)).json()
-    assert [h["field"] for h in history] == ["tags", "tags"]
+    assert [(h["field"], h["old_value"], h["new_value"]) for h in history] == [
+        ("tags", "a, b", "c"),
+        ("tags", "c", None),
+    ]
 
 
 @pytest.mark.parametrize(

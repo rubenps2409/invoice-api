@@ -3,7 +3,7 @@ import { request, explain, download } from "./api.js";
 import { text } from "./strings.js";
 import { dateTime, integer } from "./format.js";
 import { features } from "./features.js";
-import { confirmButton, field, alertBox, infoBox, show } from "./ui.js";
+import { confirmButton, field, alertBox, infoBox, loading, show } from "./ui.js";
 import { securitySections } from "./security.js";
 
 function profile(ctx) {
@@ -48,7 +48,7 @@ function profile(ctx) {
 }
 
 function quality() {
-  const body = h("div", { class: "quality" }, h("p", { class: "muted" }, text.invoices.loading));
+  const body = h("div", { class: "quality" }, loading());
 
   request("GET", "/usage/quality")
     .then((q) => {

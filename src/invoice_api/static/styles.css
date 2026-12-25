@@ -1,58 +1,46 @@
 /* Invoice API: a quiet, ledger-like interface. System fonts only; numbers in a monospace face. */
 
 :root {
+  /* Every colour is a pair, light then dark. The system picks one; the theme menu fixes it. */
+  color-scheme: light dark;
+
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
-  --bg: #f3f5f8;
-  --surface: #ffffff;
-  --surface-2: #eaeef3;
-  --ink: #141a22;
-  --muted: #5a6675;
-  --line: #d8dee6;
-  --accent: #0b6b63;
-  --accent-soft: #dcf1ee;
-  --on-accent: #ffffff;
+  --bg: light-dark(#f3f5f8, #0d1217);
+  --surface: light-dark(#ffffff, #151c23);
+  --surface-2: light-dark(#eaeef3, #1c252e);
+  --ink: light-dark(#141a22, #e4eaf0);
+  --muted: light-dark(#5a6675, #93a1b0);
+  --line: light-dark(#d8dee6, #2a3541);
+  --accent: light-dark(#0b6b63, #3cc4b4);
+  --accent-soft: light-dark(#dcf1ee, #11302d);
+  --on-accent: light-dark(#ffffff, #06211e);
 
-  --pending: #85580a;
-  --pending-bg: #fdf0d2;
-  --paid: #14673a;
-  --paid-bg: #dcf2e4;
-  --partially_paid: #1d4fa3;
-  --partially_paid-bg: #e0eafb;
-  --cancelled: #535b66;
-  --cancelled-bg: #e7e9ed;
-  --danger: #b0231a;
-  --danger-bg: #fde8e5;
-  --notice-bg: #fdf0d2;
-  --notice-ink: #5b3d05;
+  --pending: light-dark(#85580a, #f2c262);
+  --pending-bg: light-dark(#fdf0d2, #3a2c0c);
+  --paid: light-dark(#14673a, #6fd39a);
+  --paid-bg: light-dark(#dcf2e4, #123123);
+  --partially_paid: light-dark(#1d4fa3, #8db4f5);
+  --partially_paid-bg: light-dark(#e0eafb, #14284a);
+  --cancelled: light-dark(#535b66, #a4adb9);
+  --cancelled-bg: light-dark(#e7e9ed, #262e38);
+  --danger: light-dark(#b0231a, #ff9486);
+  --danger-bg: light-dark(#fde8e5, #3b1814);
+  --notice-bg: light-dark(#fdf0d2, #3a2c0c);
+  --notice-ink: light-dark(#5b3d05, #f6d9a0);
+  --overdue: light-dark(#8a1c1c, #f3b4b4);
+  --overdue-bg: light-dark(#fde8e8, #3a1c1c);
+
+  --chart: light-dark(#00897b, #1aa896);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1217;
-    --surface: #151c23;
-    --surface-2: #1c252e;
-    --ink: #e4eaf0;
-    --muted: #93a1b0;
-    --line: #2a3541;
-    --accent: #3cc4b4;
-    --accent-soft: #11302d;
-    --on-accent: #06211e;
+:root[data-theme="light"] {
+  color-scheme: light;
+}
 
-    --pending: #f2c262;
-    --pending-bg: #3a2c0c;
-    --paid: #6fd39a;
-    --paid-bg: #123123;
-    --partially_paid: #8db4f5;
-    --partially_paid-bg: #14284a;
-    --cancelled: #a4adb9;
-    --cancelled-bg: #262e38;
-    --danger: #ff9486;
-    --danger-bg: #3b1814;
-    --notice-bg: #3a2c0c;
-    --notice-ink: #f6d9a0;
-  }
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -248,7 +236,11 @@ textarea {
 
 input,
 select {
-  min-height: 2.75rem;
+  height: 2.75rem;
+}
+
+input[type="checkbox"] {
+  height: auto;
 }
 
 input:focus,
@@ -309,6 +301,12 @@ textarea {
 
 .btn.ghost:hover {
   background: var(--surface-2);
+}
+
+.btn.danger {
+  background: transparent;
+  color: var(--danger);
+  border-color: var(--danger);
 }
 
 .btn.primary:hover {
@@ -669,14 +667,6 @@ textarea {
 
 /* ---- invoices ---- */
 
-.filters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 12rem)) auto;
-  align-items: end;
-  gap: 0.75rem;
-  margin-bottom: 1.25rem;
-}
-
 .table-wrap {
   overflow-x: auto;
   background: var(--surface);
@@ -784,14 +774,6 @@ textarea {
 /* ---- narrow screens ---- */
 
 @media (max-width: 640px) {
-  .filters {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .filters > :first-child {
-    grid-column: 1 / -1;
-  }
-
   .facts {
     grid-template-columns: 1fr;
     gap: 0;
@@ -876,30 +858,7 @@ textarea {
   overflow-wrap: anywhere;
 }
 
-/* --- language switch, links, banners ------------------------------------------------- */
-
-.lang {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.lang-btn {
-  font: inherit;
-  font-size: 0.78rem;
-  padding: 0.25rem 0.55rem;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-
-.lang-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
+/* --- links, banners ------------------------------------------------- */
 
 .auth-top {
   display: flex;
@@ -1012,6 +971,8 @@ tr.flagged td:first-child {
 
 .sort-btn {
   font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
   font-weight: 600;
   background: none;
   border: 0;
@@ -1123,6 +1084,27 @@ tr.flagged td:first-child {
 
 .card.block {
   margin-bottom: 1rem;
+}
+
+.card.block > :last-child,
+.card.block > :last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.card.block .hint {
+  margin-bottom: 0.9rem;
+}
+
+.card.block h2 {
+  margin-bottom: 0.4rem;
+}
+
+.card.block .field {
+  margin-bottom: 0.9rem;
+}
+
+.card.block form + :not([hidden]) {
+  margin-top: 1rem;
 }
 
 .summary-head {
@@ -1244,19 +1226,206 @@ tr.flagged td:first-child {
 }
 
 .badge.overdue {
-  background: #fde8e8;
-  color: #8a1c1c;
-}
-
-@media (prefers-color-scheme: dark) {
-  .badge.overdue {
-    background: #3a1c1c;
-    color: #f3b4b4;
-  }
+  background: var(--overdue-bg);
+  color: var(--overdue);
 }
 
 .trash li {
   padding: 0.35rem 0;
+}
+
+/* --- loading, options, dialogs --------------------------------------------------------- */
+
+.loading {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem 0;
+}
+
+.skeleton {
+  height: 1.1rem;
+  border-radius: 6px;
+  background: var(--surface-2);
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+
+.skeleton:nth-child(even) {
+  width: 85%;
+}
+
+@keyframes pulse {
+  to {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+.alert p {
+  margin: 0 0 0.6rem;
+}
+
+.small-select {
+  width: auto;
+  height: auto;
+  padding: 0.25rem 0.4rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+summary {
+  width: fit-content;
+  padding: 0.3rem 0;
+  font-weight: 600;
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+form .choices {
+  margin: 0 0 1rem;
+}
+
+.choices legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.break {
+  overflow-wrap: anywhere;
+}
+
+kbd {
+  display: inline-block;
+  min-width: 1.7rem;
+  padding: 0.05rem 0.4rem;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+/* --- several invoices at once ------------------------------------------------------------ */
+
+.batch {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.batch form {
+  margin-top: 0.75rem;
+}
+
+.batch-results {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.ok {
+  color: var(--paid);
+  font-weight: 700;
+}
+
+.failed > span {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* --- chart ------------------------------------------------------------------------------- */
+
+.chart {
+  position: relative;
+  margin: 0.75rem 0 0.5rem;
+}
+
+.chart-plot {
+  height: 200px;
+  overflow: hidden;
+}
+
+.chart svg {
+  display: block;
+}
+
+.chart .column {
+  fill: var(--chart);
+}
+
+.chart .column.on {
+  filter: brightness(1.15);
+}
+
+.chart .gridline {
+  stroke: var(--line);
+}
+
+.chart .axis {
+  stroke: var(--muted);
+}
+
+.chart .tick {
+  fill: var(--muted);
+  font: 11px var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .hit {
+  fill: transparent;
+}
+
+.chart-tip {
+  position: absolute;
+  transform: translateX(-50%);
+  display: grid;
+  padding: 0.35rem 0.6rem;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+  pointer-events: none;
+}
+
+.chart-tip span {
+  color: var(--muted);
+}
+
+.chart-table {
+  margin-bottom: 1rem;
+}
+
+/* Windows high contrast replaces fills with the system's own. */
+@media (forced-colors: active) {
+  .chart .column {
+    fill: CanvasText;
+  }
+
+  .bar-fill,
+  .meter-fill {
+    background: CanvasText;
+  }
 }
 
 /* Printing a list or a summary: the page without its controls. */
@@ -1266,7 +1435,6 @@ tr.flagged td:first-child {
   .filters,
   .pager .actions,
   .actions,
-  .lang,
   button,
   .skip {
     display: none !important;

@@ -107,7 +107,7 @@ export async function request(method, path, { json, form, file, query, auth = tr
     try {
       response = await fetch(url, { method, headers, body, signal: controller.signal });
     } catch {
-      throw new ApiError(0, text.errors.network);
+      throw new ApiError(0, navigator.onLine === false ? text.errors.offline : text.errors.network);
     }
 
     const retryHeader = Number(response.headers.get("Retry-After"));
@@ -196,15 +196,18 @@ export async function listAll(path, query = {}) {
   return items;
 }
 
+// The sentence for an error of the API: a translation of its code, or else what the server said.
+export function messageFor({ code, detail }) {
+  if (code && Object.hasOwn(text.errorCodes, code)) return text.errorCodes[code];
+  const sentence = detail || text.errors.generic;
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
 // A message a person can act on, for an error thrown by `request`.
 export function explain(error, { action } = {}) {
   if (!(error instanceof ApiError)) return text.errors.generic;
-  if (error.status === 0) return error.detail;
+  const translated = error.code && Object.hasOwn(text.errorCodes, error.code);
+  const prefix = !translated && action === "extract" && error.status === 422 ? `${text.errors.extraction422} ` : "";
   const retry = error.retryAfter ? ` ${text.errors.tryAgainIn(waitText(error.retryAfter))}` : "";
-  if (error.code && Object.hasOwn(text.errorCodes, error.code)) {
-    return `${text.errorCodes[error.code]}${retry}`;
-  }
-  const sentence = /[.!?]$/.test(error.detail) ? error.detail : `${error.detail}.`;
-  if (action === "extract" && error.status === 422) return `${text.errors.extraction422} ${sentence}`;
-  return `${sentence}${retry}`;
+  return `${prefix}${messageFor(error)}${retry}`;
 }

@@ -12,6 +12,8 @@ import { summaryView } from "./summary.js";
 import { suppliersView } from "./suppliers.js";
 import { categoriesView } from "./categories.js";
 import { accountView } from "./account.js";
+import { applyTheme, themeSwitch } from "./theme.js";
+import { installShortcuts, openShortcutsHelp } from "./shortcuts.js";
 
 const root = document.getElementById("app");
 const notice = document.getElementById("notice");
@@ -25,6 +27,7 @@ const views = {
   account: accountView,
 };
 const DEFAULT_TAB = "extract";
+const APP_NAME = "Invoice API";
 // A session is renewed when this share of its life has passed, while the page is in use.
 const RENEW_AT = 0.8;
 // The links in emails: /#/verify-email?token=… and /#/reset-password?token=…
@@ -37,10 +40,20 @@ let renewTimer = null;
 let redraw = () => {};
 
 // The server sleeps on a free plan: tell the person why the page is waiting.
-setSlowHandler((slow) => {
-  notice.textContent = slow ? text.notice.waking : "";
-  notice.hidden = !slow;
+let slow = false;
+
+function drawNotice() {
+  const message = navigator.onLine === false ? text.notice.offline : slow ? text.notice.waking : "";
+  notice.textContent = message;
+  notice.hidden = !message;
+}
+
+setSlowHandler((isSlow) => {
+  slow = isSlow;
+  drawNotice();
 });
+window.addEventListener("offline", drawNotice);
+window.addEventListener("online", drawNotice);
 
 setUnauthorizedHandler(() => showAuth(text.auth.expired));
 
@@ -48,9 +61,14 @@ function switcher() {
   return languageSwitch(currentLanguage(), changeLanguage, LANGUAGES);
 }
 
-function changeLanguage(code) {
-  setLanguage(code);
-  document.documentElement.lang = code;
+async function changeLanguage(code) {
+  try {
+    await setLanguage(code);
+  } catch {
+    /* its words could not be loaded: the page stays as it is */
+  }
+  document.documentElement.lang = currentLanguage();
+  drawNotice();
   redraw();
 }
 
@@ -90,6 +108,7 @@ function renderPanel() {
     if (link.dataset.tab === tab) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  document.title = `${text.shell.tabs[tab]} · ${APP_NAME}`;
   clear(main).append(views[tab](ctx));
   focusHeading(main.querySelector("h1"));
 }
@@ -138,6 +157,7 @@ const ctx = {
 // --- screens ----------------------------------------------------------------------------
 
 function showAuth(message) {
+  document.title = APP_NAME;
   user = null;
   usageEls = null;
   stopRenewing();
@@ -172,6 +192,12 @@ function showVerify(token) {
   clear(root).append(verifyView({ token, onDone: () => start() }));
 }
 
+// The address after # names the section, so this link must not change it.
+function skipToContent(event) {
+  event.preventDefault();
+  focusHeading(document.querySelector("#main h1"));
+}
+
 function shell() {
   const fill = h("span", { class: "meter-fill" });
   const meter = h(
@@ -189,7 +215,7 @@ function shell() {
   const unverified = features.email_enabled && !user.email_verified;
 
   return [
-    h("a", { class: "skip", href: "#main" }, text.shell.skip),
+    h("a", { class: "skip", href: "#main", onclick: skipToContent }, text.shell.skip),
     h(
       "header",
       { class: "bar" },
@@ -199,6 +225,18 @@ function shell() {
         "div",
         { class: "who" },
         switcher(),
+        themeSwitch(),
+        h(
+          "button",
+          {
+            class: "btn ghost small",
+            type: "button",
+            "aria-label": text.shortcuts.title,
+            title: text.shortcuts.title,
+            onclick: () => openShortcutsHelp(Object.keys(views)),
+          },
+          "?",
+        ),
         h("span", { class: "who-email" }, user.email),
         h("button", { class: "btn ghost small", type: "button", onclick: () => signOut(text.auth.signedOut) }, text.shell.signOut),
       ),
@@ -213,7 +251,7 @@ function shell() {
         )
       : null,
     h("nav", { class: "tabs", "aria-label": text.shell.sections }, links),
-    h("div", { id: "main", class: "main" }),
+    h("main", { id: "main", class: "main" }),
   ];
 }
 
@@ -246,7 +284,11 @@ window.addEventListener("hashchange", () => {
   if (user) renderPanel();
 });
 
+installShortcuts({ tabs: Object.keys(views), go, active: () => Boolean(user) });
+
 async function boot() {
+  applyTheme();
+  drawNotice();
   document.documentElement.lang = currentLanguage();
   await loadFeatures();
   const link = window.location.hash.match(EMAIL_LINK);

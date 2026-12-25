@@ -65,10 +65,16 @@ export function integer(value) {
 }
 
 // "2026-03" -> "Mar 2026" (the month of an issue date, as the summary groups them).
-export function monthLabel(yearMonth) {
+export function monthLabel(yearMonth, { short = false } = {}) {
   const date = new Date(`${yearMonth}-01T00:00:00Z`);
   if (Number.isNaN(date.getTime())) return yearMonth;
-  return new Intl.DateTimeFormat(currentLanguage(), { month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+  return new Intl.DateTimeFormat(currentLanguage(), { month: "short", year: short ? "2-digit" : "numeric", timeZone: "UTC" }).format(date);
+}
+
+// A figure on a chart axis: in full up to 10 000, compact on an axis that goes past it.
+export function tick(value, highest) {
+  const notation = Math.abs(highest) >= 10_000 ? "compact" : "standard";
+  return new Intl.NumberFormat(currentLanguage(), { notation, maximumFractionDigits: 1 }).format(value);
 }
 
 export function fileSize(bytes) {

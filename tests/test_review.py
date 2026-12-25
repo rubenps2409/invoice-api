@@ -93,13 +93,14 @@ def test_no_tax_id_is_not_a_reason():
     assert reasons(extracted(supplier_tax_id=None)) == []
 
 
-@pytest.mark.parametrize("issued", ["1999-12-31", "2027-01-01"])
+@pytest.mark.parametrize("issued", ["1999-12-31", "2026-06-04", "2027-01-01"])
 def test_an_implausible_date_is_flagged(issued):
     assert ReviewReason.DATE_IMPLAUSIBLE in reasons(extracted(issue_date=issued))
 
 
-def test_a_date_a_day_ahead_is_tolerated():
-    assert reasons(extracted(issue_date="2026-06-02")) == []
+@pytest.mark.parametrize("issued", ["2000-01-01", "2026-06-02", "2026-06-03"])
+def test_the_first_date_and_two_days_ahead_are_tolerated(issued):
+    assert reasons(extracted(issue_date=issued)) == []
 
 
 def test_several_reasons_come_together():

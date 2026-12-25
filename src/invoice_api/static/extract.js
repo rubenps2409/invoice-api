@@ -5,6 +5,8 @@ import { money, isoDate, isZero, negate, fileSize, integer } from "./format.js";
 import { store } from "./store.js";
 import { features } from "./features.js";
 import { statusBadge, reviewBadge, reasonsText } from "./ui.js";
+import { SAMPLES } from "./samples.js";
+import { batchForm, resultsList } from "./batch.js";
 
 function slip(invoice, { onAnother, onViewAll, onConfirm }) {
   const supplier = store.suppliers.get(invoice.supplier_id);
@@ -86,7 +88,7 @@ export function extractView(ctx) {
       class: "btn ghost",
       type: "button",
       onclick: () => {
-        input.value = text.samples[sampleIndex % text.samples.length].body;
+        input.value = SAMPLES[sampleIndex % SAMPLES.length];
         sampleIndex += 1;
         updateCounter();
         input.focus();
@@ -95,19 +97,20 @@ export function extractView(ctx) {
     text.extract.sample,
   );
 
-  let chosen = null;
+  let chosen = [];
   const fileInput = h("input", {
     id: "invoice-file",
     class: "file-input",
     type: "file",
     accept: "application/pdf,.pdf",
+    multiple: true,
     "aria-describedby": "file-lead",
   });
   const fileName = h("span", { class: "file-name" });
   const fileError = h("p", { class: "alert", role: "alert", hidden: true });
   const removeFile = h(
     "button",
-    { class: "btn ghost", type: "button", hidden: true, onclick: () => pick(null) },
+    { class: "btn ghost", type: "button", hidden: true, onclick: () => pick([]) },
     text.extract.removeFile,
   );
   const submitPdf = h("button", { class: "btn primary", type: "submit", disabled: true }, text.extract.submitPdf);
@@ -130,30 +133,35 @@ export function extractView(ctx) {
     return null;
   }
 
-  async function pick(file) {
+  async function pick(files) {
     fileError.hidden = true;
-    chosen = null;
+    chosen = [];
     fileName.textContent = "";
     removeFile.hidden = true;
     submitPdf.disabled = true;
-    if (!file) {
+    if (files.length === 0) {
       fileInput.value = "";
       return;
     }
-    const problem = await validPdf(file);
+    let problem = files.length > features.max_batch_items ? text.batch.tooMany(files.length, features.max_batch_items) : null;
+    for (const file of files) {
+      if (problem) break;
+      problem = await validPdf(file);
+      if (problem && files.length > 1) problem = `${file.name}: ${problem}`;
+    }
     if (problem) {
       fileError.textContent = problem;
       fileError.hidden = false;
       fileInput.value = "";
       return;
     }
-    chosen = file;
-    fileName.textContent = `${file.name} · ${fileSize(file.size)}`;
+    chosen = files;
+    fileName.textContent = files.map((file) => `${file.name} · ${fileSize(file.size)}`).join(", ");
     removeFile.hidden = false;
     submitPdf.disabled = false;
   }
 
-  fileInput.addEventListener("change", () => pick(fileInput.files[0] ?? null));
+  fileInput.addEventListener("change", () => pick([...fileInput.files]));
   for (const type of ["dragenter", "dragover"]) {
     drop.addEventListener(type, (event) => {
       event.preventDefault();
@@ -165,7 +173,7 @@ export function extractView(ctx) {
   }
   drop.addEventListener("drop", (event) => {
     event.preventDefault();
-    pick(event.dataTransfer?.files?.[0] ?? null);
+    pick([...(event.dataTransfer?.files ?? [])]);
   });
 
   function updateCounter() {
@@ -175,11 +183,12 @@ export function extractView(ctx) {
 
   function setBusy(busy) {
     submit.disabled = busy;
-    submitPdf.disabled = busy || !chosen;
+    submitPdf.disabled = busy || chosen.length === 0;
     fileInput.disabled = busy;
     removeFile.disabled = busy;
     sample.disabled = busy;
     input.readOnly = busy;
+    batch.setBusy(busy);
   }
 
   function show(...nodes) {
@@ -214,11 +223,61 @@ export function extractView(ctx) {
 
   async function runPdf(event) {
     event.preventDefault();
-    if (!chosen) {
-      failure(text.errors.pickPdf);
-      return;
+    if (chosen.length === 0) failure(text.errors.pickPdf);
+    else if (chosen.length === 1) await extract({ path: "/invoices/extract-file", file: chosen[0] });
+    else await extractFiles(chosen);
+  }
+
+  // Several inputs: a list of results that grows, instead of one slip.
+  async function many(total, work) {
+    const results = resultsList();
+    setBusy(true);
+    working();
+    result.append(results.node);
+    results.progress(total);
+    try {
+      await work(results);
+    } finally {
+      result.querySelector(".working")?.remove();
+      results.finish();
+      ctx.refreshUsage();
+      setBusy(false);
     }
-    await extract({ path: "/invoices/extract-file", file: chosen });
+  }
+
+  // The names of suppliers that an extraction has just created.
+  const loadNames = () => store.load().catch(() => {});
+
+  function extractFiles(files) {
+    return many(files.length, async (results) => {
+      for (const file of files) {
+        try {
+          const { items: invoice, replay } = await requestExtraction("/invoices/extract-file", { file });
+          await loadNames();
+          results.success(file.name, invoice, replay);
+        } catch (error) {
+          results.failure(file.name, error);
+          if (error?.status === 401) break;
+        }
+        results.progress(files.length);
+      }
+    });
+  }
+
+  function extractTexts(texts) {
+    return many(texts.length, async (results) => {
+      try {
+        const answer = await request("POST", "/invoices/extract-batch", { json: { texts } });
+        await loadNames();
+        for (const item of answer.results) {
+          if (item.invoice) results.success("", item.invoice, item.replay);
+          else results.failure(text.batch.item(item.index + 1), item);
+        }
+        batch.clear();
+      } catch (error) {
+        results.failure(text.batch.title, error);
+      }
+    });
   }
 
   async function confirmInvoice(invoice) {
@@ -238,7 +297,7 @@ export function extractView(ctx) {
       slip(invoice, {
         onAnother: () => {
           clear(result);
-          pick(null);
+          pick([]);
           input.value = "";
           updateCounter();
           input.focus();
@@ -255,12 +314,7 @@ export function extractView(ctx) {
     working();
     try {
       const { items: invoice, replay } = await requestExtraction(path, payload);
-      // The extraction may have created a supplier; the names come from the lists.
-      try {
-        await store.load();
-      } catch {
-        /* the slip falls back to ids */
-      }
+      await loadNames(); // without them the slip falls back to ids
       ctx.refreshUsage();
       showSlip(invoice, { replay });
     } catch (error) {
@@ -270,6 +324,8 @@ export function extractView(ctx) {
       setBusy(false);
     }
   }
+
+  const batch = batchForm({ max: features.max_batch_items, onSubmit: extractTexts, onError: failure });
 
   return h(
     "section",
@@ -294,6 +350,7 @@ export function extractView(ctx) {
       fileError,
       h("div", { class: "form-foot" }, h("span"), h("div", { class: "actions" }, removeFile, submitPdf)),
     ),
+    batch.node,
     result,
   );
 }

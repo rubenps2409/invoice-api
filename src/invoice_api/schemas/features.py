@@ -11,3 +11,5 @@ class Features(BaseModel):
     max_upload_bytes: int
     max_pdf_pages: int
     max_scanned_pdf_pages: int
+    max_batch_items: int
+    trash_retention_days: int

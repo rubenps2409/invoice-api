@@ -70,27 +70,43 @@ export function infoBox() {
   return h("p", { class: "info", role: "status", hidden: true });
 }
 
+// What a list shows while it loads: grey lines for the eye, one word for a screen reader.
+export function loading(lines = 3) {
+  return h(
+    "div",
+    { class: "loading", role: "status" },
+    h("span", { class: "sr-only" }, text.common.loading),
+    Array.from({ length: lines }, () => h("span", { class: "skeleton", "aria-hidden": "true" })),
+  );
+}
+
+// An error where the content should be, with a way out of it.
+export function errorBox(message, onRetry) {
+  return h(
+    "div",
+    { class: "alert", role: "alert" },
+    h("p", null, message),
+    h("button", { class: "btn ghost small", type: "button", onclick: onRetry }, text.common.retry),
+  );
+}
+
 export function show(box, message) {
   box.textContent = message ?? "";
   box.hidden = !message;
 }
 
+// Each language by its own name: whoever needs the menu may not read the one in use.
+const LANGUAGE_NAMES = { en: "English", es: "Español", pt: "Português", fr: "Français" };
+
 export function languageSwitch(current, onChange, languages) {
   return h(
-    "div",
-    { class: "lang", role: "group", "aria-label": text.common.language },
-    languages.map((code) =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: "lang-btn",
-          "aria-pressed": String(code === current),
-          lang: code,
-          onclick: () => onChange(code),
-        },
-        code.toUpperCase(),
-      ),
-    ),
+    "select",
+    {
+      class: "small-select",
+      id: "language",
+      "aria-label": text.common.language,
+      onchange: (event) => onChange(event.target.value),
+    },
+    languages.map((code) => h("option", { value: code, lang: code, selected: code === current }, LANGUAGE_NAMES[code])),
   );
 }

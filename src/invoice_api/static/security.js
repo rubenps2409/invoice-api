@@ -2,11 +2,12 @@ import { h, clear } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
 import { dateTime } from "./format.js";
-import { confirmButton, field, alertBox, infoBox, show } from "./ui.js";
+import { webhooksSection } from "./webhooks.js";
+import { confirmButton, field, alertBox, infoBox, loading, show } from "./ui.js";
 
 // The second factor: turn it on with an authenticator app, keep the recovery codes, turn it off.
 function twoFactor() {
-  const body = h("div", null, h("p", { class: "muted" }, text.invoices.loading));
+  const body = h("div", null, loading());
   const error = alertBox();
   const info = infoBox();
 
@@ -239,7 +240,7 @@ function apiKeys() {
 
 // What happened to the account that is worth a look.
 function activity() {
-  const body = h("div", null, h("p", { class: "muted" }, text.invoices.loading));
+  const body = h("div", null, loading());
   request("GET", "/users/me/audit")
     .then((events) => {
       clear(body);
@@ -274,5 +275,5 @@ function activity() {
 }
 
 export function securitySections() {
-  return [twoFactor(), apiKeys(), activity()];
+  return [twoFactor(), apiKeys(), webhooksSection(), activity()];
 }
