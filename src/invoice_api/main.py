@@ -16,7 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from invoice_api.config import Environment, settings
 from invoice_api.database import engine
-from invoice_api.errors import ErrorBody, ErrorCode, code_of
+from invoice_api.errors import ApiError, ErrorBody, ErrorCode, code_of
 from invoice_api.logging_config import configure_logging
 from invoice_api.middleware import (
     BodySizeLimitMiddleware,
@@ -27,6 +27,7 @@ from invoice_api.routers import (
     api_keys,
     auth,
     categories,
+    csp_report,
     extraction,
     features,
     health,
@@ -51,6 +52,8 @@ UPLOAD_PATHS = (
     f"{LEGACY_API_PREFIX}/invoices/extract-file",
 )
 UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# Where the browser reports what the page's Content-Security-Policy blocked.
+CSP_REPORT_PATH = f"{API_PREFIX}{csp_report.PATH}"
 
 # The web page lives inside the package, so it is installed with it.
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -58,10 +61,12 @@ _STATIC_DIR = Path(__file__).parent / "static"
 # a header (not a <meta>) so it also covers framing, and only on the page: /docs keeps working.
 _CONTENT_SECURITY_POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-    "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
+    f"report-uri {CSP_REPORT_PATH}; report-to csp"
 )
 _PAGE_HEADERS = {
     "Content-Security-Policy": _CONTENT_SECURITY_POLICY,
+    "Reporting-Endpoints": f'csp="{CSP_REPORT_PATH}"',
     "Cache-Control": "no-cache",  # revalidate (ETag) so a deploy is seen at once
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -169,7 +174,7 @@ def _wants_problem(request: Request) -> bool:
 
 
 def _problem(
-    request: Request, status_code: int, detail, headers=None, **extra
+    request: Request, status_code: int, detail, headers=None, background=None, **extra
 ) -> JSONResponse:
     title = HTTPStatus(status_code).phrase
     body = {
@@ -180,20 +185,35 @@ def _problem(
         "instance": request.url.path,
         **extra,
     }
-    return JSONResponse(body, status_code=status_code, headers=headers, media_type=_PROBLEM)
+    return JSONResponse(
+        body,
+        status_code=status_code,
+        headers=headers,
+        media_type=_PROBLEM,
+        background=background,
+    )
 
 
 async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
     """The API's errors are `{"detail": ..., "code": ...}`; a client that asks for
     `Accept: application/problem+json` gets the same error as RFC 9457 instead."""
     code = code_of(exc.status_code, exc)
+    background = exc.background if isinstance(exc, ApiError) else None
     if not _wants_problem(request):
         return JSONResponse(
             {"detail": exc.detail, "code": code},
             status_code=exc.status_code,
             headers=exc.headers,
+            background=background,
         )
-    return _problem(request, exc.status_code, exc.detail, headers=exc.headers, code=code)
+    return _problem(
+        request,
+        exc.status_code,
+        exc.detail,
+        headers=exc.headers,
+        background=background,
+        code=code,
+    )
 
 
 async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
@@ -262,7 +282,10 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         BodySizeLimitMiddleware,
         default_limit=settings.MAX_REQUEST_BODY_BYTES,
         # Room for the multipart framing around a file of the largest allowed size.
-        limits=dict.fromkeys(UPLOAD_PATHS, settings.MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES),
+        limits={
+            **dict.fromkeys(UPLOAD_PATHS, settings.MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES),
+            CSP_REPORT_PATH: csp_report.MAX_BYTES,
+        },
     )
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts=environment is Environment.PRODUCTION)
@@ -290,6 +313,7 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         health.router,
     ):
         api_router.include_router(router)
+    app.include_router(csp_report.router, prefix=API_PREFIX, include_in_schema=False)
     app.include_router(
         api_router,
         prefix=API_PREFIX,

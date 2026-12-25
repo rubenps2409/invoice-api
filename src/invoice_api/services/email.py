@@ -120,3 +120,24 @@ def new_sign_in_email(to: str, when: datetime) -> Email:
             "recognise."
         ),
     )
+
+
+def lockout_email(to: str, when: datetime, *, password_known: bool) -> Email:
+    advice = (
+        "The password was right and only the two-factor code was wrong, so somebody knows "
+        "your password: change it now."
+        if password_known
+        else "Your password was not guessed. If it is short or used somewhere else, change "
+        "it, and turn on two-factor authentication."
+    )
+    return Email(
+        to=to,
+        subject="Several failed sign-ins to your account",
+        body=(
+            "Somebody failed to sign in to your Invoice API account several times in a row, "
+            f"the last one on {when:%Y-%m-%d at %H:%M} UTC, and has been blocked for a "
+            "while.\n\n"
+            f"If it was you, there is nothing to do. If not: {advice}\n\n"
+            "You will not get this message more than once a day."
+        ),
+    )

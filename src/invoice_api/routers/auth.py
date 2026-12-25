@@ -31,6 +31,7 @@ from invoice_api.services import audit, devices, one_time_tokens, two_factor
 from invoice_api.services.email import (
     Mailer,
     get_mailer,
+    lockout_email,
     new_sign_in_email,
     password_reset_email,
     verification_email,
@@ -40,6 +41,7 @@ from invoice_api.services.rate_limit import (
     Limit,
     RateLimitAction,
     RateLimitExceeded,
+    check,
     hash_key,
     release,
     reserve,
@@ -160,6 +162,45 @@ async def register(
     return user
 
 
+async def _lockout_notice(
+    db: AsyncSession,
+    mailer: Mailer,
+    email: str,
+    failures: Limit,
+    *,
+    has_account: bool,
+    password_known: bool,
+) -> BackgroundTasks | None:
+    """An email to the owner if this failure was the one that locks the client out. The
+    database does the same work whether the account exists or not, so the time the answer
+    takes does not tell, and the email goes out after it."""
+    try:
+        await check(
+            db,
+            RateLimitAction.LOGIN_FAILED,
+            failures.key_hash,
+            limit=failures.count,
+            window=failures.window,
+        )
+        return None
+    except RateLimitExceeded:
+        pass
+    # Once a day per account, or failing on purpose would be a way to flood a mailbox.
+    once_a_day = Limit(hash_key("lockout", email), 1, timedelta(days=1))
+    try:
+        await reserve(db, RateLimitAction.LOCKOUT_NOTICE, once_a_day)
+    except RateLimitExceeded:
+        await db.rollback()
+        return None
+    await db.commit()
+    if not has_account or not settings.LOCKOUT_EMAIL:
+        return None
+    tasks = BackgroundTasks()
+    message = lockout_email(email, datetime.now(UTC), password_known=password_known)
+    tasks.add_task(mailer.send, message)
+    return tasks
+
+
 @router.post(
     "/login",
     response_model=Token,
@@ -183,10 +224,11 @@ async def login(
     # Counted BEFORE the password is checked, and atomically, so a burst of parallel
     # guesses cannot all slip under the limit; a success takes its count back. A locked-out
     # client also never costs an Argon2 hash.
+    failures = Limit(hash_key(ip, email), settings.LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL, window)
     ids = await reserve_or_429(
         db,
         RateLimitAction.LOGIN_FAILED,
-        Limit(hash_key(ip, email), settings.LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL, window),
+        failures,
         Limit(hash_key(ip), settings.LOGIN_MAX_FAILURES_PER_IP, window),
     )
 
@@ -195,10 +237,19 @@ async def login(
     hashed_password = user.hashed_password if user else _DUMMY_HASH
     password_ok = await verify_password_async(form.password, hashed_password)
     if user is None or not password_ok:
+        notice = await _lockout_notice(
+            db,
+            mailer,
+            email,
+            failures,
+            has_account=user is not None,
+            password_known=False,
+        )
         raise ApiError(
             status.HTTP_401_UNAUTHORIZED,
             _INVALID_CREDENTIALS,
             headers={"WWW-Authenticate": BEARER_SCHEME},
+            background=notice,
         )
     if user.totp_enabled_at is not None:
         # The password was right: asking for the code is not a failed attempt.
@@ -212,10 +263,14 @@ async def login(
             )
         if not await two_factor.check_second_factor(db, user, otp):
             await db.rollback()
+            notice = await _lockout_notice(
+                db, mailer, email, failures, has_account=True, password_known=True
+            )
             raise ApiError(
                 status.HTTP_401_UNAUTHORIZED,
                 _INVALID_SECOND_FACTOR,
                 headers={"WWW-Authenticate": BEARER_SCHEME},
+                background=notice,
             )
     token = _token_for(user)
     email = user.email

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any, NamedTuple
 
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from pydantic import BaseModel
 
 from invoice_api.constants import INVOICE_DUPLICATE_DETAIL
@@ -84,10 +84,16 @@ REFERENCE_REMOVED = Problem(
 
 class ApiError(HTTPException):
     def __init__(
-        self, status_code: int, problem: Problem, headers: Mapping[str, str] | None = None
+        self,
+        status_code: int,
+        problem: Problem,
+        headers: Mapping[str, str] | None = None,
+        background: BackgroundTasks | None = None,
     ):
         super().__init__(status_code, problem.detail, headers=headers)
         self.code = problem.code
+        # FastAPI drops a route's own background tasks when the route raises.
+        self.background = background
 
 
 class ErrorBody(BaseModel):

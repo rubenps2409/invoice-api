@@ -25,6 +25,8 @@ class RateLimitAction(StrEnum):
     PASSWORD_FAILED = "password_failed"
     # A password-reset or verification email asked for, per IP or per account.
     EMAIL_REQUESTED = "email_requested"
+    # The owner was told that failed sign-ins locked somebody out, per account.
+    LOCKOUT_NOTICE = "lockout_notice"
 
 
 class RateLimitExceeded(Exception):
