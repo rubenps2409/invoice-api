@@ -1920,18 +1920,23 @@
             }
           },
           {
+            "description": "Repeat it to accept several statuses",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/InvoiceStatus"
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Repeat it to accept several statuses",
               "title": "Status"
             }
           },
@@ -2001,6 +2006,48 @@
                 }
               ],
               "title": "Date To"
+            }
+          },
+          {
+            "description": "total_amount >= this",
+            "in": "query",
+            "name": "min_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "total_amount >= this",
+              "title": "Min Total"
+            }
+          },
+          {
+            "description": "total_amount <= this",
+            "in": "query",
+            "name": "max_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "total_amount <= this",
+              "title": "Max Total"
             }
           },
           {
@@ -2188,18 +2235,23 @@
             }
           },
           {
+            "description": "Repeat it to accept several statuses",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/InvoiceStatus"
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Repeat it to accept several statuses",
               "title": "Status"
             }
           },
@@ -2269,6 +2321,48 @@
                 }
               ],
               "title": "Date To"
+            }
+          },
+          {
+            "description": "total_amount >= this",
+            "in": "query",
+            "name": "min_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "total_amount >= this",
+              "title": "Min Total"
+            }
+          },
+          {
+            "description": "total_amount <= this",
+            "in": "query",
+            "name": "max_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "total_amount <= this",
+              "title": "Max Total"
             }
           },
           {
@@ -2484,18 +2578,23 @@
             }
           },
           {
+            "description": "Repeat it to accept several statuses",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/InvoiceStatus"
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Repeat it to accept several statuses",
               "title": "Status"
             }
           },
@@ -2565,6 +2664,48 @@
                 }
               ],
               "title": "Date To"
+            }
+          },
+          {
+            "description": "total_amount >= this",
+            "in": "query",
+            "name": "min_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "total_amount >= this",
+              "title": "Min Total"
+            }
+          },
+          {
+            "description": "total_amount <= this",
+            "in": "query",
+            "name": "max_total",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "total_amount <= this",
+              "title": "Max Total"
             }
           },
           {

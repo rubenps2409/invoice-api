@@ -346,3 +346,73 @@ async def test_skip_and_after_cannot_be_mixed(client, headers_a, seeded):
     response = await client.get(f"/api/invoices?skip=1&after={cursor}", headers=headers_a)
 
     assert response.status_code == 422
+
+
+# --- amount range and several statuses ----------------------------------------------------
+
+
+@pytest.fixture
+async def priced(client, headers_a, make_supplier, make_invoice):
+    supplier = await make_supplier(headers_a, "Acme S.L.")
+    rows = [  # number, base, tax, total, status
+        ("P-50", "50.00", "0.00", "50.00", "pending"),
+        ("P-121", "100.00", "21.00", "121.00", "paid"),
+        ("P-242", "200.00", "42.00", "242.00", "cancelled"),
+        ("P-NEG", "-50.00", "-10.50", "-60.50", "pending"),
+    ]
+    for number, base, tax, total, status in rows:
+        await make_invoice(
+            headers_a,
+            supplier["id"],
+            number=number,
+            base_amount=base,
+            tax_amount=tax,
+            total_amount=total,
+            status=status,
+        )
+
+
+async def test_min_and_max_total_bound_the_amount(client, headers_a, priced):
+    assert sorted(await numbers(client, headers_a, "?min_total=100&max_total=200")) == [
+        "P-121"
+    ]
+    assert sorted(await numbers(client, headers_a, "?min_total=121")) == ["P-121", "P-242"]
+    assert sorted(await numbers(client, headers_a, "?max_total=0")) == ["P-NEG"]
+
+
+async def test_the_range_is_inclusive(client, headers_a, priced):
+    assert await numbers(client, headers_a, "?min_total=121&max_total=121") == ["P-121"]
+
+
+async def test_a_reversed_range_is_422(client, headers_a, priced):
+    response = await client.get("/api/invoices?min_total=10&max_total=5", headers=headers_a)
+
+    assert response.status_code == 422
+
+
+async def test_a_bad_amount_is_422(client, headers_a, priced):
+    response = await client.get("/api/invoices?min_total=abc", headers=headers_a)
+
+    assert response.status_code == 422
+
+
+async def test_several_statuses_can_be_asked_for(client, headers_a, priced):
+    got = await numbers(client, headers_a, "?status=paid&status=cancelled")
+
+    assert sorted(got) == ["P-121", "P-242"]
+
+
+async def test_one_status_still_works(client, headers_a, priced):
+    assert sorted(await numbers(client, headers_a, "?status=pending")) == ["P-50", "P-NEG"]
+
+
+async def test_the_summary_and_the_csv_follow_the_new_filters(client, headers_a, priced):
+    summary = (
+        await client.get("/api/invoices/summary?min_total=100&status=paid", headers=headers_a)
+    ).json()
+    csv_text = (
+        await client.get("/api/invoices/export.csv?max_total=0", headers=headers_a)
+    ).text
+
+    assert summary["currencies"][0]["count"] == 1
+    assert "P-NEG" in csv_text and "P-121" not in csv_text

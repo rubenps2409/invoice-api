@@ -14,7 +14,7 @@ from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
 from invoice_api.models import Category, Invoice, InvoiceCorrection, InvoiceStatus, Supplier
 from invoice_api.models.invoice import STATUS_TRANSITIONS
-from invoice_api.schemas.common import DbId
+from invoice_api.schemas.common import DbId, Money
 from invoice_api.schemas.invoice import (
     InvoiceCreate,
     InvoiceRead,
@@ -117,7 +117,10 @@ class _Filters:
         self,
         supplier_id: DbId | None = None,
         category_id: DbId | None = None,
-        status_: Annotated[InvoiceStatus | None, Query(alias="status")] = None,
+        status_: Annotated[
+            list[InvoiceStatus] | None,
+            Query(alias="status", description="Repeat it to accept several statuses"),
+        ] = None,
         needs_review: bool | None = None,
         overdue: Annotated[
             bool | None,
@@ -125,6 +128,8 @@ class _Filters:
         ] = None,
         date_from: date | None = None,
         date_to: date | None = None,
+        min_total: Annotated[Money | None, Query(description="total_amount >= this")] = None,
+        max_total: Annotated[Money | None, Query(description="total_amount <= this")] = None,
         q: Annotated[
             str | None,
             Query(max_length=_SEARCH_MAX_LENGTH, description="Number or supplier name"),
@@ -132,9 +137,13 @@ class _Filters:
     ):
         if date_from and date_to and date_from > date_to:
             raise HTTPException(_UNPROCESSABLE, "date_from must be <= date_to")
+        if min_total is not None and max_total is not None and min_total > max_total:
+            raise HTTPException(_UNPROCESSABLE, "min_total must be <= max_total")
         self.supplier_id = supplier_id
         self.category_id = category_id
         self.status = status_
+        self.min_total = min_total
+        self.max_total = max_total
         self.needs_review = needs_review
         self.overdue = overdue
         self.date_from = date_from
@@ -148,7 +157,11 @@ class _Filters:
         if self.category_id is not None:
             stmt = stmt.where(Invoice.category_id == self.category_id)
         if self.status is not None:
-            stmt = stmt.where(Invoice.status == self.status)
+            stmt = stmt.where(Invoice.status.in_(self.status))
+        if self.min_total is not None:
+            stmt = stmt.where(Invoice.total_amount >= self.min_total)
+        if self.max_total is not None:
+            stmt = stmt.where(Invoice.total_amount <= self.max_total)
         if self.needs_review is not None:
             stmt = stmt.where(Invoice.needs_review == self.needs_review)
         if self.overdue is not None:
