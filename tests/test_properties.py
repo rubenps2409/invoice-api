@@ -4,14 +4,22 @@ import base64
 import contextlib
 import json
 from decimal import Decimal
+from typing import cast
 
 import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from invoice_api.models import Invoice
 from invoice_api.normalization import normalize_tax_id, printed_amounts, supplier_name_key
 from invoice_api.schemas.invoice import check_amounts
-from invoice_api.services.invoice_queries import InvalidCursor, decode_cursor
+from invoice_api.services.invoice_queries import (
+    InvalidCursor,
+    SortField,
+    SortOrder,
+    decode_cursor,
+    encode_cursor,
+)
 
 # Amounts as the API stores them: two decimals, within NUMERIC(10, 2).
 cents = st.integers(min_value=-99_999_999, max_value=99_999_999).map(
@@ -106,7 +114,7 @@ def test_a_printed_amount_is_found_in_every_common_notation(amount):
 # --- the pagination cursor ----------------------------------------------------------------
 
 
-def _decodes_or_is_refused(cursor: str, sort="issue_date", order="desc"):
+def _decodes_or_is_refused(cursor: str, sort=SortField.ISSUE_DATE, order=SortOrder.DESC):
     with contextlib.suppress(InvalidCursor):  # anything else would be a 500
         decode_cursor(cursor, sort, order)
 
@@ -140,12 +148,10 @@ def test_a_well_formed_but_wrong_cursor_is_a_422(value, last_id, sort):
     _decodes_or_is_refused(cursor)
 
 
-@pytest.mark.parametrize("sort", ["issue_date", "created_at", "total_amount", "number"])
+@pytest.mark.parametrize("sort", list(SortField))
 def test_a_valid_cursor_round_trips(sort):
     from datetime import UTC, date, datetime
     from types import SimpleNamespace
-
-    from invoice_api.services.invoice_queries import encode_cursor
 
     invoice = SimpleNamespace(
         id=7,
@@ -155,7 +161,9 @@ def test_a_valid_cursor_round_trips(sort):
         number="A-1",
     )
 
-    value, last_id = decode_cursor(encode_cursor(sort, "asc", invoice), sort, "asc")
+    value, last_id = decode_cursor(
+        encode_cursor(sort, SortOrder.ASC, cast(Invoice, invoice)), sort, SortOrder.ASC
+    )
 
     assert last_id == 7
     assert value == getattr(invoice, sort)

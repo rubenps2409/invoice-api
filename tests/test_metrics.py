@@ -66,7 +66,7 @@ def test_a_short_metrics_token_is_refused():
     from invoice_api.config import Settings
 
     with pytest.raises(ValidationError, match="METRICS_TOKEN"):
-        Settings(METRICS_TOKEN="short")  # ty: ignore[missing-argument]
+        Settings(METRICS_TOKEN="short")
 
 
 async def test_security_txt_is_only_published_when_a_contact_is_configured(client):

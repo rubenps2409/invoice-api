@@ -1,5 +1,7 @@
 """The eval history: appended after each run, compared to catch a regression."""
 
+from typing import Any
+
 import pytest
 
 from evals import history
@@ -7,7 +9,7 @@ from evals.history import Entry, compare, format_comparison
 
 
 def entry(**overrides) -> Entry:
-    base = {
+    base: dict[str, Any] = {
         "run_at": "2026-12-25T00:00:00+00:00",
         "model": "m",
         "mode": "json",

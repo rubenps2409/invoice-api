@@ -37,6 +37,7 @@ INVOICE_STATUS_MAX_LENGTH = 20
 INVOICE_CURRENCY_LENGTH = 3
 INVOICE_SOURCE_HASH_LENGTH = 64  # a hex SHA-256
 INVOICE_SOURCE_HASH_INDEX = "ix_invoices_user_id_source_hash"
+INVOICE_ISSUE_DATE_INDEX = "ix_invoices_user_id_issue_date_id"
 INVOICE_CORRECTION_FIELD_MAX_LENGTH = 30
 INVOICE_TAG_MAX_LENGTH = 30
 INVOICE_MAX_TAGS = 10
@@ -150,6 +151,9 @@ class Invoice(Base):
             f"currency ~ '^[A-Z]{{{INVOICE_CURRENCY_LENGTH}}}$'", name=INVOICE_CURRENCY_CHECK
         ),
         Index(INVOICE_SOURCE_HASH_INDEX, "user_id", "source_hash"),
+        # The default list (newest first, one page at a time) reads just this page of the index
+        # instead of every invoice of the user (see scripts/explain_queries.py).
+        Index(INVOICE_ISSUE_DATE_INDEX, "user_id", "issue_date", "id"),
     )
 
 

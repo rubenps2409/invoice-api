@@ -271,3 +271,48 @@ async def test_name_can_be_reused_after_delete(client, resource, headers_a, make
     response = await client.post(f"/api/{resource}", json={"name": "Alpha"}, headers=headers_a)
 
     assert response.status_code == 201
+
+
+async def test_pages_can_be_followed_with_the_cursor(client, resource, headers_a, make):
+    created = [(await make(headers_a, f"Item {i}"))["id"] for i in range(5)]
+    seen, after = [], None
+
+    for _ in range(3):
+        query = f"limit=2{f'&after={after}' if after else ''}"
+        page = await client.get(f"/api/{resource}?{query}", headers=headers_a)
+        seen += [item["id"] for item in page.json()]
+        after = page.headers.get("x-next-cursor")
+
+    assert seen == created
+    assert after is None
+
+
+async def test_a_deleted_row_does_not_make_the_cursor_skip_another(
+    client, resource, headers_a, make
+):
+    ids = [(await make(headers_a, f"Item {i}"))["id"] for i in range(4)]
+    first = await client.get(f"/api/{resource}?limit=2", headers=headers_a)
+    await client.delete(f"/api/{resource}/{ids[0]}", headers=headers_a)
+
+    cursor = first.headers["x-next-cursor"]
+    second = await client.get(f"/api/{resource}?limit=2&after={cursor}", headers=headers_a)
+
+    assert [item["id"] for item in second.json()] == ids[2:]
+
+
+@pytest.mark.parametrize("after", ["0", "x", "99999999999"])
+async def test_a_bad_cursor_is_refused(client, resource, headers_a, after):
+    response = await client.get(f"/api/{resource}?after={after}", headers=headers_a)
+
+    assert response.status_code == 422
+
+
+async def test_the_cursor_never_shows_another_users_rows(
+    client, resource, headers_a, headers_b, make
+):
+    mine = await make(headers_a, "Mine")
+    await make(headers_b, "Theirs")
+
+    page = await client.get(f"/api/{resource}?after={mine['id']}", headers=headers_a)
+
+    assert page.json() == []

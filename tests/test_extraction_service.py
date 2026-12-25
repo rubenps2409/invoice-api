@@ -2,7 +2,7 @@ import base64
 import json
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import anthropic
 import httpx2
@@ -214,7 +214,7 @@ async def test_an_invoice_whose_printed_figures_do_not_add_up_is_refused_not_ben
 
     # 1st: the total was computed; 2nd: copied, but it does not add up.
     assert [a.outcome for a in exc.value.attempts] == [AttemptOutcome.INVALID_OUTPUT] * 2
-    assert "total_amount must equal" in exc.value.attempts[1].detail
+    assert "total_amount must equal" in (exc.value.attempts[1].detail or "")
 
 
 async def test_a_printed_total_one_cent_off_is_accepted_as_printed():
@@ -690,7 +690,7 @@ async def test_json_mode_sends_no_tools():
 def test_the_tool_schema_names_every_field_of_the_contract():
     from invoice_api.services.extraction import INVOICE_TOOL
 
-    schema = INVOICE_TOOL["input_schema"]
+    schema = cast("dict[str, Any]", INVOICE_TOOL["input_schema"])
 
     assert set(schema["required"]) == set(schema["properties"])
     assert set(ExtractedInvoice.model_fields) <= set(schema["properties"])

@@ -247,7 +247,9 @@ def test_the_page_offers_the_same_status_transitions_as_the_api():
     from invoice_api.models.invoice import STATUS_TRANSITIONS
 
     source = (_STATIC_DIR / "invoices.js").read_text(encoding="utf-8")
-    block = re.search(r"const TRANSITIONS = (\{.*?\n\});", source, re.S).group(1)
+    found = re.search(r"const TRANSITIONS = (\{.*?\n\});", source, re.S)
+    assert found is not None
+    block = found.group(1)
     page = json.loads(re.sub(r"(\w+):", r'"\1":', re.sub(r",(\s*[}\]])", r"\1", block)))
 
     expected = {k.value: sorted(x.value for x in v) for k, v in STATUS_TRANSITIONS.items()}

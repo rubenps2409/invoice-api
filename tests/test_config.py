@@ -143,5 +143,5 @@ def test_the_output_mode_is_json_or_tool_only():
             _env_file=None,
             DATABASE_URL="postgresql://x",
             SECRET_KEY="k" * 40,
-            LLM_OUTPUT_MODE="xml",
+            LLM_OUTPUT_MODE="xml",  # ty: ignore[invalid-argument-type]
         )

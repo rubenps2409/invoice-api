@@ -3,6 +3,7 @@
 from collections.abc import Generator
 from unittest.mock import MagicMock
 
+from fastapi.routing import APIRoute
 from sqlalchemy.exc import OperationalError
 
 from invoice_api.database import get_db
@@ -38,9 +39,9 @@ async def test_answers_503_when_the_database_is_down(client):
 
 def test_every_route_is_registered_once():
     routes = [
-        (route.path, tuple(sorted(route.methods)))
+        (route.path, tuple(sorted(route.methods or ())))
         for route in app.routes
-        if hasattr(route, "methods")
+        if isinstance(route, APIRoute)
     ]
 
     assert len(routes) == len(set(routes))

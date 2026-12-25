@@ -143,6 +143,14 @@ IdPath = Annotated[int, Path(ge=1, le=POSTGRES_INT_MAX)]
 
 Skip = Annotated[int, Query(ge=0, le=POSTGRES_INT_MAX)]
 Limit = Annotated[int, Query(ge=1, le=_MAX_PAGE_SIZE)]
+AfterId = Annotated[
+    int | None,
+    Query(
+        ge=1,
+        le=POSTGRES_INT_MAX,
+        description="`X-Next-Cursor` of the previous page; steadier than `skip`",
+    ),
+]
 
 
 async def get_notifier(

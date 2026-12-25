@@ -8,6 +8,7 @@ import pytest
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "backup_db.py"
 spec = importlib.util.spec_from_file_location("backup_db", SCRIPT)
+assert spec is not None and spec.loader is not None
 backup_db = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(backup_db)
 

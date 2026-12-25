@@ -35,7 +35,9 @@ class FakeMailer:
         self.sent.append(email)
 
     def last_secret(self) -> str:
-        return re.search(r"token=([\w-]+)", self.sent[-1].body)[1]
+        found = re.search(r"token=([\w-]+)", self.sent[-1].body)
+        assert found is not None
+        return found[1]
 
 
 @pytest.fixture

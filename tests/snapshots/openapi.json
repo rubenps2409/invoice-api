@@ -2755,6 +2755,26 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "`X-Next-Cursor` of the previous page; steadier than `skip`",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`X-Next-Cursor` of the previous page; steadier than `skip`",
+              "title": "After"
+            }
           }
         ],
         "responses": {
@@ -2770,7 +2790,14 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Next-Cursor": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "4XX": {
             "content": {
@@ -4943,6 +4970,26 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "`X-Next-Cursor` of the previous page; steadier than `skip`",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2147483647,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`X-Next-Cursor` of the previous page; steadier than `skip`",
+              "title": "After"
+            }
           }
         ],
         "responses": {
@@ -4958,7 +5005,14 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "X-Next-Cursor": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
           },
           "4XX": {
             "content": {

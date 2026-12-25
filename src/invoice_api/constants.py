@@ -6,6 +6,9 @@ DEFAULT_PAGE_SIZE = 20
 # Lists that are not paged (trash, tags) stop here, whatever the user has accumulated.
 LIST_MAX_ROWS = 500
 
+# Response header with the `after` value of the next page of a list.
+NEXT_CURSOR_HEADER = "X-Next-Cursor"
+
 # Value of the WWW-Authenticate header on 401 responses.
 BEARER_SCHEME = "Bearer"
 # What a personal API key starts with, so it is told apart from a session token.

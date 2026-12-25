@@ -78,7 +78,7 @@ jobs:
         run: uv run --no-sync ruff format --check .
 
       - name: Types (ty)
-        run: uv run --no-sync ty check src scripts evals
+        run: uv run --no-sync ty check src scripts evals tests
 
       - name: The page's scripts parse
         run: for f in src/invoice_api/static/*.js scripts/*.mjs; do node --check "$f"; done

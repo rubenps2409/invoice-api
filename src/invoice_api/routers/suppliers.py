@@ -1,13 +1,12 @@
 from fastapi import APIRouter, Response, status
-from sqlalchemy import select
 
-from invoice_api.constants import DEFAULT_PAGE_SIZE
+from invoice_api.constants import DEFAULT_PAGE_SIZE, NEXT_CURSOR_HEADER
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
+from invoice_api.dependencies import AfterId, CurrentUserId, DbSession, IdPath, Limit, Skip
 from invoice_api.errors import ErrorCode, Problem
 from invoice_api.models import Supplier
 from invoice_api.models.supplier import SUPPLIER_NAME_UNIQUE, SUPPLIER_TAX_ID_UNIQUE
-from invoice_api.ownership import get_owned
+from invoice_api.ownership import get_owned, list_owned
 from invoice_api.schemas.supplier import SupplierCreate, SupplierRead, SupplierUpdate
 
 router = APIRouter(prefix="/suppliers", tags=["suppliers"])
@@ -34,21 +33,23 @@ async def create_supplier(data: SupplierCreate, db: DbSession, user_id: CurrentU
     return supplier
 
 
-@router.get("", response_model=list[SupplierRead])
+@router.get(
+    "",
+    response_model=list[SupplierRead],
+    responses={200: {"headers": {NEXT_CURSOR_HEADER: {"schema": {"type": "integer"}}}}},
+)
 async def list_suppliers(
+    response: Response,
     db: DbSession,
     user_id: CurrentUserId,
     skip: Skip = 0,
     limit: Limit = DEFAULT_PAGE_SIZE,
+    after: AfterId = None,
 ):
-    stmt = (
-        select(Supplier)
-        .where(Supplier.user_id == user_id)
-        .order_by(Supplier.id)
-        .offset(skip)
-        .limit(limit)
-    )
-    return (await db.scalars(stmt)).all()
+    rows = await list_owned(db, Supplier, user_id, skip=skip, limit=limit, after=after)
+    if len(rows) == limit:
+        response.headers[NEXT_CURSOR_HEADER] = str(rows[-1].id)
+    return rows
 
 
 @router.get("/{supplier_id}", response_model=SupplierRead)

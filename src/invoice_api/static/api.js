@@ -132,7 +132,7 @@ export async function request(method, path, { json, form, file, query, auth = tr
     if (withTotal) {
       // A list endpoint tells how many items match, whatever the page.
       const total = Number(response.headers.get("X-Total-Count"));
-      return { items: payload, total: Number.isFinite(total) ? total : payload.length };
+      return { items: payload, total: Number.isFinite(total) ? total : payload.length, next: response.headers.get("X-Next-Cursor") };
     }
     return payload;
   } finally {
@@ -186,11 +186,12 @@ export async function download(path, { query, filename }) {
 // Reads every page of a list endpoint (the API caps a page at 100 items).
 export async function listAll(path, query = {}) {
   const items = [];
-  const pageSize = 100;
-  for (let skip = 0; skip < 5000; skip += pageSize) {
-    const page = await request("GET", path, { query: { ...query, skip, limit: pageSize } });
-    items.push(...page);
-    if (page.length < pageSize) break;
+  let after = null;
+  for (let page = 0; page < 50; page += 1) {
+    const { items: found, next } = await request("GET", path, { query: { ...query, after, limit: 100 }, withTotal: true });
+    items.push(...found);
+    if (!next) break;
+    after = next;
   }
   return items;
 }

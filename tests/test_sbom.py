@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 spec = importlib.util.spec_from_file_location("sbom", ROOT / "scripts" / "sbom.py")
+assert spec is not None and spec.loader is not None
 sbom = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sbom)
 

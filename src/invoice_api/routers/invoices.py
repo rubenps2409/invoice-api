@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import select
 
-from invoice_api.constants import DEFAULT_PAGE_SIZE
+from invoice_api.constants import DEFAULT_PAGE_SIZE, NEXT_CURSOR_HEADER
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, NotifierDep, Skip
 from invoice_api.errors import (
@@ -42,7 +42,6 @@ _NOT_FOUND = "Invoice not found"
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 _CURSOR_MAX_LENGTH = 200
 _TOTAL_COUNT_HEADER = "X-Total-Count"
-_NEXT_CURSOR_HEADER = "X-Next-Cursor"
 
 
 async def _ensure_references(
@@ -84,7 +83,7 @@ async def create_invoice(
         200: {
             "headers": {
                 _TOTAL_COUNT_HEADER: {"schema": {"type": "integer"}},
-                _NEXT_CURSOR_HEADER: {"schema": {"type": "string"}},
+                NEXT_CURSOR_HEADER: {"schema": {"type": "string"}},
             }
         }
     },
@@ -126,7 +125,7 @@ async def list_invoices(
         ) from exc
     response.headers[_TOTAL_COUNT_HEADER] = str(page.total)
     if page.next_cursor is not None:
-        response.headers[_NEXT_CURSOR_HEADER] = page.next_cursor
+        response.headers[NEXT_CURSOR_HEADER] = page.next_cursor
     return page.rows
 
 

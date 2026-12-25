@@ -1,6 +1,6 @@
 import asyncio
 import os
-from collections.abc import AsyncGenerator, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -150,7 +150,7 @@ async def headers_b(client: AsyncClient) -> dict[str, str]:
 
 
 @pytest.fixture
-def make_category(client: AsyncClient) -> Callable[..., dict]:
+def make_category(client: AsyncClient) -> Callable[..., Awaitable[dict]]:
     async def _make(headers: dict[str, str], name: str = "Utilities") -> dict:
         response = await client.post("/api/categories", json={"name": name}, headers=headers)
         assert response.status_code == 201, response.text
@@ -160,7 +160,7 @@ def make_category(client: AsyncClient) -> Callable[..., dict]:
 
 
 @pytest.fixture
-def make_supplier(client: AsyncClient) -> Callable[..., dict]:
+def make_supplier(client: AsyncClient) -> Callable[..., Awaitable[dict]]:
     async def _make(headers: dict[str, str], name: str = "Acme S.L.") -> dict:
         response = await client.post("/api/suppliers", json={"name": name}, headers=headers)
         assert response.status_code == 201, response.text
@@ -170,7 +170,7 @@ def make_supplier(client: AsyncClient) -> Callable[..., dict]:
 
 
 @pytest.fixture
-def make_invoice(client: AsyncClient) -> Callable[..., dict]:
+def make_invoice(client: AsyncClient) -> Callable[..., Awaitable[dict]]:
     async def _make(headers: dict[str, str], supplier_id: int, **overrides: Any) -> dict:
         payload = {
             "number": "INV-2026-0001",

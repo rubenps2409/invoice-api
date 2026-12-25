@@ -1,12 +1,11 @@
 from fastapi import APIRouter, Response, status
-from sqlalchemy import select
 
-from invoice_api.constants import DEFAULT_PAGE_SIZE
+from invoice_api.constants import DEFAULT_PAGE_SIZE, NEXT_CURSOR_HEADER
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
+from invoice_api.dependencies import AfterId, CurrentUserId, DbSession, IdPath, Limit, Skip
 from invoice_api.errors import ErrorCode, Problem
 from invoice_api.models import Category
-from invoice_api.ownership import get_owned
+from invoice_api.ownership import get_owned, list_owned
 from invoice_api.schemas.category import CategoryCreate, CategoryRead, CategoryUpdate
 
 router = APIRouter(prefix="/categories", tags=["categories"])
@@ -24,21 +23,23 @@ async def create_category(data: CategoryCreate, db: DbSession, user_id: CurrentU
     return category
 
 
-@router.get("", response_model=list[CategoryRead])
+@router.get(
+    "",
+    response_model=list[CategoryRead],
+    responses={200: {"headers": {NEXT_CURSOR_HEADER: {"schema": {"type": "integer"}}}}},
+)
 async def list_categories(
+    response: Response,
     db: DbSession,
     user_id: CurrentUserId,
     skip: Skip = 0,
     limit: Limit = DEFAULT_PAGE_SIZE,
+    after: AfterId = None,
 ):
-    stmt = (
-        select(Category)
-        .where(Category.user_id == user_id)
-        .order_by(Category.id)
-        .offset(skip)
-        .limit(limit)
-    )
-    return (await db.scalars(stmt)).all()
+    rows = await list_owned(db, Category, user_id, skip=skip, limit=limit, after=after)
+    if len(rows) == limit:
+        response.headers[NEXT_CURSOR_HEADER] = str(rows[-1].id)
+    return rows
 
 
 @router.get("/{category_id}", response_model=CategoryRead)

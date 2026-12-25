@@ -9,6 +9,7 @@ def test_the_text_of_a_pdf_is_read():
     content = read_pdf(make_pdf([INVOICE_LINES]))
 
     assert content.pages == 1
+    assert content.text is not None
     assert "Total: 121,00 EUR" in content.text
     assert "FACTURA A-1" in content.text
 
@@ -16,6 +17,7 @@ def test_the_text_of_a_pdf_is_read():
 def test_a_compressed_pdf_is_read_too():
     content = read_pdf(make_pdf([INVOICE_LINES], compress=True))
 
+    assert content.text is not None
     assert "IVA 21%" in content.text
 
 
@@ -23,6 +25,7 @@ def test_the_pages_are_joined():
     content = read_pdf(make_pdf([["page one text here"], ["page two text here"]]))
 
     assert content.pages == 2
+    assert content.text is not None
     assert content.text.index("one") < content.text.index("two")
 
 

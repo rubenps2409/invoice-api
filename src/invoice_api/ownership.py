@@ -1,5 +1,7 @@
 """The one place where a row is looked up on behalf of a user."""
 
+from collections.abc import Sequence
+
 from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -34,3 +36,14 @@ async def get_owned[T: _Owned](
     if row is None:
         raise ApiError(status.HTTP_404_NOT_FOUND, Problem(ErrorCode.NOT_FOUND, missing))
     return row
+
+
+async def list_owned[T: _Owned](
+    db: AsyncSession, model: type[T], user_id: int, *, skip: int, limit: int, after: int | None
+) -> Sequence[T]:
+    """A page of the user's rows in the order they were created. `after` is the id of the
+    last row already seen: unlike `skip`, it is not shifted by rows added or deleted."""
+    stmt = select(model).where(model.user_id == user_id).order_by(model.id)
+    if after is not None:
+        stmt = stmt.where(model.id > after)
+    return (await db.scalars(stmt.offset(skip).limit(limit))).all()
