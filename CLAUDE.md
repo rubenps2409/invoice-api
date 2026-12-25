@@ -366,8 +366,8 @@ extraction service and endpoint with usage/cost recording, daily budgets and
 rate limits, a 57-case synthetic eval, a multi-stage Dockerfile, a Compose file
 with the API and PostgreSQL, CI on GitHub Actions, a README with screenshots and
 known limitations, and a public demo on Render (free web service, Neon database)
-described by `render.yaml` (which asks to deploy only after the CI passes; the live service
-ignored it on 2026-12-25 and has to be set in its panel). The
+described by `render.yaml` (the live service deploys only after the CI passes, checked on
+2026-12-25). The
 interview-style decision notes are in `docs/DECISIONS.md`. Inspect the repository
 before claiming anything else is finished.
 
