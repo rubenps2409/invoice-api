@@ -1258,3 +1258,34 @@ tr.flagged td:first-child {
 .trash li {
   padding: 0.35rem 0;
 }
+
+/* Printing a list or a summary: the page without its controls. */
+@media print {
+  header,
+  nav.tabs,
+  .filters,
+  .pager .actions,
+  .actions,
+  .lang,
+  button,
+  .skip {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+    color: #000;
+  }
+
+  .card,
+  .table-wrap {
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .grid th,
+  .grid td {
+    border-bottom: 1px solid #999;
+  }
+}
