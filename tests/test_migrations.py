@@ -3,6 +3,9 @@
 Uses a scratch database of its own (created and dropped here), never the test or dev ones.
 """
 
+import logging
+import os
+
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -15,7 +18,7 @@ from sqlalchemy.engine import make_url
 from invoice_api.config import settings
 from invoice_api.models import Base
 
-SCRATCH = "invoice_migration_scratch"
+SCRATCH = f"invoice_migration_scratch_{os.environ.get('PYTEST_XDIST_WORKER', 'main')}"
 
 
 def _url(database: str) -> str:
@@ -88,3 +91,10 @@ def test_the_database_checks_exist_after_migrating(scratch, config):
     checks = {c["name"] for c in inspect(scratch).get_check_constraints("invoices")}
 
     assert {"ck_invoices_totals_add_up", "ck_invoices_currency_is_iso_shaped"} <= checks
+
+
+def test_running_a_migration_leaves_the_application_loggers_on(scratch, config):
+    logger = logging.getLogger("invoice_api.request")
+    command.upgrade(config, "head")
+
+    assert logger.disabled is False

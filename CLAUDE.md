@@ -127,7 +127,8 @@ to use `tests/` and exclude tests marked `eval` by default.
 
 Use the repository's existing `uv` commands. Typical checks are:
 
--   `uv run pytest`
+-   `uv run pytest` (`-n 8 --dist worksteal` runs it in parallel, one test database per
+    worker; the tests hash passwords with a cheap Argon2, `test_security.py` pins the real cost)
 -   `uv run ruff check .` and `uv run ruff format --check .`
 
 `.github/workflows/ci.yml` runs these on every pull request and push to `main`,

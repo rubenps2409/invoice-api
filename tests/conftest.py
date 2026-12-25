@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import AsyncGenerator, Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
@@ -6,16 +7,34 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from hypothesis import settings as hypothesis_settings
+from pwdlib import PasswordHash
+from pwdlib.hashers.argon2 import Argon2Hasher
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
+from invoice_api import security
 from invoice_api.config import settings
 from invoice_api.database import get_db
 from invoice_api.main import app
 from invoice_api.models import Base, LlmCall
 from invoice_api.services.request_limiter import limiter
 
-TEST_DB_NAME = "invoice_test"
+# Argon2 at its real cost was most of the suite's running time. The tests use the same
+# algorithm with a low cost; test_security.py checks the cost the application really uses.
+PRODUCTION_PASSWORD_HASH = security.password_hash
+security.password_hash = PasswordHash(
+    (Argon2Hasher(time_cost=1, memory_cost=1024, parallelism=1),)
+)
+
+# How long one example takes depends on the machine's load, not on the code being right.
+hypothesis_settings.register_profile("no_deadline", deadline=None)
+hypothesis_settings.load_profile("no_deadline")
+
+# Under `pytest -n N` every worker process has a database of its own (created on first use).
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER")
+TEST_DB_NAME = f"invoice_test_{_WORKER}" if _WORKER else "invoice_test"
 # What Starlette's TestClient used to report as the client IP.
 DEFAULT_CLIENT = ("testclient", 50000)
 
@@ -25,11 +44,25 @@ def pytest_asyncio_loop_factories(config: pytest.Config, item: pytest.Item) -> M
     return {"selector": asyncio.SelectorEventLoop}
 
 
+async def _create_database_if_missing(name: str) -> None:
+    url = make_url(settings.DATABASE_URL).set(database="postgres")
+    admin = create_async_engine(url, isolation_level="AUTOCOMMIT")
+    async with admin.connect() as connection:
+        found = await connection.scalar(
+            text("SELECT 1 FROM pg_database WHERE datname = :name"), {"name": name}
+        )
+        if not found:
+            await connection.execute(text(f'CREATE DATABASE "{name}"'))
+    await admin.dispose()
+
+
 @pytest.fixture(scope="session")
 async def engine() -> AsyncGenerator[AsyncEngine]:
     url = make_url(settings.DATABASE_URL).set(database=TEST_DB_NAME)
     # Safety guard: never run destructive setup against a non-test database.
-    assert url.database == TEST_DB_NAME
+    assert url.database is not None and url.database.startswith("invoice_test")
+    if _WORKER:
+        await _create_database_if_missing(TEST_DB_NAME)
 
     test_engine = create_async_engine(url)
     async with test_engine.begin() as connection:
