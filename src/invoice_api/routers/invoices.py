@@ -16,6 +16,7 @@ from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Sk
 from invoice_api.models import (
     Category,
     Invoice,
+    InvoiceChange,
     InvoiceCorrection,
     InvoiceStatus,
     InvoiceTrash,
@@ -25,6 +26,7 @@ from invoice_api.models.invoice import STATUS_TRANSITIONS
 from invoice_api.schemas.common import DbId, Money
 from invoice_api.schemas.invoice import (
     DuplicateCandidates,
+    InvoiceChangeRead,
     InvoiceCreate,
     InvoiceRead,
     InvoiceUpdate,
@@ -611,6 +613,16 @@ async def update_invoice(
             invoice.reviewed_at = datetime.now(UTC)
 
     for field, value in changes.items():
+        old = getattr(invoice, field)
+        if field != "paid_at" and old != value:
+            db.add(
+                InvoiceChange(
+                    invoice_id=invoice.id,
+                    field=field,
+                    old_value=_history_text(old),
+                    new_value=_history_text(value),
+                )
+            )
         setattr(invoice, field, value)
     await commit_or_conflict(
         db,
@@ -618,6 +630,24 @@ async def update_invoice(
         fk_detail=_REFERENCE_REMOVED,
     )
     return invoice
+
+
+def _history_text(value: object) -> str | None:
+    if value is None:
+        return None
+    return value.value if isinstance(value, InvoiceStatus) else str(value)
+
+
+@router.get("/{invoice_id}/history", response_model=list[InvoiceChangeRead])
+async def invoice_history(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+    """What was changed in the invoice by hand, oldest first."""
+    invoice = await _get_owned_invoice(db, invoice_id, user_id)
+    changes = await db.scalars(
+        select(InvoiceChange)
+        .where(InvoiceChange.invoice_id == invoice.id)
+        .order_by(InvoiceChange.created_at, InvoiceChange.id)
+    )
+    return changes.all()
 
 
 @router.post("/{invoice_id}/review", response_model=InvoiceRead)
@@ -628,6 +658,14 @@ async def confirm_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUse
     if invoice.needs_review:
         invoice.needs_review = False
         invoice.reviewed_at = datetime.now(UTC)
+        db.add(
+            InvoiceChange(
+                invoice_id=invoice.id,
+                field="needs_review",
+                old_value="True",
+                new_value="False",
+            )
+        )
         await db.commit()
     return invoice
 

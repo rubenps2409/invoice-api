@@ -409,6 +409,49 @@
         "title": "HealthRead",
         "type": "object"
       },
+      "InvoiceChangeRead": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value"
+          }
+        },
+        "required": [
+          "field",
+          "old_value",
+          "new_value",
+          "created_at"
+        ],
+        "title": "InvoiceChangeRead",
+        "type": "object"
+      },
       "InvoiceCreate": {
         "additionalProperties": false,
         "properties": {
@@ -3493,6 +3536,60 @@
           }
         ],
         "summary": "Update Invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{invoice_id}/history": {
+      "get": {
+        "description": "What was changed in the invoice by hand, oldest first.",
+        "operationId": "invoice_history_api_v1_invoices__invoice_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Invoice Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceChangeRead"
+                  },
+                  "title": "Response Invoice History Api V1 Invoices  Invoice Id  History Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Invoice History",
         "tags": [
           "invoices"
         ]

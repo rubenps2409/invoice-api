@@ -707,3 +707,46 @@ async def test_sending_the_same_status_is_not_a_transition(
     )
 
     assert response.status_code == 200
+
+
+# --- history ----------------------------------------------------------------
+
+
+async def test_history_lists_what_was_changed_oldest_first(
+    client, headers_a, supplier, make_invoice
+):
+    created = await make_invoice(headers_a, supplier["id"], number="H-1")
+    url = f"{URL}/{created['id']}"
+    assert (await client.get(f"{url}/history", headers=headers_a)).json() == []
+
+    await client.patch(url, json={"number": "H-2"}, headers=headers_a)
+    await client.patch(url, json={"status": "paid", "number": "H-2"}, headers=headers_a)
+
+    history = (await client.get(f"{url}/history", headers=headers_a)).json()
+    assert [(h["field"], h["old_value"], h["new_value"]) for h in history] == [
+        ("number", "H-1", "H-2"),
+        ("status", "pending", "paid"),
+    ]
+    assert all(h["created_at"] for h in history)
+
+
+async def test_history_ignores_a_patch_that_changes_nothing(
+    client, headers_a, supplier, make_invoice
+):
+    created = await make_invoice(headers_a, supplier["id"], number="H-1")
+    url = f"{URL}/{created['id']}"
+
+    await client.patch(url, json={"number": "H-1"}, headers=headers_a)
+
+    assert (await client.get(f"{url}/history", headers=headers_a)).json() == []
+
+
+async def test_history_belongs_to_the_owner_and_needs_a_session(
+    client, headers_a, headers_b, supplier, make_invoice
+):
+    created = await make_invoice(headers_a, supplier["id"])
+    url = f"{URL}/{created['id']}/history"
+
+    assert (await client.get(url, headers=headers_b)).status_code == 404
+    assert (await client.get(url)).status_code == 401
+    assert (await client.get(f"{URL}/999999/history", headers=headers_a)).status_code == 404

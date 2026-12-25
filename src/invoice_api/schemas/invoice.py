@@ -145,3 +145,12 @@ class TrashedInvoice(BaseModel):
     issue_date: date
     deleted_at: datetime
     expires_at: datetime
+
+
+class InvoiceChangeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    field: str
+    old_value: str | None
+    new_value: str | None
+    created_at: datetime
