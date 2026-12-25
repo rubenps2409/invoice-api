@@ -33,6 +33,24 @@ export function isoDate(iso) {
   return new Intl.DateTimeFormat(currentLanguage(), { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
 
+// An amount in a box to edit, with the decimal mark of the language: "1250.40" -> "1250,40".
+export function forInput(amount) {
+  const mark = new Intl.NumberFormat(currentLanguage()).formatToParts(0.5).find((part) => part.type === "decimal").value;
+  return String(amount).replace(".", mark);
+}
+
+// And back, however it was typed: "1.250,40", "1 250,40" and "1,250.40" are 1250.40. An amount has
+// two decimals, so in "1.250" the point groups the thousands.
+const GROUPED = /^-?[1-9]\d{0,2}([.,])\d{3}(?:\1\d{3})*(?:(?!\1)[.,]\d{0,2})?$/;
+
+export function typedAmount(value) {
+  const plain = value.replace(/[\s'’]/g, "").replace("−", "-");
+  const separator = GROUPED.exec(plain)?.[1];
+  return typedNumber(separator ? plain.replaceAll(separator, "") : plain);
+}
+
+export const typedNumber = (value) => value.trim().replace(",", ".");
+
 // Withholding is subtracted from the total, so it is shown with the opposite sign.
 export function negate(amount) {
   const value = String(amount);
@@ -84,5 +102,5 @@ export function tick(value, highest) {
 
 export function fileSize(bytes) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${new Intl.NumberFormat(currentLanguage(), { maximumFractionDigits: 1 }).format(bytes / (1024 * 1024))} MB`;
 }

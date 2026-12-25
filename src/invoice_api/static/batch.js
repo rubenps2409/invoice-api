@@ -88,8 +88,9 @@ export function batchForm({ max, onSubmit, onError }) {
       submit.disabled = busy;
       input.readOnly = busy;
     },
-    clear() {
-      input.value = "";
+    // The ones that were not stored stay in the box, to correct them or try again.
+    keep(texts) {
+      input.value = texts.join("\n\n---\n\n");
     },
   };
 }

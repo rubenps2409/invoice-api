@@ -4,7 +4,10 @@ rules that make a page that shows other people's text safe."""
 import gzip
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -194,14 +197,22 @@ def _key_shape(value, prefix=""):
         yield prefix.rstrip(".")
 
 
-def _dump_tables() -> dict:
-    import json
-    import shutil
-    import subprocess
-
+def _run_module(script: str) -> Any:
+    """What a script that uses the page's modules prints, as JSON."""
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed")
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=_STATIC_DIR,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def _dump_tables() -> dict:
     imports = "".join(f"import {{{c}}} from './strings-{c}.js';" for c in LANGUAGES)
     shapes = ", ".join(f"{c}: shape({c})" for c in LANGUAGES)
     script = (
@@ -213,14 +224,7 @@ def _dump_tables() -> dict:
         " : typeof v;"
         f"console.log(JSON.stringify({{{shapes}}}));"
     )
-    result = subprocess.run(
-        [node, "--input-type=module", "-e", script],
-        cwd=_STATIC_DIR,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return json.loads(result.stdout)
+    return _run_module(script)
 
 
 def test_every_language_has_the_same_keys_and_function_arities():
@@ -304,6 +308,54 @@ def test_the_example_of_the_sign_in_screen_is_a_valid_extraction():
         assert printed in text
 
 
+# --- amounts --------------------------------------------------------------------------
+
+_TYPED = {
+    "121,50": "121.50",
+    "1.250,40": "1250.40",
+    "1,250.40": "1250.40",
+    "1 250,40": "1250.40",
+    "1'250.40": "1250.40",
+    "10.000": "10000",  # an amount has two decimals: the point groups the thousands
+    "1.250.000": "1250000",
+    "-54,45": "-54.45",
+    "\u221254.45": "-54.45",
+    "1250.40": "1250.40",
+    "121": "121",
+    # Not an amount: sent as it is, so the API says so
+    "0.125": "0.125",
+    "1.250.40": "1.250.40",
+    "abc": "abc",
+    "": "",
+}
+
+
+def test_an_amount_is_understood_however_it_is_typed():
+    script = (
+        "import {typedAmount} from './format.js';"
+        f"console.log(JSON.stringify({json.dumps(list(_TYPED))}.map(typedAmount)));"
+    )
+
+    assert dict(zip(_TYPED, _run_module(script), strict=True)) == _TYPED
+
+
+@pytest.mark.parametrize(
+    ("language", "shown", "size"),
+    [("en", "-1250.40", "2.5 MB"), ("es", "-1250,40", "2,5 MB"), ("fr", "-1250,40", "2,5 MB")],
+)
+def test_figures_are_written_as_the_language_does_and_read_back(language, shown, size):
+    script = (
+        "import {forInput, typedAmount, fileSize} from './format.js';"
+        "import {setLanguage} from './strings.js';"
+        f"await setLanguage('{language}');"
+        "const shown = forInput('-1250.40');"
+        "const size = fileSize(2.5 * 1024 * 1024);"
+        "console.log(JSON.stringify([shown, typedAmount(shown), size]));"
+    )
+
+    assert _run_module(script) == [shown, "-1250.40", size]
+
+
 # --- weight ---------------------------------------------------------------------------
 
 
@@ -371,7 +423,6 @@ def test_every_text_key_the_scripts_use_exists():
 
 
 def test_the_page_offers_the_same_status_transitions_as_the_api():
-    import json
 
     from invoice_api.models.invoice import STATUS_TRANSITIONS
 

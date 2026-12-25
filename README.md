@@ -135,7 +135,7 @@ the same FastAPI app, so there is no CORS to configure and nothing else to deplo
   `sessionStorage`, so it disappears with the tab. Tests keep these rules.
 - It works with the keyboard alone (`?` lists the shortcuts, which can be switched off), and an
   axe-core audit of every section, in both themes, reported no violations.
-- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 57 checks): sign-up, two-factor sign-in,
+- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 68 checks): sign-up, two-factor sign-in,
   editing, tax rates, file upload, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.
@@ -162,7 +162,7 @@ To work on the code instead of running the container: `docker compose up -d db`,
 ```bash
 docker compose up -d db
 docker compose exec db createdb -U invoice invoice_test   # once; use the user from your .env
-uv run pytest -n 8 --dist worksteal   # about 2,000 tests in half a minute: no network, no API cost
+uv run pytest -n 8 --dist worksteal   # about 2,300 tests in half a minute: no network, no API cost
 uv run ruff check . && uv run ruff format --check . && uv run ty check src scripts evals tests
 ```
 
@@ -186,7 +186,8 @@ uv run python -m evals.history              # the last run against the one befor
 | Claude Sonnet 5.6, low effort, 57 cases | 1 | 100% | 100% | $0.0023 |
 
 The two misses in 177 extractions were a year read wrong; every amount and every split by rate was
-right. The last two rows were measured before the scans and the tax rates were added. The reports
+right. The answers vary: two more rounds of 3 runs on the same day gave 100% and 97.2%, where the
+misses were again a year, or a category left empty. The last two rows were measured before the scans and the tax rates were added. The reports
 hold case ids, scores, tokens and cost, never invoice text. The tests themselves are checked with
 `scripts/mutation_check.py`, which breaks the amount rules on purpose and counts what goes
 unnoticed.

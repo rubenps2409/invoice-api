@@ -64,7 +64,13 @@ The project uses a `src` layout:
     connection: `rollback()` or `commit()` before it (`tests/test_connections.py`).
     `DbSession` has `scope="function"`, so it closes before the answer and the background
     tasks; keep it. Whatever changes how an account is reached (password, keys, webhooks,
-    two-factor) calls `lock_account` before writing.
+    two-factor) calls `lock_account` before writing (`deleting=True` to delete it), always before
+    locking anything else of that account. A row that is changed or deleted is read with
+    `get_owned(..., lock=True)`.
+-   Text that reaches the database refuses NUL (`NoNul` / `reject_nul` in `schemas/common.py`).
+    `tests/test_hostile_values.py` sends hostile values to every field of every documented operation.
+-   An amount typed in the page goes through `typedAmount`, and is shown in a box with `forInput`
+    (`format.js`): the API only takes `1250.40`.
 -   Other services worth knowing: `pdf_text.py` (runs `pdf_parser.py` in a process of its
     own per PDF, with memory and time limits and an empty environment, so that script must
     not import the application; scans go to the model), `review.py` (reasons an extraction needs a person), `idempotency.py`

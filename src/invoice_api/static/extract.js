@@ -15,7 +15,7 @@ function resultSlip(invoice, { onAnother, onViewAll, onConfirm }) {
     invoice,
     { heading: text.extract.resultTitle, supplier, category: store.categoryName(invoice.category_id) ?? text.fields.none },
     reviewBox(invoice, onConfirm),
-    h("p", { class: "checked" }, text.extract.checked),
+    h("p", { class: "checked" }, invoice.review_reasons.includes("scanned") ? text.extract.checkedScan : text.extract.checked),
     h(
       "div",
       { class: "actions" },
@@ -34,10 +34,11 @@ export function extractView(ctx) {
     rows: 12,
     maxLength: maxChars,
     placeholder: text.extract.placeholder,
+    value: store.draft,
     spellcheck: false,
     "aria-describedby": "counter",
   });
-  const counter = h("span", { id: "counter", class: "counter" }, text.extract.counter(0, maxChars));
+  const counter = h("span", { id: "counter", class: "counter" }, text.extract.counter(store.draft.length, maxChars));
   const result = h("div", { class: "result", "aria-live": "polite" });
   const submit = h("button", { class: "btn primary", type: "submit" }, text.extract.submit);
   const sample = h(
@@ -134,6 +135,7 @@ export function extractView(ctx) {
   });
 
   function updateCounter() {
+    store.draft = input.value;
     counter.textContent = text.extract.counter(input.value.length, maxChars);
   }
   input.addEventListener("input", updateCounter);
@@ -232,7 +234,7 @@ export function extractView(ctx) {
           if (item.invoice) results.success("", item.invoice, item.replay);
           else results.failure(text.batch.item(item.index + 1), item);
         }
-        batch.clear();
+        batch.keep(answer.results.filter((item) => !item.invoice).map((item) => texts[item.index]));
       } catch (error) {
         results.failure(text.batch.title, error);
       }
@@ -274,6 +276,7 @@ export function extractView(ctx) {
       await loadNames(); // without them the slip falls back to ids
       ctx.refreshUsage();
       showSlip(invoice, { replay });
+      store.draft = "";
     } catch (error) {
       ctx.refreshUsage();
       failure(explain(error, { action: "extract" }));

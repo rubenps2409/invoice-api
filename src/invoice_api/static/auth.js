@@ -212,7 +212,7 @@ export function resetView({ token, onDone, onBack }) {
       await request("POST", "/auth/reset-password", { json: { token, new_password: password.value }, auth: false });
       onDone();
     } catch (failure) {
-      show(error, failure?.status === 422 ? `${text.auth.linkInvalid} ${failure.detail}` : explain(failure));
+      show(error, explain(failure));
       submit.disabled = false;
     }
   }

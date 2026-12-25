@@ -116,15 +116,21 @@ export function errorBox(message, onRetry) {
 }
 
 // Fills `box` with what `load` resolves to (a node or a list of them): grey lines meanwhile, and
-// the error with a way to try again if it fails.
+// the error with a way to try again if it fails. Asked again before it ends, only the last answer
+// is shown, whichever arrives first.
+const lastLoad = new WeakMap();
+
 export async function fillWith(box, load, lines) {
+  const mine = (lastLoad.get(box) ?? 0) + 1;
+  lastLoad.set(box, mine);
   clear(box).append(loading(lines));
+  let nodes;
   try {
-    const nodes = [await load()].flat();
-    clear(box).append(...nodes);
+    nodes = [await load()].flat();
   } catch (failure) {
-    clear(box).append(errorBox(explain(failure), () => fillWith(box, load, lines)));
+    nodes = [errorBox(explain(failure), () => fillWith(box, load, lines))];
   }
+  if (lastLoad.get(box) === mine) clear(box).append(...nodes);
 }
 
 export function show(box, message) {

@@ -9,6 +9,7 @@ export function suppliersView() {
   const info = infoBox();
   const error = alertBox();
   const list = h("div", { class: "table-wrap" });
+  const rows = h("tbody"); // each row is changed by itself: another one may be half typed
   const name = h("input", { id: "supplier-name", type: "text", maxLength: 255, required: true, autocomplete: "off" });
   const taxId = h("input", { id: "supplier-tax", type: "text", maxLength: 30, autocomplete: "off", class: "mono" });
 
@@ -37,7 +38,7 @@ export function suppliersView() {
         items = items.map((s) => (s.id === updated.id ? updated : s));
         remember(updated);
         say("info", text.suppliers.saved(updated.name));
-        draw();
+        node.replaceWith(row(updated));
       } catch (failure) {
         say("alert", explain(failure));
         save.disabled = false;
@@ -50,19 +51,21 @@ export function suppliersView() {
         items = items.filter((s) => s.id !== supplier.id);
         store.suppliers.delete(supplier.id);
         say("info", text.suppliers.deleted(supplier.name));
-        draw();
+        node.remove();
+        if (items.length === 0) draw();
       } catch (failure) {
         say("alert", explain(failure));
       }
     }
 
-    return h(
+    const node = h(
       "tr",
       null,
       h("td", null, editName),
       h("td", null, editTax),
       h("td", null, h("div", { class: "row-actions" }, save, confirmButton({ label: text.common.delete, onConfirm: onDelete }))),
     );
+    return node;
   }
 
   function draw() {
@@ -87,9 +90,10 @@ export function suppliersView() {
             h("th", { scope: "col" }, h("span", { class: "sr-only" }, text.suppliers.actions)),
           ),
         ),
-        h("tbody", null, items.map(row)),
+        rows,
       ),
     );
+    clear(rows).append(...items.map(row));
   }
 
   async function add(event) {
@@ -99,12 +103,15 @@ export function suppliersView() {
     if (!body.name) return;
     try {
       const created = await request("POST", "/suppliers", { json: body });
-      items = [...items, created].sort((a, b) => a.name.localeCompare(b.name));
+      const next = items.findIndex((s) => s.name.localeCompare(created.name) > 0);
+      const place = next === -1 ? items.length : next;
+      items.splice(place, 0, created);
       remember(created);
       name.value = "";
       taxId.value = "";
       say("info", text.suppliers.added(created.name));
-      draw();
+      if (items.length === 1) draw();
+      else rows.insertBefore(row(created), rows.children[place] ?? null);
     } catch (failure) {
       say("alert", explain(failure));
     }

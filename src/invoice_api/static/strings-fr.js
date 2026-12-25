@@ -102,6 +102,7 @@ export const fr = {
     resultTitle: "Enregistrée comme en attente",
     invoiceNo: (number) => `Facture ${number}`,
     replay: "Vous aviez déjà extrait exactement ceci : voici la facture enregistrée. Rien n'a été dépensé.",
+    checkedScan: "Base + taxe − retenue est égal au total. C'était un document numérisé : comparez les chiffres avec l'original.",
     checked: "Base + taxe − retenue est égal au total, et le total est imprimé dans la source.",
   },
 

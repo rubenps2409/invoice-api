@@ -1737,12 +1737,13 @@ kbd {
 
 /* Printing a list or a summary: the page without its controls. */
 @media print {
-  header,
+  .bar,
   nav.tabs,
   .filters,
-  .pager .actions,
+  .more-options,
   .actions,
-  button,
+  .btn,
+  .chip-btn,
   .skip {
     display: none !important;
   }

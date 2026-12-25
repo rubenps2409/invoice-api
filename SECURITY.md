@@ -54,6 +54,7 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   memory ceiling, a deadline and an empty environment, and are refused when encrypted, too long,
   or carrying `/AA`, `/JavaScript`, embedded files or an `/OpenAction` that does more than say
   where to open the file.
+- **Errors**: a `422` says which field is wrong and why, never what was sent.
 - **HTTP edge**: request body size limits (a bigger one only for the upload route), security
   headers on every API response, a strict Content-Security-Policy on the page (`default-src
   'none'`, no inline code), HSTS in production, log lines that never carry query strings,

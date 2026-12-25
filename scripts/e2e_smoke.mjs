@@ -48,7 +48,7 @@ const fill = (values) =>
 const press = async (label, scope = "body") => {
   const find = `[...document.querySelectorAll('${scope} button, ${scope} summary, ${scope} a')].find((b) => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`;
   if (!(await waitFor(`!!${find}`))) throw new Error(`no button "${label}" in ${scope}`);
-  await ev(`${find}.click()`);
+  await ev(`((button) => { button.focus(); button.click(); })(${find})`); // a real click does both
 };
 const key = (k) => ev(`document.dispatchEvent(new KeyboardEvent('keydown', {key: '${k}', bubbles: true}))`);
 const seen = (selector, words) => waitFor(`document.querySelector('${selector}')?.innerText.includes(${JSON.stringify(words)})`);
@@ -112,6 +112,19 @@ try {
   check("the trash brings it back", await rows(2));
   await press("✕", "dialog");
 
+  // --- amounts typed as in Spain, in a page in English
+  const amounts = async (base, total) => {
+    await open("A-1");
+    await fill({ "d-base_amount": base, "d-total_amount": total });
+    await press("Save changes", "dialog");
+    await waitFor(`!document.querySelector('dialog')`);
+  };
+  await amounts("1.100,00", "1.121");
+  check("an amount with a decimal comma is understood", await seen("#main tbody", "EUR 1,121.00"));
+  await amounts("100", "121,00");
+  check("and put back", await seen("#main tbody", "EUR 121.00"));
+  check("the keyboard goes back to the invoice", await waitFor(`document.activeElement?.textContent === 'A-1'`));
+
   // --- the tax of an invoice by rate
   const breakdown = `[...document.querySelectorAll('dialog .tax-lines tbody tr')].map((row) => [...row.querySelectorAll('input')].map((i) => i.value).join(' ')).join('|')`;
   const addRate = async (...values) => {
@@ -140,6 +153,23 @@ try {
   check("a range of totals narrows the list", await rows(1));
   await press("Reset", "#main");
   await rows(2);
+  await ev(`window.fetch = ((real) => (url, options) => real(url, options).then((answer) => new Promise((done) => setTimeout(() => {
+    if (String(url).includes('q=A-1')) window.lateSearch = true;
+    done(answer);
+  }, String(url).includes('q=A-1') ? 1200 : 0))))(window.fetch)`);
+  await fill({ "f-q": "A-1" });
+  await sleep(500);
+  await fill({ "f-q": "A-2" });
+  await waitFor(`window.lateSearch`);
+  await sleep(200);
+  check("a late answer does not replace a newer one", (await rows(1)) && (await seen("#main tbody", "A-2")));
+  await press("Reset", "#main");
+  await rows(2);
+  await ev(`(() => { const b = document.getElementById('sort-number'); b.focus(); b.click(); })()`);
+  check("sorting keeps the keyboard on the column", (await rows(2)) && (await waitFor(`document.activeElement?.id === 'sort-number'`)));
+  await send("Emulation.setEmulatedMedia", { media: "print" });
+  check("a printed list has the invoice numbers and no controls", await ev(`!!document.querySelector('#main tbody .link').offsetParent && !document.querySelector('#main .btn').offsetParent`));
+  await send("Emulation.setEmulatedMedia", { media: "" });
   await ev(`document.getElementById('v-category').click()`);
   check("a column can be hidden", await waitFor(`!document.querySelector('#main thead').textContent.includes('Category')`));
   await press("Duplicates", "#main");
@@ -167,7 +197,14 @@ try {
         ? json({ detail: 'x', code: 'duplicate_invoice' }, 409)
         : json(invoice(file.name.replace('.pdf', '').toUpperCase()), 201);
     };
+    window.sent = [];
+    const flagged = { ...invoice('X-9'), created_at: '2026-11-08T10:00:00Z', needs_review: true, review_reasons: ['scanned'] };
     window.fetch = (url, options) => {
+      if (window.oneFlagged && String(url).includes('/invoices?')) return Promise.resolve(json([flagged], 200));
+      if (/\\/invoices\\/1(\\/review)?$/.test(url)) {
+        window.sent.push([options.method, options.body ?? null]);
+        return Promise.resolve(json(flagged, 200));
+      }
       if (String(url).endsWith('/invoices/extract-file')) return upload(options.body.get('file'));
       if (String(url).endsWith('/invoices/extract')) return Promise.resolve(json(invoice('X-1'), 201));
       if (String(url).endsWith('/invoices/extract-batch')) return Promise.resolve(json({ results: [
@@ -186,6 +223,7 @@ try {
   await fill({ "batch-text": "one\n---\ntwo" });
   await press("Extract them all", "#main");
   check("a batch tells which ones were stored", await seen(".batch-results", "X-2"));
+  check("and leaves in the box the ones that were not", await waitFor(`document.getElementById('batch-text').value === 'two'`));
   check("and why the others were not", (await seen(".batch-results", "already have an invoice")) && (await seen("#main .result", "1 of 2 stored")));
 
   // --- files: chosen for real, so what is checked is what the page sends
@@ -207,6 +245,29 @@ try {
   await press("Extract from PDF", "#main");
   check("several files give a list", (await seen(".batch-results", "TWO")) && (await seen(".batch-results", "already have an invoice")));
 
+  // --- confirming an invoice after correcting it: the correction goes first
+  await ev(`window.oneFlagged = true; location.hash = 'invoices'`);
+  await rows(1);
+  await open("X-9");
+  await fill({ "d-number": "X-10" });
+  await press("It is right", "dialog");
+  await waitFor(`!document.querySelector('dialog')`);
+  check("confirming keeps what was typed", (await ev(`JSON.stringify(window.sent)`)) === JSON.stringify([["PATCH", '{"number":"X-10"}'], ["POST", null]]));
+  await ev(`window.oneFlagged = false`);
+
+  // --- suppliers: saving one leaves the others as they are being typed
+  await post("/suppliers", { name: "Second" });
+  await ev(`location.hash = 'suppliers'`);
+  await rows(2);
+  await ev(`document.querySelector('#main tbody tr:first-child input').value = 'half typed'`);
+  await ev(`document.querySelector('#main tbody tr:last-child input').value = 'Second one'`);
+  await ev(`document.querySelector('#main tbody tr:last-child button').click()`);
+  check("a supplier is saved", await seen("#main .info", "Second one"));
+  await fill({ "supplier-name": "Third" });
+  await press("Add", "#main");
+  await rows(3);
+  check("and the other rows keep what was being typed", (await ev(`[...document.querySelectorAll('#main tbody tr')].map((row) => row.querySelector('input').value).join('|')`)) === "half typed|Second one|Third");
+
   // --- keyboard, theme, languages
   await key("2");
   check("a digit goes to a section", await waitFor(`location.hash === '#invoices'`));
@@ -226,10 +287,15 @@ try {
   await pick("theme", "dark");
   check("the theme can be chosen", light !== (await background()));
   await pick("theme", "system");
+  await ev(`location.hash = 'extract'`);
+  await waitFor(`!!document.getElementById('invoice-text')`);
+  await fill({ "invoice-text": "not sent yet" });
   for (const [code, word] of [["es", "Extraer"], ["pt", "Extrair"], ["fr", "Extraire"], ["en", "Extract"]]) {
     await pick("language", code);
     check(`the page speaks ${code}`, await waitFor(`document.querySelector('.tabs a')?.textContent === '${word}'`));
   }
+
+  check("a change of language keeps the text of the invoice", (await ev(`document.getElementById('invoice-text').value`)) === "not sent yet");
 
   // --- categories: deleting asks twice
   await post("/categories", { name: "Travel" });

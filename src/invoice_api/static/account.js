@@ -85,7 +85,7 @@ function quality() {
   );
 }
 
-function passwordForm(ctx) {
+function passwordForm(ctx, onChanged) {
   const info = infoBox();
   const error = alertBox();
   const current = h("input", { id: "pw-current", type: "password", autocomplete: "current-password", required: true, maxLength: 128 });
@@ -106,6 +106,7 @@ function passwordForm(ctx) {
       current.value = "";
       next.value = "";
       show(info, text.account.passwordChanged);
+      onChanged();
     } catch (failure) {
       show(error, explain(failure));
     } finally {
@@ -195,14 +196,21 @@ function dataSection(ctx) {
 }
 
 export function accountView(ctx) {
+  let security = securitySections(ctx);
+  // A new password closes the other ways in, so what these sections show is no longer so.
+  function readAgain() {
+    const fresh = securitySections(ctx);
+    security.forEach((section, i) => section.replaceWith(fresh[i]));
+    security = fresh;
+  }
   return h(
     "section",
     { class: "panel", "aria-labelledby": "account-title" },
     h("h1", { id: "account-title" }, text.account.title),
     profile(ctx),
     quality(),
-    passwordForm(ctx),
-    ...securitySections(ctx),
+    passwordForm(ctx, readAgain),
+    ...security,
     dataSection(ctx),
   );
 }

@@ -6,7 +6,9 @@ const FORBIDDEN = new Set(["innerHTML", "outerHTML"]);
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
   for (const [name, value] of Object.entries(props ?? {})) {
-    if (value === undefined || value === null || value === false) continue;
+    if (value === undefined || value === null) continue;
+    // `false` leaves out an attribute, but turns off a property that is on by itself (spellcheck).
+    if (value === false && typeof el[name] !== "boolean") continue;
     if (FORBIDDEN.has(name)) throw new Error(`h(): ${name} is not allowed`);
     if (name === "class") {
       el.className = value;

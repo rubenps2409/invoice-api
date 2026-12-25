@@ -102,6 +102,7 @@ export const en = {
     resultTitle: "Stored as pending",
     invoiceNo: (number) => `Invoice ${number}`,
     replay: "You had already extracted this exact input: here is the stored invoice. Nothing was spent.",
+    checkedScan: "Base + tax − withholding equals the total. It was a scan, so compare the figures with the document.",
     checked: "Base + tax − withholding equals the total, and the total is printed in the source.",
   },
 

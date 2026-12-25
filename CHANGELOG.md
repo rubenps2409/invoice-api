@@ -4,6 +4,42 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### A review of the whole project (2026-12-25)
+Changes for a client of the API:
+- A `422` no longer carries what was sent (`input`, `ctx`), only where the problem is and what it is.
+- The account export also has the history of the invoices, the trash, the API keys, the webhooks and
+  the audit trail (never a secret).
+- A limit of attempts set to 0 is refused when the server starts: it locked everybody out.
+
+Extraction and cost:
+- A PDF that only says at which page to open is read; many programs write that. A scan with the line of
+  the scanning app under it is sent as a scan, not as a text of one line.
+- Amounts next to each other, in the row of a pasted CSV or with thin spaces are found, so those
+  invoices are no longer refused. Dates with a short month name or typographic dashes are found too,
+  and a word that is also a currency code (`RON`, `CAD`) no longer flags an invoice in euros.
+- Tries that timed out inside the SDK count towards the budget even if a later one answers, and the
+  fallback model is set aside and charged at its own prices.
+
+Errors that ended in a `500`:
+- NUL characters in the sign-in, the search or a tag; `NaN` or a broken character in the JSON or in the
+  text of a PDF; duplicates of an invoice dated in the year 1 or 9999.
+- Deleting or renaming a supplier or a category while another request uses it, several extractions of
+  the same new supplier at once, and deleting an account while it is being used.
+- A file that is too large answers `413`, also when it is found out half way.
+
+Webhooks:
+- The address is checked with the same parser that sends the request, and names with accents work. The
+  next address of a host is tried only if the connection failed, so nothing is delivered twice.
+
+The page:
+- Amounts are shown and understood as each language writes them (`1.250,40`).
+- Confirming an invoice keeps what was corrected in the form. A batch leaves in the box what could not
+  be stored. A change of language keeps the text of the invoice.
+- An answer that arrives late no longer replaces a newer one, saving a supplier no longer clears what
+  was being typed in the others, and a failed renewal of the session is tried again.
+- The printed list has the invoice numbers. On a scan, the result no longer says that the total was
+  found in the source.
+
 ### The issue date is looked up too (2026-12-25)
 - A new review reason, `date_not_printed`: the issue date is not in the text, in figures or with the
   month in words. It finds a year read wrong, which the check of plausible dates let through.

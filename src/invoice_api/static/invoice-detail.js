@@ -3,7 +3,7 @@
 import { h } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
-import { dateTime } from "./format.js";
+import { dateTime, forInput, typedAmount } from "./format.js";
 import { store } from "./store.js";
 import { openDialog } from "./dialog.js";
 import { taxLinesEditor } from "./tax-lines.js";
@@ -23,29 +23,36 @@ function canMoveTo(from, to) {
   return Object.hasOwn(TRANSITIONS, from) && TRANSITIONS[from].includes(to);
 }
 
+// The options of a menu of names. The one in use is always there, even if it was created in another
+// window: without it, saving anything else would change it too.
+function choices(items, current, currentName) {
+  const all = new Map([...items.values()].map(({ id, name }) => [id, name]));
+  if (current !== null && !all.has(current)) all.set(current, currentName);
+  return [...all]
+    .sort(([, a], [, b]) => a.localeCompare(b))
+    .map(([id, name]) => h("option", { value: String(id) }, name));
+}
+
 // `onSaved` runs after any change, so the list behind can be read again.
 export function openDetail(invoice, { onSaved }) {
   const error = alertBox();
+  const tagsShown = invoice.tags.join(", ");
   const inputs = {
     number: h("input", { id: "d-number", type: "text", maxLength: 100, value: invoice.number, required: true }),
     issue_date: h("input", { id: "d-date", type: "date", value: invoice.issue_date, required: true }),
     due_date: h("input", { id: "d-due", type: "date", value: invoice.due_date ?? "" }),
-    tags: h("input", { id: "d-tags", type: "text", value: invoice.tags.join(", "), autocomplete: "off" }),
+    tags: h("input", { id: "d-tags", type: "text", value: tagsShown, autocomplete: "off" }),
     currency: h("input", { id: "d-currency", type: "text", maxLength: 3, value: invoice.currency, required: true, class: "mono" }),
     supplier_id: h(
       "select",
       { id: "d-supplier" },
-      [...store.suppliers.values()]
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((s) => h("option", { value: String(s.id) }, s.name)),
+      choices(store.suppliers, invoice.supplier_id, store.supplierName(invoice.supplier_id)),
     ),
     category_id: h(
       "select",
       { id: "d-category" },
       h("option", { value: "" }, text.fields.none),
-      [...store.categories.values()]
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((c) => h("option", { value: String(c.id) }, c.name)),
+      choices(store.categories, invoice.category_id, store.categoryName(invoice.category_id)),
     ),
     status: h(
       "select",
@@ -61,7 +68,7 @@ export function openDetail(invoice, { onSaved }) {
       type: "text",
       inputMode: "decimal",
       class: "mono num-input",
-      value: invoice[name],
+      value: forInput(invoice[name]),
       required: true,
       autocomplete: "off",
     });
@@ -77,12 +84,15 @@ export function openDetail(invoice, { onSaved }) {
       number: inputs.number.value.trim(),
       issue_date: inputs.issue_date.value,
       due_date: inputs.due_date.value === "" ? null : inputs.due_date.value,
-      tags: [...new Set(inputs.tags.value.split(",").map((t) => t.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))].sort(),
+      // Left as they were unless touched: one of them may have a comma inside.
+      tags: inputs.tags.value === tagsShown
+        ? [...invoice.tags].sort()
+        : [...new Set(inputs.tags.value.split(",").map((t) => t.trim().toLowerCase().replace(/\s+/g, " ")).filter(Boolean))].sort(),
       currency: inputs.currency.value.trim().toUpperCase(),
       supplier_id: Number(inputs.supplier_id.value),
       category_id: inputs.category_id.value === "" ? null : Number(inputs.category_id.value),
       status: inputs.status.value,
-      ...Object.fromEntries(AMOUNT_FIELDS.map((name) => [name, inputs[name].value.trim()])),
+      ...Object.fromEntries(AMOUNT_FIELDS.map((name) => [name, typedAmount(inputs[name].value)])),
     };
   }
 
@@ -121,8 +131,13 @@ export function openDetail(invoice, { onSaved }) {
     }
   }
 
-  async function onConfirm() {
+  // What was typed is part of what is right.
+  async function onConfirm(event) {
+    if (!event.target.form.reportValidity()) return;
+    show(error, "");
+    const body = changes();
     try {
+      if (Object.keys(body).length > 0) await request("PATCH", `/invoices/${invoice.id}`, { json: body });
       await request("POST", `/invoices/${invoice.id}/review`);
       dialog.close();
       await onSaved();
@@ -196,6 +211,7 @@ function historySection(invoice) {
     if (value === null) return "—";
     if (field === "supplier_id") return store.supplierName(Number(value));
     if (field === "category_id") return store.categoryName(Number(value));
+    if (AMOUNT_FIELDS.includes(field)) return forInput(value);
     return field === "status" ? named(text.statuses, value) : value;
   }
 

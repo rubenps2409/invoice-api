@@ -6,6 +6,7 @@ import { listAll, session } from "./api.js";
 export const store = {
   suppliers: new Map(),
   categories: new Map(),
+  draft: "", // the invoice text not sent yet: a change of language draws the page again
 
   async load() {
     const mine = session.number;
@@ -30,5 +31,6 @@ export const store = {
   reset() {
     this.suppliers = new Map();
     this.categories = new Map();
+    this.draft = "";
   },
 };

@@ -27,6 +27,8 @@ export function invoicesView(ctx) {
   let page = 0;
   let loaded = false;
   let searchTimer = null;
+  let asked = 0; // how many times the list was asked for: only the last answer is shown
+  let pressed = null; // the button that asked for it, which is drawn again
 
   const search = h("input", {
     id: "f-q",
@@ -126,6 +128,7 @@ export function invoicesView(ctx) {
       h(
         "button",
         {
+          id: `sort-${key}`,
           class: "sort-btn",
           type: "button",
           onclick: () => {
@@ -160,7 +163,7 @@ export function invoicesView(ctx) {
       h(
         "td",
         { class: "mono" },
-        h("button", { class: "link", type: "button", onclick: () => showDetail(invoice) }, invoice.number),
+        h("button", { id: `invoice-${invoice.id}`, class: "link", type: "button", onclick: () => showDetail(invoice) }, invoice.number),
         invoice.tags.length > 0
           ? h("div", { class: "tags" }, invoice.tags.map((name) => h("span", { class: "tag" }, name)))
           : null,
@@ -199,14 +202,24 @@ export function invoicesView(ctx) {
       h(
         "div",
         { class: "actions" },
-        h("button", { class: "btn ghost small", type: "button", disabled: page === 0, onclick: () => goTo(page - 1) }, text.invoices.previous),
+        h("button", { id: "page-previous", class: "btn ghost small", type: "button", disabled: page === 0, onclick: () => goTo(page - 1) }, text.invoices.previous),
         h("span", { class: "muted" }, text.invoices.pageOf(page + 1, pages)),
-        h("button", { class: "btn ghost small", type: "button", disabled: page + 1 >= pages, onclick: () => goTo(page + 1) }, text.invoices.next),
+        h("button", { id: "page-next", class: "btn ghost small", type: "button", disabled: page + 1 >= pages, onclick: () => goTo(page + 1) }, text.invoices.next),
       ),
     );
   }
 
+  // The keyboard stays where it was: on the same button, or on its pair at the last page.
+  function focusPressed() {
+    if (pressed && document.activeElement === document.body) {
+      const ids = pressed.startsWith("page-") ? [pressed, "page-previous", "page-next"] : [pressed];
+      ids.map((id) => document.getElementById(id)).find((button) => button && !button.disabled)?.focus();
+    }
+    pressed = null;
+  }
+
   function draw({ error } = {}) {
+    if (body.contains(document.activeElement)) pressed = document.activeElement.id || null;
     clear(body);
     if (error) {
       body.append(errorBox(error, reload));
@@ -260,14 +273,18 @@ export function invoicesView(ctx) {
       ),
       pager(),
     );
+    focusPressed();
   }
 
   async function fetchPage() {
+    asked += 1;
+    const mine = asked;
     try {
       const [result] = await Promise.all([
         request("GET", "/invoices", { query: query({ skip: page * pageSize, limit: pageSize }), withTotal: true }),
         names,
       ]);
+      if (mine !== asked) return;
       items = result.items;
       total = result.total;
       // Deleting the last invoice of the last page leaves it empty: step back.
@@ -278,7 +295,7 @@ export function invoicesView(ctx) {
       loaded = true;
       draw();
     } catch (error) {
-      draw({ error: explain(error) });
+      if (mine === asked) draw({ error: explain(error) });
     }
   }
 

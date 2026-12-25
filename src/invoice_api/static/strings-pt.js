@@ -102,6 +102,7 @@ export const pt = {
     resultTitle: "Guardada como pendente",
     invoiceNo: (number) => `Fatura ${number}`,
     replay: "Já tinha extraído exatamente isto: aqui está a fatura guardada. Não se gastou nada.",
+    checkedScan: "Base + imposto − retenção é igual ao total. Era uma digitalização: compare os números com o documento.",
     checked: "Base + imposto − retenção é igual ao total, e o total aparece impresso na origem.",
   },
 

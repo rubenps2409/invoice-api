@@ -31,6 +31,7 @@ const DEFAULT_TAB = "extract";
 const APP_NAME = "Invoice API";
 // A session is renewed when this share of its life has passed, while the page is in use.
 const RENEW_AT = 0.8;
+const RENEW_RETRY_MS = 30_000;
 // The links in emails: /#/verify-email?token=… and /#/reset-password?token=…
 const EMAIL_LINK = /^#\/(verify-email|reset-password)\?token=([\w-]{1,200})$/;
 
@@ -124,13 +125,18 @@ function stopRenewing() {
 function keepRenewing(expiresInSeconds) {
   stopRenewing();
   if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) return;
-  renewTimer = setTimeout(async () => {
-    try {
-      tokenRenewed(await request("POST", "/auth/refresh"));
-    } catch {
-      /* a 401 already sent the person to the sign-in screen */
-    }
-  }, expiresInSeconds * 1000 * RENEW_AT);
+  renewTimer = setTimeout(renew, expiresInSeconds * 1000 * RENEW_AT);
+}
+
+async function renew() {
+  const mine = session.number;
+  try {
+    tokenRenewed(await request("POST", "/auth/refresh"));
+  } catch {
+    // A 401 already sent the person to the sign-in screen. Anything else may pass: try again
+    // while the token lasts.
+    if (session.number === mine) renewTimer = setTimeout(renew, RENEW_RETRY_MS);
+  }
 }
 
 function tokenRenewed(token) {

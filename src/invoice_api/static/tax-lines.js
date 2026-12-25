@@ -2,6 +2,7 @@
 
 import { h } from "./dom.js";
 import { text } from "./strings.js";
+import { forInput, typedAmount, typedNumber } from "./format.js";
 
 const COLUMNS = ["rate", "base_amount", "tax_amount"];
 
@@ -33,7 +34,7 @@ export function taxLinesEditor(lines) {
         name,
         inputMode: "decimal",
         class: "mono num-input",
-        value: line?.[name] ?? "",
+        value: line ? forInput(name === "rate" ? Number(line.rate) : line[name]) : "",
         required: true,
         autocomplete: "off",
         "aria-label": labels[name],
@@ -61,7 +62,7 @@ export function taxLinesEditor(lines) {
 
   function read() {
     return [...rows.children].map((row) =>
-      Object.fromEntries([...row.querySelectorAll("input")].map((input) => [input.name, input.value.trim()])),
+      Object.fromEntries([...row.querySelectorAll("input")].map((input) => [input.name, input.name === "rate" ? typedNumber(input.value) : typedAmount(input.value)])),
     );
   }
 
