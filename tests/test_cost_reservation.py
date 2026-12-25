@@ -102,7 +102,50 @@ async def test_a_call_that_timed_out_counts_for_the_most_it_can_have_cost(
         db, user_id, [Attempt(AttemptOutcome.TIMEOUT)], model="m", reservation=reservation
     )
 
-    assert row.cost_usd == reservation.cost_per_try_usd * 3 > 0
+    assert row.cost_usd == reservation.cost_per_try("m") * 3 > 0
+
+
+@pytest.mark.parametrize(("seconds", "timed_out"), [(29, 0), (31, 1), (65, 2), (900, 2)])
+async def test_the_tries_of_the_sdk_that_timed_out_count_even_if_a_later_one_answers(
+    db, user_id, prices, monkeypatch, seconds, timed_out
+):
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 2)
+    monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", 30.0)
+    reservation = await reserve_cost(db, user_id, model="m")
+    most = reservation.cost_per_try("m")
+    attempts = [
+        Attempt(AttemptOutcome.OK, 1000, 100, latency_ms=seconds * 1000),
+        Attempt(AttemptOutcome.API_ERROR, latency_ms=seconds * 1000),
+    ]
+
+    answered, failed = await record_attempts(
+        db, user_id, attempts, model="m", reservation=reservation
+    )
+
+    assert answered.cost_usd == Decimal("0.00015") + most * timed_out
+    assert failed.cost_usd == most * timed_out
+
+
+async def test_the_fallback_model_is_set_aside_and_charged_at_its_own_prices(
+    db, user_id, prices, monkeypatch
+):
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODEL", "big")
+    monkeypatch.setattr(settings, "LLM_FALLBACK_INPUT_PRICE_PER_MTOK", Decimal(2))
+    monkeypatch.setattr(settings, "LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK", Decimal(10))
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 0)
+
+    reservation = await reserve_cost(db, user_id, model="m")
+    (row,) = await calls(db)
+    small, big = reservation.cost_per_try("m"), reservation.cost_per_try("big")
+    assert row.cost_usd == small + big * (MAX_OUTPUT_ATTEMPTS - 1) and big == small * 20
+
+    attempts = [
+        Attempt(AttemptOutcome.INVALID_OUTPUT, 1000, 100, model="m"),
+        Attempt(AttemptOutcome.TIMEOUT, model="big"),
+    ]
+    stored = await record_attempts(db, user_id, attempts, model="m", reservation=reservation)
+
+    assert [c.cost_usd for c in stored] == [Decimal("0.00015"), big]
 
 
 # --- through the API ----------------------------------------------------------------------

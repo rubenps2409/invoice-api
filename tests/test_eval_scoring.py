@@ -8,11 +8,13 @@ from evals.cases import CASES, EvalCase
 from evals.runner import (
     format_repeated,
     format_report,
+    history_entry,
     run_eval,
     run_eval_repeated,
     save_report,
 )
 from evals.scoring import FIELDS, score_case, summarize
+from invoice_api.config import settings
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services.extraction import (
     Attempt,
@@ -489,19 +491,18 @@ async def test_the_report_shows_the_cost_per_invoice():
 def test_cost_statistics_skip_refusals_and_use_the_nearest_rank():
     from evals.runner import cost_per_invoice
 
-    def score(case_id, tokens, refusal=False):
+    def score(case_id, cost, refusal=False):
         return score_case(
             REFUSAL if refusal else CASE,
             invoice(),
             attempts=1,
-            input_tokens=tokens,
-            output_tokens=0,
+            cost_usd=Decimal(cost),
         )
 
     scores = [
-        score("a", 1_000_000),
-        score("b", 2_000_000),
-        score("r", 9_000_000, refusal=True),
+        score("a", 1),
+        score("b", 2),
+        score("r", 9, refusal=True),
     ]
 
     stats = cost_per_invoice(scores)
@@ -607,3 +608,27 @@ async def test_the_first_case_runs_alone_and_the_order_is_kept():
     assert alone[0]
     assert 1 < most <= 8
     assert [score.case_id for score in report.scores] == [case.id for case in CASES]
+
+
+async def test_a_retry_with_the_fallback_costs_what_the_fallback_costs(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_FALLBACK_MODEL", "big")
+    monkeypatch.setattr(settings, "LLM_FALLBACK_INPUT_PRICE_PER_MTOK", Decimal(2))
+    monkeypatch.setattr(settings, "LLM_FALLBACK_OUTPUT_PRICE_PER_MTOK", Decimal(10))
+    attempts = [
+        Attempt(AttemptOutcome.INVALID_OUTPUT, 1000, 100, model="small"),
+        Attempt(AttemptOutcome.OK, 1000, 100, model="big"),
+    ]
+
+    class Retried(_ReadsScans):
+        model = "small"
+
+        async def extract(self, text, categories):
+            return ExtractionResult(invoice(), attempts)
+
+    report = await run_eval(Retried(), (CASE,))
+
+    small = Decimal(1000) * settings.LLM_INPUT_PRICE_PER_MTOK
+    small += Decimal(100) * settings.LLM_OUTPUT_PRICE_PER_MTOK
+    assert report.cost_usd == small / 1_000_000 + Decimal("0.003")
+    assert json.loads(json.dumps(report.to_dict()))["cost_usd"] == str(report.cost_usd)
+    assert history_entry(report, "json").fallback == "big"

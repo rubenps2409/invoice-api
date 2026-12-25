@@ -19,13 +19,17 @@ from invoice_api.config import settings
 from invoice_api.errors import ErrorCode
 from invoice_api.models.invoice_tax_line import INVOICE_MAX_TAX_LINES
 from invoice_api.normalization import normalize_tax_id
-from invoice_api.schemas.common import Currency, Money, Str100, Str255
+from invoice_api.schemas.common import Currency, Money, Str100, Str255, reject_nul
 from invoice_api.schemas.invoice import InvoiceRead, check_amounts
 from invoice_api.schemas.tax_line import TaxLine, adds_up, by_rate
 
 
 def _tax_id_or_none(value: object) -> str | None:
     return normalize_tax_id(value) if isinstance(value, str) else None
+
+
+def _none_if_blank(value: object) -> object:
+    return None if isinstance(value, str) and not value.strip() else value
 
 
 # The tax id only helps to recognise the supplier, so a malformed one is dropped
@@ -92,7 +96,7 @@ class ExtractedInvoice(BaseModel):
     tax_lines: _OptionalTaxLines = []
     # Required: a currency is never assumed (a bare "$" could be many).
     currency: Currency
-    category_name: Str100 | None = None
+    category_name: Annotated[Str100 | None, BeforeValidator(_none_if_blank)] = None
 
     @model_validator(mode="after")
     def _totals_match(self) -> Self:
@@ -104,18 +108,12 @@ class ExtractedInvoice(BaseModel):
         return self
 
 
-def _reject_nul(value: str) -> str:
-    if "\x00" in value:
-        raise ValueError("must not contain NUL characters")
-    return value
-
-
 InvoiceText = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True, min_length=1, max_length=settings.MAX_INVOICE_TEXT_CHARS
     ),
-    AfterValidator(_reject_nul),
+    AfterValidator(reject_nul),
 ]
 
 

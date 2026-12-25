@@ -75,6 +75,11 @@ def _has_symbol(text: str, symbol: str) -> bool:
 def currency_contradicts(text: str, currency: str) -> bool:
     """True if the text names currencies and the returned one is not among them. A text
     that names none says nothing: it is not a contradiction."""
+    if any(
+        meant == {currency} and _has_symbol(text, symbol)
+        for symbol, meant in _SYMBOL_CURRENCIES.items()
+    ):
+        return False  # its own sign is there; a code can also be a word (RON, CAD, COP)
     codes = set(_CODE_PATTERN.findall(text))
     if not codes and re.search(r"R\$", text):
         codes = {"BRL"}

@@ -3,10 +3,11 @@
 ## Setup
 
 ```bash
+cp .env.example .env                                       # then fill in the secrets
 uv sync
 docker compose up -d db
-docker compose exec db createdb -U invoice invoice_test   # once
-cp .env.example .env                                       # then fill in the secrets
+docker compose exec db createdb -U invoice invoice_test   # once; the user from your .env
+uv run alembic upgrade head
 ```
 
 ## Before you push

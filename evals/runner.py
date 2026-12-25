@@ -24,7 +24,7 @@ from evals.cases import CASES, EvalCase
 from evals.scoring import CaseScore, Summary, score_case, summarize
 from invoice_api.config import Effort, OutputMode, settings
 from invoice_api.services.extraction import Attempt, ExtractionError, ExtractionResult
-from invoice_api.services.llm_usage import estimate_cost_usd
+from invoice_api.services.llm_usage import cost_of
 
 # Cases asked at the same time. A few, so that a run takes seconds and stays far from any
 # rate limit.
@@ -57,7 +57,8 @@ class EvalReport:
     def to_dict(self) -> dict:
         # Only ids and scores: never the invoice texts.
         data = asdict(self)
-        data["cost_usd"] = str(self.cost_usd)
+        for cost_holder in (data, *data["scores"]):
+            cost_holder["cost_usd"] = str(cost_holder["cost_usd"])
         return data
 
 
@@ -78,6 +79,7 @@ async def _score(extractor: Extractor, case: EvalCase) -> CaseScore:
         attempts=len(attempts),
         input_tokens=sum(a.input_tokens for a in attempts),
         output_tokens=sum(a.output_tokens for a in attempts),
+        cost_usd=sum((cost_of(a, extractor.model) for a in attempts), Decimal(0)),
     )
 
 
@@ -101,28 +103,14 @@ async def run_eval(extractor: Extractor, cases: tuple[EvalCase, ...] = CASES) ->
         summary=summarize(scores),
         input_tokens=input_tokens,
         output_tokens=output_tokens,
-        cost_usd=estimate_cost_usd(
-            input_tokens,
-            output_tokens,
-            input_price_per_mtok=settings.LLM_INPUT_PRICE_PER_MTOK,
-            output_price_per_mtok=settings.LLM_OUTPUT_PRICE_PER_MTOK,
-        ),
-    )
-
-
-def _case_cost(score: CaseScore) -> Decimal:
-    return estimate_cost_usd(
-        score.input_tokens,
-        score.output_tokens,
-        input_price_per_mtok=settings.LLM_INPUT_PRICE_PER_MTOK,
-        output_price_per_mtok=settings.LLM_OUTPUT_PRICE_PER_MTOK,
+        cost_usd=sum((s.cost_usd for s in scores), Decimal(0)),
     )
 
 
 def cost_per_invoice(scores: list[CaseScore]) -> dict[str, Decimal]:
     """Mean, 95th percentile and maximum estimated cost of one extraction (refusal cases
     are left out: they always spend every attempt)."""
-    costs = sorted(_case_cost(s) for s in scores if not s.expects_refusal)
+    costs = sorted(s.cost_usd for s in scores if not s.expects_refusal)
     if not costs:
         return {}
     p95 = costs[min(len(costs) - 1, -(-95 * len(costs) // 100) - 1)]
@@ -319,6 +307,7 @@ def history_entry(report: EvalReport | RepeatedReport, mode: str) -> history.Ent
         model=report.model,
         mode=mode,
         effort=settings.LLM_EFFORT,
+        fallback=settings.LLM_FALLBACK_MODEL,
         runs=len(reports),
         invoice_accuracy=round(mean([r.summary.invoice_accuracy for r in reports]), 4),
         field_accuracy=round(mean([r.summary.overall_field_accuracy for r in reports]), 4),
@@ -375,7 +364,8 @@ def main(argv: list[str] | None = None) -> None:
         cases = tuple(c for c in CASES if c.id in wanted)
     # What differs from the default setup names the file: nothing overwrites latest.json.
     mode = None if args.mode == "json" else args.mode
-    variant = [part for part in (args.model, args.effort, mode) if part]
+    fallback = settings.LLM_FALLBACK_MODEL and f"then-{settings.LLM_FALLBACK_MODEL}"
+    variant = [part for part in (args.model, fallback, args.effort, mode) if part]
     if args.mode:
         settings.LLM_OUTPUT_MODE = args.mode
     if args.effort:

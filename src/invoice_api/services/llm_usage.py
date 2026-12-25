@@ -53,14 +53,41 @@ def estimate_cost_usd(
     return cost.quantize(_COST_STEP, rounding=ROUND_HALF_UP)
 
 
+def _price(model: str, input_tokens: int, output_tokens: int) -> Decimal:
+    input_price, output_price = _prices_of(model)
+    return estimate_cost_usd(
+        input_tokens,
+        output_tokens,
+        input_price_per_mtok=input_price,
+        output_price_per_mtok=output_price,
+    )
+
+
+def cost_of(attempt: Attempt, model: str) -> Decimal:
+    """What the tokens of an attempt cost, at the prices of the model that answered it."""
+    return _price(attempt.model or model, attempt.input_tokens, attempt.output_tokens)
+
+
 @dataclass(frozen=True)
 class Reservation:
     """Money set aside for an extraction that is about to call the model."""
 
     call_id: int
-    # What one try can cost at most. A call that times out may be charged all the same, and
-    # nobody says how much, so this is what it counts for.
-    cost_per_try_usd: Decimal
+    most_input_tokens: int
+
+    def cost_per_try(self, model: str) -> Decimal:
+        """What one try can cost at most. A call that times out may be charged all the same,
+        and nobody says how much, so this is what it counts for."""
+        return _price(model, self.most_input_tokens, settings.LLM_MAX_OUTPUT_TOKENS)
+
+
+def _tries_timed_out(attempt: Attempt) -> int:
+    """How many tries of the SDK ended with no answer in time. It only says so when the last
+    one did, but each of the others lasted as long as the limit."""
+    if attempt.outcome == AttemptOutcome.TIMEOUT:
+        return settings.LLM_MAX_RETRIES + 1
+    waited = int(attempt.latency_ms / 1000 // settings.LLM_TIMEOUT_SECONDS)
+    return min(waited, settings.LLM_MAX_RETRIES)
 
 
 async def reserve_cost(
@@ -80,13 +107,9 @@ async def reserve_cost(
     Raises UsageLimitExceeded, reserving nothing, if a budget is spent."""
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended("budget", 0))))
     await check_budget(db, user_id)
-    input_price, output_price = _prices_of(model)
-    per_try = estimate_cost_usd(
-        most_input_tokens(chars=chars, pages=pages),
-        settings.LLM_MAX_OUTPUT_TOKENS,
-        input_price_per_mtok=input_price,
-        output_price_per_mtok=output_price,
-    )
+    most_tokens = most_input_tokens(chars=chars, pages=pages)
+    # The first answer is the main model's; the others, the fallback's if there is one.
+    models = [model] + [settings.LLM_FALLBACK_MODEL or model] * (MAX_OUTPUT_ATTEMPTS - 1)
     call = LlmCall(
         user_id=user_id,
         purpose=purpose,
@@ -94,12 +117,14 @@ async def reserve_cost(
         outcome=AttemptOutcome.UNFINISHED,
         input_tokens=0,
         output_tokens=0,
-        cost_usd=per_try * MAX_OUTPUT_ATTEMPTS,
+        cost_usd=sum(
+            _price(used, most_tokens, settings.LLM_MAX_OUTPUT_TOKENS) for used in models
+        ),
         latency_ms=0,
     )
     db.add(call)
     await db.commit()
-    return Reservation(call.id, per_try)
+    return Reservation(call.id, most_tokens)
 
 
 async def record_attempts(
@@ -124,16 +149,9 @@ async def record_attempts(
     calls = []
     for attempt in attempts:
         used_model = attempt.model or model
-        input_price, output_price = _prices_of(used_model)
-        cost = estimate_cost_usd(
-            attempt.input_tokens,
-            attempt.output_tokens,
-            input_price_per_mtok=input_price,
-            output_price_per_mtok=output_price,
-        )
-        if attempt.outcome == AttemptOutcome.TIMEOUT and reservation is not None:
-            # The SDK tried this many times before giving up.
-            cost = reservation.cost_per_try_usd * (settings.LLM_MAX_RETRIES + 1)
+        cost = cost_of(attempt, model)
+        if reservation is not None:
+            cost += reservation.cost_per_try(used_model) * _tries_timed_out(attempt)
         calls.append(
             LlmCall(
                 user_id=owner_id,

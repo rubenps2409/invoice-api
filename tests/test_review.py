@@ -504,3 +504,13 @@ def test_a_brazilian_real_is_not_taken_for_a_dollar_mismatch():
     assert ReviewReason.CURRENCY_MISMATCH in reasons(
         extracted(currency="USD"), text=TEXT + " R$ 121,00"
     )
+
+
+@pytest.mark.parametrize(
+    "words", ["RON BARCELO 70CL 121,00 €", "Curso CAD 3D 121,00 €", "Bomba COP 4,2 121,00 €"]
+)
+def test_a_word_that_is_also_a_code_does_not_hide_the_sign_of_the_currency(words):
+    text = f"{TEXT} {words}"
+
+    assert reasons(text=text) == []
+    assert reasons(extracted(currency="USD"), text=text) == [ReviewReason.CURRENCY_MISMATCH]

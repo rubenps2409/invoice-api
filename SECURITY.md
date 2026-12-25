@@ -52,7 +52,8 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   stripped from it); the model's answer must pass schema and arithmetic checks and the total
   must be printed in the source. PDFs are parsed with pypdf in a process of their own, with a
   memory ceiling, a deadline and an empty environment, and are refused when encrypted, too long,
-  or carrying `/OpenAction`, `/AA`, `/JavaScript` or embedded files.
+  or carrying `/AA`, `/JavaScript`, embedded files or an `/OpenAction` that does more than say
+  where to open the file.
 - **HTTP edge**: request body size limits (a bigger one only for the upload route), security
   headers on every API response, a strict Content-Security-Policy on the page (`default-src
   'none'`, no inline code), HSTS in production, log lines that never carry query strings,

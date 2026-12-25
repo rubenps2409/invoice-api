@@ -92,6 +92,7 @@ async def main(requests: int, delay: float, limit: int) -> None:
     settings.GLOBAL_DAILY_BUDGET_USD = Decimal(1000)
     # One user sends everything here: without this the test would only measure 429s.
     settings.REQUESTS_PER_MINUTE_PER_USER = settings.EXTRACTIONS_PER_MINUTE_PER_USER = 10**6
+    settings.LLM_MAX_CONCURRENT_CALLS_PER_USER = requests
     logging.disable(logging.INFO)
 
     latencies: list[float] = []

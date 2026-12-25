@@ -2,7 +2,7 @@ import argparse
 import asyncio
 import random
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import delete, func, select
@@ -27,6 +27,7 @@ SEED = 2026
 INVOICE_COUNT = 40
 START_DATE = date(2026, 1, 5)
 END_DATE = date(2026, 10, 9)
+PAYMENT_DAYS = 30
 
 CATEGORIES = [
     "Utilities",
@@ -250,6 +251,8 @@ def build_invoices(
             if rng.random() < UNCATEGORIZED_PROBABILITY
             else categories[seed_supplier.category]
         )
+        status = pick_status(rng, issue_date)
+        paid_on = min(issue_date + timedelta(days=PAYMENT_DAYS), END_DATE)
 
         invoices.append(
             Invoice(
@@ -270,7 +273,12 @@ def build_invoices(
                 ],
                 currency=seed_supplier.currency,
                 issue_date=issue_date,
-                status=pick_status(rng, issue_date),
+                status=status,
+                paid_at=(
+                    datetime.combine(paid_on, time(12), UTC)
+                    if status is InvoiceStatus.PAID
+                    else None
+                ),
             )
         )
     return invoices

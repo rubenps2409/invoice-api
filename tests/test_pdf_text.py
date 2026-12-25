@@ -46,7 +46,7 @@ def test_a_compressed_pdf_is_read_too():
 
 
 def test_the_pages_are_joined():
-    content = read_pdf(make_pdf([["page one text here"], ["page two text here"]]))
+    content = read_pdf(make_pdf([["one", *INVOICE_LINES], ["two"]]))
 
     assert content.pages == 2
     assert content.text is not None
@@ -124,6 +124,74 @@ def test_pdfs_with_active_content_are_refused(extra):
         read_pdf(make_pdf([INVOICE_LINES], catalog_extra=extra))
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "/OpenAction [5 0 R /XYZ null null 0]",
+        "/OpenAction [5 0 R /FitH null]",
+        "/OpenAction << /S /GoTo /D [5 0 R /Fit] >>",
+        "/OpenAction null",
+    ],
+)
+def test_a_file_that_only_says_where_to_open_it_is_read(extra):
+    """LibreOffice, LaTeX and many invoicing programs write one of these."""
+    content = read_pdf(make_pdf([INVOICE_LINES], catalog_extra=extra))
+
+    assert content.text is not None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "/OpenAction << /S /Launch /F (calc.exe) >>",
+        "/OpenAction << /S /URI /URI (https://example.com) >>",
+        "/OpenAction << /S /GoTo /D [5 0 R /Fit] /Next << /S /JavaScript /JS (1) >> >>",
+        "/OpenAction << /D [5 0 R /Fit] >>",
+        "/OpenAction (odd)",
+    ],
+)
+def test_an_open_action_that_does_something_is_refused(extra):
+    with pytest.raises(PdfRejected, match="scripts"):
+        read_pdf(make_pdf([INVOICE_LINES], catalog_extra=extra))
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [["Escaneado con CamScanner"]],
+        [["Scanned with CamScanner"], ["Scanned with CamScanner"]],
+        [[f"Page {n} of 12"] for n in range(1, 11)],
+    ],
+)
+def test_a_scan_with_a_line_of_the_scanning_app_is_still_a_scan(pages):
+    content = read_pdf(make_pdf(pages))
+
+    assert content == PdfContent(pages=len(pages), text=None)
+
+
+def test_one_page_with_text_makes_it_a_text_file():
+    content = read_pdf(make_pdf([["Page 1"], INVOICE_LINES]))
+
+    assert content.text is not None and "Page 1" in content.text
+
+
+def test_half_a_surrogate_pair_in_a_font_table_does_not_reach_the_text():
+    table = (
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap "
+        "1 begincodespacerange <00> <FF> endcodespacerange "
+        "2 beginbfchar <46> <D83D> <54> <D83EDDFE> endbfchar endcmap end end"
+    )
+    pdf = make_pdf(
+        [INVOICE_LINES],
+        extra_objects=(f"<< /Length {len(table)} >>\nstream\n{table}\nendstream",),
+    ).replace(b"/Encoding /WinAnsiEncoding >>", b"/ToUnicode 6 0 R /FirstChar 0       >>")
+
+    text = parse(pdf, LIMITS).text
+
+    assert text is not None and "\ufffd" in text and "\U0001f9fe" in text
+    text.encode()  # what the client of the model does
+
+
 def test_an_encrypted_pdf_is_refused():
     import io
 
@@ -193,7 +261,8 @@ def test_every_eval_invoice_keeps_its_printed_amounts_through_a_pdf():
 
 
 def test_accents_and_the_euro_sign_are_read():
-    text = read_pdf(make_pdf([["Papelería Peñón, S.L.", "Total a pagar: 1.210,00 €"]])).text
+    lines = [*INVOICE_LINES, "Papelería Peñón", "Total a pagar: 1.210,00 €"]
+    text = read_pdf(make_pdf([lines])).text
 
     assert text is not None
     assert "Papelería Peñón" in text

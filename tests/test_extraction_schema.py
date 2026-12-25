@@ -306,3 +306,8 @@ def test_an_unusable_breakdown_is_dropped_and_the_invoice_stays(lines):
 
 def test_a_breakdown_within_a_cent_is_kept():
     assert make(tax_lines=[line(21, 100.01, 21)]).tax_lines is not None
+
+
+@pytest.mark.parametrize("value", ["", "   ", None])
+def test_an_empty_category_is_no_category(value):
+    assert make(category_name=value).category_name is None

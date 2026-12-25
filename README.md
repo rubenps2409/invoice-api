@@ -154,7 +154,7 @@ applies the Alembic migrations before it starts. Without `ANTHROPIC_API_KEY` eve
 except extraction, which answers `503`.
 
 To work on the code instead of running the container: `docker compose up -d db`, then
-`uv sync` and `uv run fastapi dev`. On Windows, a plain `uvicorn` needs
+`uv sync`, `uv run alembic upgrade head` and `uv run fastapi dev`. On Windows, a plain `uvicorn` needs
 `--loop asyncio:SelectorEventLoop` because psycopg cannot use the default event loop there.
 
 ## Tests and evals

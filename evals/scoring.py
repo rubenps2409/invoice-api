@@ -38,6 +38,7 @@ class CaseScore:
     attempts: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cost_usd: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ def score_case(
     attempts: int = 0,
     input_tokens: int = 0,
     output_tokens: int = 0,
+    cost_usd: Decimal = Decimal(0),
 ) -> CaseScore:
     error = type(outcome).__name__ if isinstance(outcome, ExtractionError) else None
     results: dict[str, bool] = {}
@@ -119,6 +121,7 @@ def score_case(
         attempts=attempts,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
+        cost_usd=cost_usd,
     )
 
 

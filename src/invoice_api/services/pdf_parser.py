@@ -14,13 +14,12 @@ from dataclasses import dataclass
 from typing import cast
 
 from pypdf import PdfReader
-from pypdf.generic import DictionaryObject
+from pypdf.generic import ArrayObject, DictionaryObject, NullObject, PdfObject
 
-# Less text than this on every page means a scan (or an image-only export).
-_MIN_TEXT_CHARS = 20
-# Catalog entries that run something when the file is opened, and names that hold
-# scripts or attachments. An invoice has none of them.
-_ACTIVE_CATALOG_KEYS = ("/OpenAction", "/AA")
+# Less text than this on every page means a scan (or an image-only export). Scanning apps
+# leave a line of their own under the picture ("Scanned with..."), which is not the invoice.
+_MIN_TEXT_CHARS = 80
+# Names that hold scripts or attachments.
 _ACTIVE_NAME_KEYS = ("/JavaScript", "/EmbeddedFiles")
 
 
@@ -43,14 +42,30 @@ class Limits:
     cpu_seconds: int
 
 
+def _runs_something(open_action: PdfObject) -> bool:
+    """Many programs write one that only says where to open the file ("at page 1"), as a list
+    or as a "go to". Anything else does something."""
+    action = open_action.get_object()
+    if isinstance(action, DictionaryObject):
+        return action.get("/S") != "/GoTo" or "/Next" in action
+    return not isinstance(action, ArrayObject | NullObject)
+
+
 def _has_active_content(reader: PdfReader) -> bool:
     root = cast(DictionaryObject, reader.trailer["/Root"])
-    if any(key in root for key in _ACTIVE_CATALOG_KEYS):
+    if "/AA" in root or ("/OpenAction" in root and _runs_something(root["/OpenAction"])):
         return True
     names = root.get("/Names")
     return names is not None and any(
         key in cast(DictionaryObject, names.get_object()) for key in _ACTIVE_NAME_KEYS
     )
+
+
+def _clean(text: str) -> str:
+    """Without what cannot be stored or sent: NUL, and half of a surrogate pair, which a font
+    with a wrong table gives."""
+    whole = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    return whole.replace("\x00", "")
 
 
 def parse(data: bytes, limits: Limits) -> PdfContent:
@@ -70,7 +85,7 @@ def parse(data: bytes, limits: Limits) -> PdfContent:
         chunks: list[str] = []
         length = 0
         for page in reader.pages:
-            chunk = page.extract_text().replace("\x00", "")
+            chunk = _clean(page.extract_text())
             chunks.append(chunk)
             length += len(chunk)
             if length > limits.chars:
@@ -84,8 +99,8 @@ def parse(data: bytes, limits: Limits) -> PdfContent:
     except Exception as exc:  # a malformed file can break the parser in any way
         raise PdfRejected("The PDF is damaged or cannot be read") from exc
 
-    text = "\n".join(chunks).strip()
-    return PdfContent(pages=pages, text=text if len(text) >= _MIN_TEXT_CHARS else None)
+    has_text = any(len(chunk.strip()) >= _MIN_TEXT_CHARS for chunk in chunks)
+    return PdfContent(pages=pages, text="\n".join(chunks).strip() if has_text else None)
 
 
 def _limit_resources(limits: Limits) -> None:

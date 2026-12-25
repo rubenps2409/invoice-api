@@ -26,6 +26,7 @@ class Entry:
     field_accuracy: float
     cost_usd: str
     effort: str | None = None  # None: the default of the model
+    fallback: str | None = None  # the model of the retries, if it is another one
     cases: dict[str, float] = field(default_factory=dict)  # case id -> share of runs passed
 
     def to_json(self) -> str:

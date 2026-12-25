@@ -109,6 +109,14 @@ async def test_old_invoices_are_mostly_settled_and_recent_ones_pending(seeded):
     assert share(newest, InvoiceStatus.PENDING) > share(oldest, InvoiceStatus.PENDING)
 
 
+async def test_the_paid_invoices_and_only_those_say_when(seeded):
+    db, user = seeded
+
+    for invoice in await invoices_of(db, user):
+        assert (invoice.paid_at is not None) == (invoice.status is InvoiceStatus.PAID)
+        assert invoice.paid_at is None or invoice.paid_at.date() >= invoice.issue_date
+
+
 async def test_amounts_are_exact_cents(seeded):
     db, user = seeded
 
