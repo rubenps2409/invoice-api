@@ -15,7 +15,7 @@ from invoice_api.dependencies import CurrentUserId, DbSession, OneExport
 from invoice_api.routers.invoice_params import Filters, Order, Sort
 from invoice_api.schemas.invoice import DuplicateCandidates, InvoiceRead, TagCount
 from invoice_api.schemas.summary import InvoiceSummary
-from invoice_api.services import invoice_queries
+from invoice_api.services import invoice_queries, tax_lines
 from invoice_api.services.duplicates import find_pairs
 from invoice_api.services.invoice_queries import SortField, SortOrder
 
@@ -43,7 +43,7 @@ async def list_possible_duplicates(
 async def summarize_invoices(
     db: DbSession, user_id: CurrentUserId, filters: Filters
 ) -> InvoiceSummary:
-    """Totals per currency (never mixed), per category and per month of issue."""
+    """Totals per currency (never mixed), per category, month of issue and tax rate."""
     return await invoice_queries.summarize(db, user_id, filters)
 
 
@@ -63,6 +63,7 @@ _CSV_COLUMNS = (
     "due_date",
     "paid_at",
     "tags",
+    "tax_breakdown",
 )
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 # Where a spreadsheet may start another cell inside this one. In Spain and much of Europe it
@@ -109,6 +110,7 @@ def _as_csv(rows: Sequence[Row]) -> str:
                 invoice.due_date.isoformat() if invoice.due_date else "",
                 invoice.paid_at.isoformat() if invoice.paid_at else "",
                 _csv_text(" ".join(invoice.tags)),
+                tax_lines.as_text(tax_lines.lines_of(invoice)),
             ]
         )
     # A byte-order mark so a spreadsheet reads the accents as UTF-8.

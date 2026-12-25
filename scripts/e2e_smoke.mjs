@@ -12,7 +12,7 @@ const BASE = process.env.BASE_URL ?? "http://127.0.0.1:8000";
 const files = mkdtempSync(join(tmpdir(), "e2e-"));
 
 const PASSWORD = "Correct-horse-9battery";
-let expected401 = false;
+let expected = null; // the status of an answer the browser will complain about
 const failures = [];
 const problems = [];
 const check = (name, ok, detail = "") => {
@@ -24,7 +24,7 @@ const chrome = await launch((method, params) => {
   if (method === "Runtime.exceptionThrown") problems.push(`exception: ${params.exceptionDetails.text}`);
   if (method === "Runtime.consoleAPICalled" && params.type === "error") problems.push("console.error");
   if (method === "Log.entryAdded" && params.entry.level === "error") {
-    if (expected401 && params.entry.text.includes("401")) return;
+    if (expected && params.entry.text.includes(expected)) return;
     problems.push(`log: ${params.entry.text} ${params.entry.url ?? ""}`);
   }
 });
@@ -73,7 +73,7 @@ try {
 
   check("the sign-in page loads", await waitFor(`!!document.querySelector('#email')`));
   await pick("language", "en");
-  check("it shows an example of what comes out", await seen(".example", "EUR 848.00"));
+  check("it shows an example of what comes out", (await seen(".example", "EUR 848.00")) && (await seen(".example", "Tax 21%")));
 
   const email = `e2e-${Date.now()}@example.com`;
   await ev(`document.querySelectorAll('.seg')[1].click()`);
@@ -112,6 +112,25 @@ try {
   check("the trash brings it back", await rows(2));
   await press("✕", "dialog");
 
+  // --- the tax of an invoice by rate
+  const breakdown = `[...document.querySelectorAll('dialog .tax-lines tbody tr')].map((row) => [...row.querySelectorAll('input')].map((i) => i.value).join(' ')).join('|')`;
+  const addRate = async (...values) => {
+    await press("Add a rate", "dialog");
+    await ev(`[...document.querySelectorAll('dialog .tax-lines tbody tr:last-child input')].forEach((input, i) => { input.value = ${JSON.stringify(values)}[i]; })`);
+  };
+  await open("A-2");
+  await addRate("15", "80.00", "12.00");
+  expected = "422";
+  await press("Save changes", "dialog");
+  check("a breakdown that does not add up is explained", await seen("dialog [role=alert]:not([hidden])", "must add up"));
+  expected = null;
+  await addRate("25", "120.00", "30.00");
+  await press("Save changes", "dialog");
+  await waitFor(`!document.querySelector('dialog')`);
+  await open("A-2");
+  check("the breakdown is stored, the highest rate first", (await ev(breakdown)) === "25 120.00 30.00|15 80.00 12.00");
+  await press("✕", "dialog");
+
   // --- the list: search, amounts, columns
   await fill({ "f-q": "A-2" });
   check("searching narrows the list", await rows(1));
@@ -134,10 +153,12 @@ try {
   await ev(`(() => { const c = document.querySelector('.chart'); c.dispatchEvent(new KeyboardEvent('keydown', {key: 'End'})); })()`);
   check("the arrow keys read the chart", await seen(".chart-tip", "242"));
 
+  check("and the tax of each rate", (await seen(".rates", "25%")) && (await seen(".rates", "EUR 30.00")) && (await seen(".rates", "No breakdown")));
+
   // --- extraction, with the server's answers replaced: no model is called
   await ev(`(() => {
     const real = window.fetch;
-    const invoice = (number) => ({ id: 1, number, supplier_id: ${supplier.id}, category_id: null, base_amount: '10.00', tax_amount: '2.10', withholding_amount: '0.00', total_amount: '12.10', currency: 'EUR', issue_date: '2026-11-08', due_date: null, tags: [], status: 'pending', extracted: true, needs_review: false, review_reasons: [] });
+    const invoice = (number) => ({ id: 1, number, supplier_id: ${supplier.id}, category_id: null, base_amount: '10.00', tax_amount: '2.10', tax_lines: [{ rate: '25', base_amount: '8.00', tax_amount: '2.00' }, { rate: '5', base_amount: '2.00', tax_amount: '0.10' }], withholding_amount: '0.00', total_amount: '12.10', currency: 'EUR', issue_date: '2026-11-08', due_date: null, tags: [], status: 'pending', extracted: true, needs_review: false, review_reasons: [] });
     const json = (body, status) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     window.uploads = [];
     const upload = async (file) => {
@@ -160,6 +181,7 @@ try {
   await press("Use a sample", "#main");
   await press("Extract invoice", "#main");
   check("an extraction shows its slip", await seen(".slip", "X-1"));
+  check("with a row for each tax rate", (await seen(".slip", "Tax 25% on EUR 8.00")) && (await seen(".slip", "Tax 5% on EUR 2.00")));
   await press("Several invoices at once", "#main");
   await fill({ "batch-text": "one\n---\ntwo" });
   await press("Extract them all", "#main");
@@ -247,7 +269,7 @@ try {
   check("and a new token, so this session goes on", !!enabled && enabled !== before);
   await press("Sign out");
   await waitFor(`!!document.querySelector('#email')`);
-  expected401 = true; // from here on some are asked for, and the browser logs the answers
+  expected = "401"; // from here on some are asked for, and the browser logs the answers
   const statusOf = (value) => ev(`fetch('/api/v1/users/me', { headers: { Authorization: 'Bearer ${value}' } }).then((r) => r.status)`);
   let ended = 200;
   for (let i = 0; i < 20 && ended === 200; i++, await sleep(100)) ended = await statusOf(enabled);

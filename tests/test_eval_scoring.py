@@ -45,6 +45,7 @@ CASE = EvalCase(
         "issue_date": "2026-03-15",
         "base_amount": "100.00",
         "tax_amount": "21.00",
+        "tax_lines": [{"rate": "21", "base_amount": "100.00", "tax_amount": "21.00"}],
         "withholding_amount": "0.00",
         "total_amount": "121.00",
         "currency": "EUR",
@@ -67,6 +68,22 @@ def test_a_perfect_extraction_scores_every_field():
 
     assert score.correct
     assert score.field_results == dict.fromkeys(FIELDS, True)
+
+
+@pytest.mark.parametrize(
+    ("lines", "shown"),
+    [
+        ([], "none"),
+        ("not a breakdown", "None"),
+        ([{"rate": 10, "base_amount": 100, "tax_amount": 21}], "10% 100.00 + 21.00"),
+    ],
+    ids=["missing", "dropped", "another-rate"],
+)
+def test_a_wrong_breakdown_is_reported(lines, shown):
+    score = score_case(CASE, invoice(tax_lines=lines))
+
+    assert not score.correct
+    assert score.mismatches == {"tax_lines": ("21% 100.00 + 21.00", shown)}
 
 
 @pytest.mark.parametrize("wrong", [None, "A98765432"], ids=["missing", "other-company"])
@@ -104,7 +121,13 @@ def test_each_wrong_field_is_reported():
 
     assert not score.correct
     failed = {f for f, ok in score.field_results.items() if not ok}
-    assert failed == {"invoice_number", "base_amount", "tax_amount", "category_name"}
+    assert failed == {
+        "invoice_number",
+        "base_amount",
+        "tax_amount",
+        "tax_lines",
+        "category_name",
+    }
 
 
 def test_mismatches_record_expected_and_actual_values():

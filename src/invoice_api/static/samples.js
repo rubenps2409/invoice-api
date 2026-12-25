@@ -17,6 +17,7 @@ export const EXAMPLE = {
     issue_date: "2026-11-03",
     base_amount: "800.00",
     tax_amount: "168.00",
+    tax_lines: [{ rate: "21", base_amount: "800.00", tax_amount: "168.00" }],
     withholding_amount: "120.00",
     total_amount: "848.00",
     currency: "EUR",

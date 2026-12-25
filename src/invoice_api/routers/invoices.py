@@ -25,10 +25,12 @@ from invoice_api.schemas.invoice import (
     InvoiceRead,
     InvoiceUpdate,
 )
+from invoice_api.services import tax_lines
 from invoice_api.services.invoice_changes import (
     InvalidAmounts,
     InvalidDueDate,
     InvalidStatusChange,
+    InvalidTaxLines,
     apply_changes,
     check_merged,
     check_status_change,
@@ -70,7 +72,11 @@ async def create_invoice(
 ) -> Invoice:
     await ensure_room_for_invoice(db, user_id)
     await _ensure_references(db, user_id, data.supplier_id, data.category_id)
-    invoice = Invoice(**data.model_dump(), user_id=user_id)
+    invoice = Invoice(
+        **data.model_dump(exclude={"tax_lines"}),
+        tax_lines=tax_lines.new_rows(data.tax_lines),
+        user_id=user_id,
+    )
     if invoice.status is InvoiceStatus.PAID:
         invoice.paid_at = datetime.now(UTC)
     db.add(invoice)
@@ -146,8 +152,11 @@ async def update_invoice(
     user_id: CurrentUserId,
     notify: NotifierDep,
 ) -> Invoice:
-    invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
-    changes = data.model_dump(exclude_unset=True)
+    # Locked: the change is checked against the stored values, which must not move meanwhile.
+    invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND, lock=True)
+    changes = data.model_dump(exclude_unset=True, exclude={"tax_lines"})
+    if data.tax_lines is not None:
+        changes["tax_lines"] = data.tax_lines
     try:
         check_status_change(invoice, changes)
     except InvalidStatusChange as exc:
@@ -161,6 +170,8 @@ async def update_invoice(
         check_merged(invoice, changes)
     except InvalidAmounts as exc:
         raise ApiError(_UNPROCESSABLE, Problem(ErrorCode.INVALID_AMOUNTS, str(exc))) from exc
+    except InvalidTaxLines as exc:
+        raise ApiError(_UNPROCESSABLE, Problem(ErrorCode.INVALID_TAX_LINES, str(exc))) from exc
     except InvalidDueDate as exc:
         raise ApiError(_UNPROCESSABLE, Problem(ErrorCode.INVALID_DUE_DATE, str(exc))) from exc
     await forget_old_changes(db, invoice)
@@ -191,7 +202,7 @@ async def confirm_invoice(
 ) -> Invoice:
     """The owner looked at an extracted invoice and it is right: it no longer needs review.
     Editing a field (PATCH) clears the flag too."""
-    invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
+    invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND, lock=True)
     if invoice.needs_review:
         confirm(db, invoice)
         await db.commit()

@@ -9,14 +9,19 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
     model_validator,
 )
 
 from invoice_api.config import settings
 from invoice_api.errors import ErrorCode
+from invoice_api.models.invoice_tax_line import INVOICE_MAX_TAX_LINES
 from invoice_api.normalization import normalize_tax_id
 from invoice_api.schemas.common import Currency, Money, Str100, Str255
 from invoice_api.schemas.invoice import InvoiceRead, check_amounts
+from invoice_api.schemas.tax_line import TaxLine, adds_up, by_rate
 
 
 def _tax_id_or_none(value: object) -> str | None:
@@ -26,6 +31,43 @@ def _tax_id_or_none(value: object) -> str | None:
 # The tax id only helps to recognise the supplier, so a malformed one is dropped
 # (the supplier is then matched by name) instead of rejecting the whole invoice.
 OptionalTaxId = Annotated[str | None, BeforeValidator(_tax_id_or_none)]
+
+
+class _ExtractedTaxLine(TaxLine):
+    model_config = ConfigDict(extra="ignore")
+
+
+def _add_up_same_rates(lines: list[TaxLine]) -> list[TaxLine]:
+    """The model may give a line for each item of the invoice instead of one per rate."""
+    totals: dict[Decimal, tuple[Decimal, Decimal]] = {}
+    for line in lines:
+        base, tax = totals.get(line.rate, (Decimal(0), Decimal(0)))
+        totals[line.rate] = (base + line.base_amount, tax + line.tax_amount)
+    if len(totals) > INVOICE_MAX_TAX_LINES:
+        raise ValueError("too many rates")
+    return by_rate(
+        [TaxLine(rate=r, base_amount=b, tax_amount=t) for r, (b, t) in totals.items()]
+    )
+
+
+def _none_if_unusable(
+    value: object, handler: ValidatorFunctionWrapHandler
+) -> list[TaxLine] | None:
+    if value is None:
+        return []
+    try:
+        return handler(value)
+    except ValidationError:
+        return None
+
+
+# The invoice is worth storing without its breakdown, so one that cannot be read is dropped
+# (None, which asks for a review) instead of rejecting everything.
+_OptionalTaxLines = Annotated[
+    list[_ExtractedTaxLine] | None,
+    AfterValidator(_add_up_same_rates),
+    WrapValidator(_none_if_unusable),
+]
 
 
 class ExtractedInvoice(BaseModel):
@@ -45,6 +87,9 @@ class ExtractedInvoice(BaseModel):
     # the invoice has one, the totals check fails and nothing is saved.
     withholding_amount: Money = Field(default=Decimal(0), validate_default=True)
     total_amount: Money
+    # One per tax rate. Empty: the invoice does not print it. None: what the model gave
+    # cannot be used, because it does not add up or is not a breakdown.
+    tax_lines: _OptionalTaxLines = []
     # Required: a currency is never assumed (a bare "$" could be many).
     currency: Currency
     category_name: Str100 | None = None
@@ -54,6 +99,8 @@ class ExtractedInvoice(BaseModel):
         check_amounts(
             self.base_amount, self.tax_amount, self.withholding_amount, self.total_amount
         )
+        if self.tax_lines and not adds_up(self.tax_lines, self.base_amount, self.tax_amount):
+            self.tax_lines = None
         return self
 
 

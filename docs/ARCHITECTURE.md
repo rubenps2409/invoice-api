@@ -13,7 +13,7 @@ flowchart LR
         Edge --> Deps --> Routers --> Services
     end
 
-    Services -->|AsyncSession, psycopg| PG[("PostgreSQL<br/>users, invoices, suppliers, categories,<br/>llm_calls, rate_limit_events, webhooks,<br/>api_keys, ended_sessions, invoice_changes,<br/>invoice_trash, audit_events and others")]
+    Services -->|AsyncSession, psycopg| PG[("PostgreSQL<br/>users, invoices, invoice_tax_lines,<br/>suppliers, categories,<br/>llm_calls, rate_limit_events, webhooks,<br/>api_keys, ended_sessions, invoice_changes,<br/>invoice_trash, audit_events and others")]
     Services -->|"AsyncAnthropic<br/>(slot-limited, no DB connection held)"| LLM["Anthropic API"]
     Services -->|SMTP, optional| Mail["Mail server"]
     Services -->|"signed POST, public addresses only"| Hooks["User webhooks"]

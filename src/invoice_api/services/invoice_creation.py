@@ -15,6 +15,7 @@ from invoice_api.normalization import supplier_name_key
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services.duplicates import find_similar
 from invoice_api.services.review import ReviewReason
+from invoice_api.services.tax_lines import new_rows
 
 
 class DuplicateInvoiceError(Exception):
@@ -166,6 +167,7 @@ async def create_invoice_from_extraction(
         tax_amount=extracted.tax_amount,
         withholding_amount=extracted.withholding_amount,
         total_amount=extracted.total_amount,
+        tax_lines=new_rows(extracted.tax_lines or []),
         currency=extracted.currency,
         status=InvoiceStatus.PENDING,
         source_hash=source_hash,

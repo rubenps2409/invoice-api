@@ -122,6 +122,24 @@ def test_the_dataset_covers_withholdings_other_currencies_and_rounding_gaps():
     assert any(abs(_gap(i)) == Decimal("0.01") for i in invoices)  # printed as is
 
 
+@pytest.mark.parametrize("case", EXTRACTION_CASES, ids=lambda c: c.id)
+def test_the_expected_breakdown_is_usable_and_each_tax_is_its_rate(case):
+    invoice = ExtractedInvoice.model_validate(case.expected)
+
+    assert invoice.tax_lines, "it does not add up, or it is missing"
+    for line in invoice.tax_lines:
+        assert abs(line.base_amount * line.rate / 100 - line.tax_amount) <= Decimal("0.01")
+        printed = f"{line.rate}".replace(".", "[.,]")
+        assert not line.rate or re.search(rf"(?<!\d){printed}\s?%", case.text)
+
+
+def test_the_dataset_covers_several_rates_and_an_exempt_part():
+    breakdowns = [invoice.tax_lines or [] for invoice in _expected_invoices()]
+
+    assert any(len(lines) == 3 for lines in breakdowns)
+    assert any(len(lines) == 2 and not lines[-1].rate for lines in breakdowns)
+
+
 def test_a_withholding_case_keeps_the_withholding_out_of_the_tax():
     """If the tax absorbed the withholding, the totals would still add up."""
     case = next(c for c in EXTRACTION_CASES if c.id == "es_irpf_withholding_on_fees")

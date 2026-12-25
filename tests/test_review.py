@@ -103,6 +103,101 @@ def test_the_first_date_and_two_days_ahead_are_tolerated(issued):
     assert reasons(extracted(issue_date=issued)) == []
 
 
+# --- the tax by rate ----------------------------------------------------------------------
+
+TWO_RATES = {
+    "base_amount": "150.00",
+    "tax_amount": "26.00",
+    "total_amount": "176.00",
+    "tax_lines": [
+        {"rate": 21, "base_amount": 100, "tax_amount": 21},
+        {"rate": 10, "base_amount": 50, "tax_amount": 5},
+    ],
+}
+TWO_RATES_TEXT = (
+    "Factura A-1 NIF B12345678 Base 21%: 100,00 cuota 21,00 Base 10%: 50,00 cuota 5,00"
+    " Total 176,00"
+)
+
+
+def test_a_base_that_is_the_sum_of_the_printed_ones_is_not_flagged():
+    assert reasons(extracted(**TWO_RATES), text=TWO_RATES_TEXT) == []
+
+
+def test_without_the_breakdown_the_same_sums_are_flagged():
+    invoice = extracted(**{**TWO_RATES, "tax_lines": []})
+
+    assert reasons(invoice, text=TWO_RATES_TEXT) == [
+        ReviewReason.BASE_NOT_PRINTED,
+        ReviewReason.TAX_NOT_PRINTED,
+    ]
+
+
+def test_a_figure_of_a_rate_that_is_not_printed_is_flagged_with_the_sums():
+    text = TWO_RATES_TEXT.replace("50,00", "40,00")
+
+    assert reasons(extracted(**TWO_RATES), text=text) == [
+        ReviewReason.BASE_NOT_PRINTED,
+        ReviewReason.TAX_NOT_PRINTED,
+        ReviewReason.TAX_BREAKDOWN_NOT_PRINTED,
+    ]
+
+
+def test_a_breakdown_does_not_explain_a_withholding():
+    invoice = extracted(
+        **{**TWO_RATES, "withholding_amount": "15.00", "total_amount": "161.00"}
+    )
+
+    assert reasons(invoice, text=TWO_RATES_TEXT) == [ReviewReason.WITHHOLDING_NOT_PRINTED]
+
+
+@pytest.mark.parametrize("printed", ["21%", "21 %", "21,00 %", "21.0%"])
+def test_a_single_rate_only_has_to_be_printed(printed):
+    invoice = extracted(tax_lines=[{"rate": 21, "base_amount": 100, "tax_amount": 21}])
+    text = f"Factura A-1 NIF B12345678 Base 100,00 IVA {printed} cuota 21,00 Total 121,00"
+
+    assert reasons(invoice, text=text) == []
+
+
+def test_a_rate_that_is_not_printed_is_flagged():
+    invoice = extracted(
+        base_amount="100.00",
+        tax_amount="10.00",
+        total_amount="110.00",
+        tax_lines=[{"rate": 10, "base_amount": 100, "tax_amount": 10}],
+    )
+    text = "Factura A-1 NIF B12345678 Base 100,00 IVA 11,00 Total 110,00 IVA 9,00"
+
+    assert ReviewReason.TAX_BREAKDOWN_NOT_PRINTED in reasons(invoice, text=text)
+
+
+def test_an_exempt_base_does_not_need_its_zero_printed():
+    invoice = extracted(
+        tax_amount="0.00",
+        total_amount="100.00",
+        tax_lines=[{"rate": 0, "base_amount": 100, "tax_amount": 0}],
+    )
+
+    assert reasons(invoice, text="Factura A-1 B12345678 Exenta 100,00 Total 100,00") == []
+
+
+@pytest.mark.parametrize(
+    ("rate", "flagged"), [(21, False), ("21.04", False), ("21.06", True), (10, True)]
+)
+@pytest.mark.parametrize("text", [TEXT, None])
+def test_a_tax_that_is_not_its_rate_is_flagged(rate, flagged, text):
+    invoice = extracted(tax_lines=[{"rate": rate, "base_amount": 100, "tax_amount": 21}])
+
+    assert (ReviewReason.TAX_BREAKDOWN_INCONSISTENT in reasons(invoice, text=text)) is flagged
+
+
+def test_a_breakdown_that_was_dropped_is_flagged():
+    invoice = extracted(tax_lines=[{"rate": 21, "base_amount": 1, "tax_amount": 1}])
+
+    assert invoice.tax_lines is None
+    assert reasons(invoice) == [ReviewReason.TAX_BREAKDOWN_INCONSISTENT]
+
+
 def test_several_reasons_come_together():
     found = reasons(extracted(invoice_number="Z-9", issue_date="1990-01-01"), retried=True)
 

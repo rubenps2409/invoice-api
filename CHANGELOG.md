@@ -4,6 +4,25 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### Invoices with several tax rates, scans in the eval (2026-12-25)
+- An invoice can say how its base and its tax split by rate: `tax_lines`, a list of `rate`,
+  `base_amount` and `tax_amount` (table `invoice_tax_lines`). It is optional, and when it is there it
+  has to add up. An exempt part is a line with rate 0. Invoices stored before have none.
+- The extractor reads it. A breakdown that does not add up is dropped and the invoice flagged for
+  review, never refused for it. Two new reasons: `tax_breakdown_inconsistent` and
+  `tax_breakdown_not_printed`. A base that is the sum of the printed ones is no longer flagged.
+- `PATCH` replaces the breakdown (`422`, `invalid_tax_lines`, if it is not that of the amounts). If
+  only the amounts change and it no longer matches, it is removed, and the history says so.
+- `GET /invoices/summary` has `by_tax_rate`, the CSV a last column `tax_breakdown`, and the page shows
+  it in the result, in the invoice (where it can be edited) and in the summary.
+- Fixed: on a scan, the retry after figures that did not add up could make the model change a total it
+  had read well, and an invoice with expenses outside the base was stored without them. The first
+  total read now stands: the answer is `422`.
+- Fixed: two changes of the same invoice at the same moment could end in a `500`. They now wait for
+  each other.
+- The eval has 10 scanned invoices (drawn from their source by `scripts/make_scans.mjs`) and three
+  more invoices with several rates. The browser test uploads files.
+
 ### FastAPI up to date (2026-12-25)
 - FastAPI 0.143 → 0.168.4, Starlette 1.11, Uvicorn 0.58, Pydantic 2.14.4, SQLAlchemy 2.1.10, psycopg
   3.3.10, pwdlib 0.4. The deprecation warnings of the test suite are gone.

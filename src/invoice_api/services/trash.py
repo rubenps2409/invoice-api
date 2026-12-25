@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from invoice_api.config import settings
 from invoice_api.models import Category, Invoice, InvoiceStatus, InvoiceTrash, Supplier
 from invoice_api.ownership import find_owned
+from invoice_api.schemas.tax_line import TaxLine
+from invoice_api.services.tax_lines import lines_of, new_rows
 
 # What is kept of an invoice. Corrections are not: they belong to the live row.
 _FIELDS = (
@@ -51,6 +53,7 @@ def _to_json(invoice: Invoice) -> dict[str, Any]:
         elif isinstance(value, InvoiceStatus):
             value = value.value
         data[field] = value
+    data["tax_lines"] = [line.model_dump(mode="json") for line in lines_of(invoice)]
     return data
 
 
@@ -66,6 +69,10 @@ def _from_json(payload: dict[str, Any]) -> dict[str, Any]:
         if data[field] is not None:
             data[field] = datetime.fromisoformat(data[field])
     data["status"] = InvoiceStatus(data["status"])
+    # Absent in what was deleted before invoices had a breakdown.
+    data["tax_lines"] = new_rows(
+        [TaxLine.model_validate(line) for line in data.get("tax_lines", [])]
+    )
     return data
 
 

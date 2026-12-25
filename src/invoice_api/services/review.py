@@ -10,14 +10,19 @@ flag what does not match. The reasons are stable codes, so a client can translat
 import re
 from collections.abc import Sequence
 from datetime import date, timedelta
+from decimal import Decimal
 from enum import StrEnum
 
 from invoice_api.normalization import printed_amounts
 from invoice_api.schemas.extraction import ExtractedInvoice
+from invoice_api.schemas.tax_line import TaxLine
 
 # Nothing in this API predates it, and a date a day or two ahead is a time-zone slip.
 _EARLIEST_PLAUSIBLE = date(2000, 1, 1)
 _FUTURE_TOLERANCE = timedelta(days=2)
+# A tax worked out item by item drifts a few cents from the rate of the whole base.
+_RATE_TOLERANCE = Decimal("0.05")
+_CENT = Decimal("0.01")
 
 
 class ReviewReason(StrEnum):
@@ -32,6 +37,11 @@ class ReviewReason(StrEnum):
     BASE_NOT_PRINTED = "base_not_printed"
     TAX_NOT_PRINTED = "tax_not_printed"
     WITHHOLDING_NOT_PRINTED = "withholding_not_printed"
+    # The breakdown by tax rate was not usable and is not stored, or a tax is not its rate
+    # of its base.
+    TAX_BREAKDOWN_INCONSISTENT = "tax_breakdown_inconsistent"
+    # A rate, or a figure of an invoice with several, is not in the text.
+    TAX_BREAKDOWN_NOT_PRINTED = "tax_breakdown_not_printed"
     DATE_IMPLAUSIBLE = "date_implausible"
     # The text names a currency (a code or a symbol) and it is not the one returned.
     CURRENCY_MISMATCH = "currency_mismatch"
@@ -80,6 +90,19 @@ def _alphanumeric(value: str) -> str:
     return re.sub(r"[\W_]+", "", value).upper()
 
 
+def _is_its_rate(line: TaxLine) -> bool:
+    return abs(line.base_amount * line.rate / 100 - line.tax_amount) <= _RATE_TOLERANCE
+
+
+def _lines_are_printed(lines: Sequence[TaxLine], figures: set[Decimal]) -> bool:
+    """With one rate its amounts are the base and the tax, which are checked on their own.
+    An exempt base may be printed without saying "0%"."""
+    wanted = {line.rate.quantize(_CENT) for line in lines if line.rate}
+    if len(lines) > 1:
+        wanted |= {abs(a) for line in lines for a in (line.base_amount, line.tax_amount) if a}
+    return wanted <= figures
+
+
 def review_reasons(
     invoice: ExtractedInvoice,
     *,
@@ -102,13 +125,25 @@ def review_reasons(
         if currency_contradicts(text, invoice.currency):
             reasons.append(ReviewReason.CURRENCY_MISMATCH)
         figures = printed_amounts(text)
+        lines = invoice.tax_lines or []
+        lines_printed = _lines_are_printed(lines, figures)
         for reason, amount in (
             (ReviewReason.BASE_NOT_PRINTED, invoice.base_amount),
             (ReviewReason.TAX_NOT_PRINTED, invoice.tax_amount),
             (ReviewReason.WITHHOLDING_NOT_PRINTED, invoice.withholding_amount),
         ):
-            if amount and abs(amount) not in figures:
+            # A base or a tax that is the sum of the printed ones of each rate is explained.
+            explained = (
+                len(lines) > 1
+                and lines_printed
+                and reason is not ReviewReason.WITHHOLDING_NOT_PRINTED
+            )
+            if amount and abs(amount) not in figures and not explained:
                 reasons.append(reason)
+        if not lines_printed:
+            reasons.append(ReviewReason.TAX_BREAKDOWN_NOT_PRINTED)
+    if invoice.tax_lines is None or not all(map(_is_its_rate, invoice.tax_lines)):
+        reasons.append(ReviewReason.TAX_BREAKDOWN_INCONSISTENT)
     if not _EARLIEST_PLAUSIBLE <= invoice.issue_date <= today + _FUTURE_TOLERANCE:
         reasons.append(ReviewReason.DATE_IMPLAUSIBLE)
     return [reason.value for reason in reasons]

@@ -2,9 +2,13 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
+from pydantic import TypeAdapter
+
 from evals.cases import EvalCase
 from invoice_api.schemas.extraction import ExtractedInvoice
+from invoice_api.schemas.tax_line import TaxLines
 from invoice_api.services.extraction import ExtractionError, ExtractionInvalidOutput
+from invoice_api.services.tax_lines import as_text
 
 FIELDS = (
     "supplier_name",
@@ -13,11 +17,13 @@ FIELDS = (
     "issue_date",
     "base_amount",
     "tax_amount",
+    "tax_lines",
     "withholding_amount",
     "total_amount",
     "currency",
     "category_name",
 )
+_TAX_LINES = TypeAdapter(TaxLines)
 
 
 @dataclass(frozen=True)
@@ -47,11 +53,19 @@ class Summary:
 def _same(field: str, expected: object, actual: object) -> bool:
     if field in {"base_amount", "tax_amount", "withholding_amount", "total_amount"}:
         return Decimal(str(expected)) == actual
+    if field == "tax_lines":
+        return _TAX_LINES.validate_python(expected) == actual
     if field == "supplier_name":
         return str(expected).strip().casefold() == str(actual).strip().casefold()
     if field == "issue_date":
         return isinstance(actual, date) and str(expected) == actual.isoformat()
     return expected == actual
+
+
+def _shown(field: str, value: object) -> str:
+    if field == "tax_lines" and value is not None:
+        return as_text(_TAX_LINES.validate_python(value)) or "none"
+    return str(value)
 
 
 def _figures(invoice: ExtractedInvoice) -> str:
@@ -89,7 +103,7 @@ def score_case(
             name: _same(name, case.expected[name], getattr(outcome, name)) for name in FIELDS
         }
         mismatches = {
-            name: (str(case.expected[name]), str(getattr(outcome, name)))
+            name: (_shown(name, case.expected[name]), _shown(name, getattr(outcome, name)))
             for name, ok in results.items()
             if not ok
         }

@@ -1,7 +1,7 @@
 import { h } from "./dom.js";
 import { request } from "./api.js";
 import { text } from "./strings.js";
-import { money } from "./format.js";
+import { money, percent } from "./format.js";
 import { store } from "./store.js";
 import { monthChart, monthTable } from "./chart.js";
 import { fillWith } from "./ui.js";
@@ -35,6 +35,41 @@ function bars(rows, currency) {
   );
 }
 
+// Nothing to show if no invoice of the currency has a breakdown.
+function rateTable(rows, currency) {
+  if (rows.every((row) => row.rate === null)) return [];
+  const head = (label, props) => h("th", { scope: "col", ...props }, label);
+  return [
+    h("h3", null, text.summary.byRate),
+    h(
+      "div",
+      { class: "rates" },
+      h(
+        "table",
+        { class: "grid" },
+        h(
+          "thead",
+          null,
+          h("tr", null, head(text.fields.rate), head(text.fields.base, { class: "num" }), head(text.fields.tax, { class: "num" })),
+        ),
+        h(
+          "tbody",
+          null,
+          rows.map((row) =>
+            h(
+              "tr",
+              null,
+              h("td", null, row.rate === null ? text.summary.noRate : percent(row.rate)),
+              h("td", { class: "num mono" }, money(row.base_amount, currency)),
+              h("td", { class: "num mono" }, money(row.tax_amount, currency)),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ];
+}
+
 function currencyCard(summary) {
   const cur = summary.currency;
   const stat = (label, value, strong = false) =>
@@ -54,6 +89,7 @@ function currencyCard(summary) {
     h("h3", null, text.summary.byMonth),
     monthChart(summary.by_month, cur),
     monthTable(summary.by_month, cur),
+    ...rateTable(summary.by_tax_rate, cur),
     h("h3", null, text.summary.byCategory),
     bars(
       summary.by_category.map((c) => ({

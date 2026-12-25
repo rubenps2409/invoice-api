@@ -10,7 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import Environment, settings
 from invoice_api.database import SessionLocal, engine
-from invoice_api.models import Category, Invoice, InvoiceStatus, Supplier, User
+from invoice_api.models import (
+    Category,
+    Invoice,
+    InvoiceStatus,
+    InvoiceTaxLine,
+    Supplier,
+    User,
+)
 from invoice_api.security import hash_password_async, verify_password_async
 
 DEMO_EMAIL = "demo@example.com"
@@ -254,6 +261,13 @@ def build_invoices(
                 tax_amount=sign * tax,
                 withholding_amount=sign * withholding,
                 total_amount=sign * (base + tax - withholding),
+                tax_lines=[
+                    InvoiceTaxLine(
+                        rate=Decimal(seed_supplier.vat_rate),
+                        base_amount=sign * base,
+                        tax_amount=sign * tax,
+                    )
+                ],
                 currency=seed_supplier.currency,
                 issue_date=issue_date,
                 status=pick_status(rng, issue_date),

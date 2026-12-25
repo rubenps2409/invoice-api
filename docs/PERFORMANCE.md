@@ -45,7 +45,12 @@ user with 20 000) and explains the application's own queries.
 | list by date, with `(user_id, issue_date, id)` | 23 | < 0.1 ms |
 | search | 2028 | 12 ms |
 | summary (three statements) | 2006 each | 11 to 19 ms |
+| summary, the tax by rate | 3558 | 32 ms |
 | possible duplicates | 6032 | 169 ms |
+
+With 240 000 tax lines, reading those of a page of invoices is one more statement of 0.1 ms. The tax by
+rate of the summary reads the whole table of lines, for any user (25 ms with 500 invoices): with this
+much data PostgreSQL finds it cheaper than looking each invoice up by the primary key.
 
 The index was added because the list is what every visit loads, and pages read are what a small hosted
 database with a cold cache pays for. The others were left alone: an index would cost every write to save

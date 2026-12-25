@@ -247,3 +247,62 @@ def test_required_fields_are_enforced(field):
 
     with pytest.raises(ValidationError):
         ExtractedInvoice.model_validate(payload)
+
+
+# --- the tax by rate ----------------------------------------------------------------------
+
+
+def line(rate, base, tax, **more):
+    return {"rate": rate, "base_amount": base, "tax_amount": tax, **more}
+
+
+def rates(lines):
+    return [(i.rate, i.base_amount, i.tax_amount) for i in lines]
+
+
+@pytest.mark.parametrize("missing", [{}, {"tax_lines": None}, {"tax_lines": []}])
+def test_no_breakdown_is_not_a_wrong_breakdown(missing):
+    assert make(**missing).tax_lines == []
+
+
+def test_lines_of_the_same_rate_are_added_up_and_sorted():
+    invoice = make(
+        base_amount=160,
+        tax_amount=27,
+        total_amount=187,
+        tax_lines=[
+            line(10, 60, 6, concept="Food"),
+            line(21, 40, 8.4),
+            line(21.0, 60, 12.6),
+        ],
+    )
+
+    assert rates(invoice.tax_lines) == [(21, 100, 21), (10, 60, 6)]
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "21%",
+        {"rate": 21},
+        [21],
+        [line("21%", 100, 21)],
+        [line(21, None, 21)],
+        [line(121, 100, 21)],
+        [line(21, -100, 21)],
+        [line(21, 90, 21)],
+        [line(21, 100, 20)],
+        [line(5.2, 100, 5.2), line(21, 100, 21)],  # a surcharge on the same base
+        [line(rate, 0, 0) for rate in range(11)],
+        [line(1e400, 100, 21)],
+    ],
+)
+def test_an_unusable_breakdown_is_dropped_and_the_invoice_stays(lines):
+    invoice = make(tax_lines=lines)
+
+    assert invoice.tax_lines is None
+    assert invoice.total_amount == Decimal("121.00")
+
+
+def test_a_breakdown_within_a_cent_is_kept():
+    assert make(tax_lines=[line(21, 100.01, 21)]).tax_lines is not None

@@ -1,15 +1,18 @@
 """The rules for editing a stored invoice, and the record of what was changed."""
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.constants import LIST_MAX_ROWS
 from invoice_api.models import Invoice, InvoiceChange, InvoiceCorrection, InvoiceStatus
 from invoice_api.models.invoice import STATUS_TRANSITIONS
 from invoice_api.schemas.invoice import check_amounts, check_due_date
+from invoice_api.schemas.tax_line import TaxLine, adds_up, check_tax_lines
+from invoice_api.services import tax_lines
 
 # Fields the model never extracts: changing them says nothing about its accuracy.
 _NOT_EXTRACTED = frozenset({"status", "paid_at", "tags", "due_date"})
@@ -22,6 +25,10 @@ class InvalidStatusChange(Exception):
 
 class InvalidAmounts(ValueError):
     """The amounts would not add up once the change is applied."""
+
+
+class InvalidTaxLines(ValueError):
+    """The breakdown sent is not that of the amounts the invoice would have."""
 
 
 class InvalidDueDate(ValueError):
@@ -38,6 +45,17 @@ def check_status_change(invoice: Invoice, changes: dict[str, Any]) -> None:
         raise InvalidStatusChange(invoice.status, new)
 
 
+def _base_and_tax(invoice: Invoice, changes: dict[str, Any]) -> tuple[Decimal, Decimal]:
+    return (
+        changes.get("base_amount", invoice.base_amount),
+        changes.get("tax_amount", invoice.tax_amount),
+    )
+
+
+def _value(invoice: Invoice, field: str) -> Any:
+    return tax_lines.lines_of(invoice) if field == "tax_lines" else getattr(invoice, field)
+
+
 def check_merged(invoice: Invoice, changes: dict[str, Any]) -> None:
     """The request schema only sees the request's own fields: check them together with the
     ones the invoice keeps."""
@@ -50,6 +68,11 @@ def check_merged(invoice: Invoice, changes: dict[str, Any]) -> None:
         )
     except ValueError as exc:
         raise InvalidAmounts(str(exc)) from exc
+    if "tax_lines" in changes:
+        try:
+            check_tax_lines(changes["tax_lines"], *_base_and_tax(invoice, changes))
+        except ValueError as exc:
+            raise InvalidTaxLines(str(exc)) from exc
     try:
         check_due_date(
             changes.get("issue_date", invoice.issue_date),
@@ -76,14 +99,20 @@ def apply_changes(db: AsyncSession, invoice: Invoice, changes: dict[str, Any]) -
         corrected = [
             field
             for field, value in changes.items()
-            if field not in _NOT_EXTRACTED and getattr(invoice, field) != value
+            if field not in _NOT_EXTRACTED and _value(invoice, field) != value
         ]
         db.add_all(InvoiceCorrection(invoice_id=invoice.id, field=f) for f in corrected)
         if corrected and invoice.needs_review:
             mark_reviewed(invoice)
 
+    if "tax_lines" not in changes and not adds_up(
+        tax_lines.lines_of(invoice), *_base_and_tax(invoice, changes)
+    ):
+        # Whoever changed the amounts said nothing of the breakdown: a wrong one is worse
+        # than none.
+        changes = {**changes, "tax_lines": []}
     for field, value in changes.items():
-        old = getattr(invoice, field)
+        old = _value(invoice, field)
         if field != "paid_at" and old != value:
             db.add(
                 InvoiceChange(
@@ -93,7 +122,12 @@ def apply_changes(db: AsyncSession, invoice: Invoice, changes: dict[str, Any]) -
                     new_value=_history_text(value),
                 )
             )
-        setattr(invoice, field, value)
+        if field != "tax_lines":
+            setattr(invoice, field, value)
+        elif old != value:
+            tax_lines.replace(invoice, value)
+            # The rows are in another table: on their own they would not move this.
+            invoice.updated_at = func.clock_timestamp()
 
 
 def confirm(db: AsyncSession, invoice: Invoice) -> None:
@@ -124,5 +158,7 @@ def _history_text(value: object) -> str | None:
     if value is None:
         return None
     if isinstance(value, list):
+        if value and isinstance(value[0], TaxLine):
+            return tax_lines.as_text(value)
         return ", ".join(value) or None
     return str(value)

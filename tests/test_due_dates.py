@@ -220,7 +220,7 @@ async def test_the_csv_has_the_new_columns(client, headers_a, supplier, make_inv
     response = await client.get(f"{URL}/export.csv", headers=headers_a)
 
     header, row = response.text.lstrip("\ufeff").splitlines()[:2]
-    assert header.endswith("due_date,paid_at,tags")
+    assert header.endswith("due_date,paid_at,tags,tax_breakdown")
     assert "2026-04-14" in row
 
 

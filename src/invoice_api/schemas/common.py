@@ -68,6 +68,9 @@ Currency = Annotated[
 
 DbId = Annotated[int, Field(ge=1, le=POSTGRES_INT_MAX)]
 
+# Invoices round their figures line by line, so the printed ones can be a cent
+# apart. The tolerance is applied once, to the final comparison.
+TOTALS_TOLERANCE = Decimal("0.01")
 _AMOUNT_STEP = Decimal(1).scaleb(-INVOICE_AMOUNT_SCALE)
 
 

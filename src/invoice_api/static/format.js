@@ -60,6 +60,11 @@ export function dateTime(iso) {
   return new Intl.DateTimeFormat(currentLanguage(), { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
+// "8.875" -> "8.875%", written as each language does.
+export function percent(rate) {
+  return new Intl.NumberFormat(currentLanguage(), { style: "percent", maximumFractionDigits: 3 }).format(Number(rate) / 100);
+}
+
 export function integer(value) {
   return Number(value).toLocaleString(currentLanguage());
 }

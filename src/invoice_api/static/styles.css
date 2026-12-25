@@ -801,8 +801,13 @@ textarea {
   height: 3.5rem;
 }
 
-.chart-table .grid td {
+.chart-table .grid td,
+.rates td {
   height: 2.25rem;
+}
+
+.rates {
+  overflow-x: auto;
 }
 
 .grid .link {
@@ -1193,6 +1198,68 @@ tr.flagged td:first-child {
 .num-input {
   text-align: right;
   font-family: var(--mono);
+}
+
+.tax-lines {
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.tax-lines legend {
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.tax-lines .hint {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.tax-lines table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tax-lines th {
+  padding: 0.25rem 0;
+  text-align: left;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.tax-lines td {
+  padding: 0 0.5rem 0.5rem 0;
+}
+
+.tax-lines td:first-child {
+  width: 20%;
+}
+
+@media (max-width: 640px) {
+  .rates th,
+  .rates td {
+    padding-inline: 0.25rem;
+  }
+
+  .tax-lines td {
+    padding-right: 0.25rem;
+  }
+
+  .tax-lines input {
+    padding-inline: 0.25rem;
+  }
+}
+
+.tax-lines td:last-child {
+  width: 0;
+  padding-right: 0;
+}
+
+.tax-lines input {
+  width: 100%;
+  min-width: 0;
 }
 
 .plain {

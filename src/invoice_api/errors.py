@@ -59,6 +59,7 @@ class ErrorCode(StrEnum):
     SUPPLIER_GONE = "supplier_gone"
     INVALID_STATUS_CHANGE = "invalid_status_change"
     INVALID_AMOUNTS = "invalid_amounts"
+    INVALID_TAX_LINES = "invalid_tax_lines"
     INVALID_DUE_DATE = "invalid_due_date"
     INVALID_FILTER = "invalid_filter"
     INVALID_CURSOR = "invalid_cursor"

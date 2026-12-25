@@ -270,7 +270,12 @@ def test_the_example_of_the_sign_in_screen_is_a_valid_extraction():
     assert "source: SAMPLES[1]" in example
     values = dict(re.findall(r'(\w+): "([^"]*)"', example))
 
+    (rate,) = re.findall(
+        r'rate: "([^"]*)", base_amount: "([^"]*)", tax_amount: "([^"]*)"', example
+    )
+
     invoice = ExtractedInvoice(
+        tax_lines=[dict(zip(("rate", "base_amount", "tax_amount"), rate, strict=True))],
         supplier_name=values["name"],
         supplier_tax_id=values["tax_id"],
         invoice_number=values["number"],
@@ -288,6 +293,7 @@ def test_the_example_of_the_sign_in_screen_is_a_valid_extraction():
     )
 
     _check_total_is_printed(invoice, text)
+    assert invoice.tax_lines and f"{invoice.tax_lines[0].rate}%" in text
     assert {
         invoice.base_amount,
         invoice.tax_amount,

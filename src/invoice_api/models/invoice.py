@@ -24,6 +24,7 @@ from invoice_api.models.base import Base
 
 if TYPE_CHECKING:
     from invoice_api.models.category import Category
+    from invoice_api.models.invoice_tax_line import InvoiceTaxLine
     from invoice_api.models.supplier import Supplier
 
 INVOICE_NUMBER_UNIQUE = "uq_invoice_user_supplier_number"
@@ -137,6 +138,13 @@ class Invoice(Base):
 
     supplier: Mapped["Supplier"] = relationship(back_populates="invoices", lazy="raise")
     category: Mapped["Category | None"] = relationship(back_populates="invoices", lazy="raise")
+    # Always read with the invoice, unlike the other two: it is part of it, not a neighbour.
+    tax_lines: Mapped[list["InvoiceTaxLine"]] = relationship(
+        order_by="InvoiceTaxLine.rate.desc()",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         UniqueConstraint("user_id", "supplier_id", "number", name=INVOICE_NUMBER_UNIQUE),

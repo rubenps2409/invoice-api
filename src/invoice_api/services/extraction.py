@@ -14,6 +14,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from enum import StrEnum
 from functools import lru_cache
 
@@ -25,10 +26,11 @@ from anthropic.types import (
     ToolParam,
     ToolUseBlock,
 )
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from invoice_api.config import Effort, OutputMode, settings
 from invoice_api.normalization import printed_amounts
+from invoice_api.schemas.common import Money
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services.review import review_reasons
 
@@ -53,6 +55,12 @@ Keys (exactly these):
   before tax.
 - "tax_amount": number, the total tax (sum all VAT lines). Never reduce it by a
   withholding.
+- "tax_lines": array, how "base_amount" and "tax_amount" split by tax rate: one
+  object {"rate", "base_amount", "tax_amount"} of numbers for each rate, such as
+  21 for 21%. Group the lines that share a rate. The bases add up to
+  "base_amount" and the taxes to "tax_amount". The part of "base_amount" that is
+  exempt or reverse-charged has rate 0. A withholding or a non-taxable expense is
+  never one of them. Use [] if a tax is charged without printing its rate.
 - "withholding_amount": number, an income-tax withholding (such as the Spanish
   IRPF "retención") that is SUBTRACTED from the total, written as a positive
   number. 0 if the invoice has none.
@@ -62,8 +70,8 @@ Keys (exactly these):
   ...). Use a currency the text states (code, symbol or word) or that its country
   and tax context clearly implies. Never fall back to a default such as EUR or
   USD: if nothing in the text indicates it, use null.
-- "category_name": string or null. Use one of the names listed in <categories>,
-  or null if none clearly fits.
+- "category_name": string or null. The name in <categories> that covers what was
+  bought, copied as it is listed, or null if none of them does.
 
 Rules:
 - Amounts are JSON numbers with a dot as decimal separator, without currency
@@ -87,7 +95,7 @@ Rules:
 """
 
 # (categories, invoice text, expected JSON). They show the exact output format,
-# including a case where no category fits and one with a withholding.
+# including a case where no category fits, one with a withholding and one with two rates.
 FEW_SHOT_EXAMPLES: list[tuple[list[str], str, dict]] = [
     (
         ["Utilities", "Software and licenses", "Marketing"],
@@ -108,6 +116,7 @@ FEW_SHOT_EXAMPLES: list[tuple[list[str], str, dict]] = [
             "issue_date": "2026-02-03",
             "base_amount": 84.3,
             "tax_amount": 17.7,
+            "tax_lines": [{"rate": 21, "base_amount": 84.3, "tax_amount": 17.7}],
             "withholding_amount": 0,
             "total_amount": 102.0,
             "currency": "EUR",
@@ -132,6 +141,7 @@ FEW_SHOT_EXAMPLES: list[tuple[list[str], str, dict]] = [
             "issue_date": "2026-03-09",
             "base_amount": 1200.0,
             "tax_amount": 252.0,
+            "tax_lines": [{"rate": 21, "base_amount": 1200.0, "tax_amount": 252.0}],
             "withholding_amount": 0,
             "total_amount": 1452.0,
             "currency": "EUR",
@@ -158,14 +168,45 @@ FEW_SHOT_EXAMPLES: list[tuple[list[str], str, dict]] = [
             "issue_date": "2026-04-20",
             "base_amount": 900.0,
             "tax_amount": 189.0,
+            "tax_lines": [{"rate": 21, "base_amount": 900.0, "tax_amount": 189.0}],
             "withholding_amount": 135.0,
             "total_amount": 954.0,
             "currency": "EUR",
             "category_name": "Professional services",
         },
     ),
+    (
+        ["Travel and meals", "Utilities"],
+        (
+            "Hostal Río Claro S.L. - CIF B11223344\n"
+            "Factura 88/2026 - 11/05/2026\n"
+            "Alojamiento, 2 noches (IVA 10%): 110,00 €\n"
+            "Desayunos (IVA 10%): 30,00 €\n"
+            "Aparcamiento (IVA 21%): 24,00 €\n"
+            "Base al 10%: 140,00 €  Cuota: 14,00 €\n"
+            "Base al 21%: 24,00 €  Cuota: 5,04 €\n"
+            "TOTAL: 183,04 €"
+        ),
+        {
+            "supplier_name": "Hostal Río Claro S.L.",
+            "supplier_tax_id": "B11223344",
+            "invoice_number": "88/2026",
+            "issue_date": "2026-05-11",
+            "base_amount": 164.0,
+            "tax_amount": 19.04,
+            "tax_lines": [
+                {"rate": 21, "base_amount": 24.0, "tax_amount": 5.04},
+                {"rate": 10, "base_amount": 140.0, "tax_amount": 14.0},
+            ],
+            "withholding_amount": 0,
+            "total_amount": 183.04,
+            "currency": "EUR",
+            "category_name": "Travel and meals",
+        },
+    ),
 ]
 
+_MONEY = TypeAdapter(Money)
 _FENCE = "```"
 # Categories offered to the model: every call pays for them, so their number and length are
 # bounded here whatever the user has created.
@@ -285,6 +326,19 @@ INVOICE_TOOL: ToolParam = {
             "issue_date": {"type": "string", "description": "YYYY-MM-DD"},
             "base_amount": {"type": "number"},
             "tax_amount": {"type": "number"},
+            "tax_lines": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "rate": {"type": "number"},
+                        "base_amount": {"type": "number"},
+                        "tax_amount": {"type": "number"},
+                    },
+                    "required": ["rate", "base_amount", "tax_amount"],
+                    "additionalProperties": False,
+                },
+            },
             "withholding_amount": {"type": "number"},
             "total_amount": {"type": "number"},
             "currency": _NULLABLE_STRING,
@@ -297,6 +351,7 @@ INVOICE_TOOL: ToolParam = {
             "issue_date",
             "base_amount",
             "tax_amount",
+            "tax_lines",
             "withholding_amount",
             "total_amount",
             "currency",
@@ -447,10 +502,6 @@ def _parse_json_object(raw: str) -> dict:
     return data
 
 
-def _validate(raw: str) -> ExtractedInvoice:
-    return _validate_data(_parse_json_object(raw))
-
-
 def _validate_data(data: dict) -> ExtractedInvoice:
     try:
         return ExtractedInvoice.model_validate(data)
@@ -475,6 +526,26 @@ def _check_total_is_printed(invoice: ExtractedInvoice, text: str) -> None:
             f"total_amount {invoice.total_amount} is not printed in the invoice: "
             "copy the printed total, never compute it",
             "total_amount is not printed in the invoice",
+        )
+
+
+def _total_read(data: dict) -> Decimal | None:
+    try:
+        return abs(_MONEY.validate_python(data.get("total_amount")))
+    except ValidationError:
+        return None
+
+
+def _check_total_was_read(invoice: ExtractedInvoice, first_read: Decimal | None) -> None:
+    """The same rule for a scan, which has no text to look the total up in.
+
+    Told that its figures do not add up, the model tends to change the total it had read
+    well, so the first one it gave stands for the printed one."""
+    if first_read is not None and abs(invoice.total_amount) != first_read:
+        raise _InvalidOutput(
+            f"total_amount was {first_read} in the first answer: copy the printed total, "
+            "never compute it",
+            "total_amount changed in a retry",
         )
 
 
@@ -637,6 +708,7 @@ class InvoiceExtractor:
     ) -> ExtractionResult:
         attempts: list[Attempt] = []
         last_problem = "no attempt made"
+        first_total: Decimal | None = None
 
         for attempt_number in range(self._max_attempts):
             started = time.perf_counter()
@@ -683,19 +755,25 @@ class InvoiceExtractor:
             input_tokens = _billable_input_tokens(response.usage)
             output_tokens = response.usage.output_tokens
             call = None
+            data: dict = {}
 
             try:
                 if response.stop_reason == "max_tokens":
                     raise _InvalidOutput("response was cut off (max_tokens)")
                 if self._output_mode == "tool":
                     call = _tool_call(response)
-                    invoice = _validate_data(call.input)
+                    data = call.input
                 else:
-                    invoice = _validate(raw)
+                    data = _parse_json_object(raw)
+                invoice = _validate_data(data)
                 if printed_text is not None:
                     _check_total_is_printed(invoice, printed_text)
+                else:
+                    _check_total_was_read(invoice, first_total)
             except _InvalidOutput as exc:
                 last_problem = str(exc)
+                if first_total is None:
+                    first_total = _total_read(data)
                 attempts.append(
                     Attempt(
                         AttemptOutcome.INVALID_OUTPUT,

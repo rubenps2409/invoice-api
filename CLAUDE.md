@@ -9,6 +9,7 @@ resulting invoice for the authenticated user.
 The extraction contract currently uses these fields: - `supplier_name` -
 `supplier_tax_id` (optional) - `invoice_number` - `issue_date` -
 `base_amount` (taxable base, after discounts) - `tax_amount` -
+`tax_lines` (optional: the base and the tax by rate, which must add up) -
 `withholding_amount` (optional, defaults to 0; subtracted from the total) -
 `total_amount` - `currency` (ISO 4217, required, never assumed) -
 `category_name` (optional)
@@ -84,6 +85,10 @@ The project uses a `src` layout:
     lookup by owner: use `get_owned` instead of writing the filter again.
 -   `routers/csp_report.py` receives the page's CSP violations. `docs/OPERATIONS.md` is the guide to
     deploying and incidents, `docs/PERFORMANCE.md` the measurements.
+-   Tax by rate: table `invoice_tax_lines` (`models/invoice_tax_line.py`), rules in `schemas/tax_line.py`,
+    rows in `services/tax_lines.py`. `Invoice.tax_lines` is the only relationship loaded with its row
+    (`selectin`); always pass `tax_lines=[...]` to `Invoice(...)`, or reading it raises `MissingGreenlet`.
+    A wrong breakdown from the model is dropped and flagged, never a reason to refuse the invoice.
 -   Added later: `routers/{api_keys,two_factor,webhooks}.py`; services `api_keys`, `totp`,
     `two_factor`, `webhooks` (SSRF-safe, bounded), `devices`, `audit`, `trash`, `duplicates`,
     `common_passwords`. Account routes use `SessionUser` (session token only); data routes use
@@ -91,7 +96,8 @@ The project uses a `src` layout:
     `api_keys`, `recovery_codes`, `webhooks`, `login_devices`, `audit_events`, `invoice_trash`,
     `invoice_changes`. Secrets that must be recomputed (TOTP, webhook) derive from `SECRET_KEY`;
     tokens are signed with `JWT_SECRET_KEY` (falls back to `SECRET_KEY`). `scripts/backup_db.py`,
-    `scripts/sbom.py`, `scripts/{load_api,explain_queries,mutation_check}.py`, `scripts/e2e_smoke.mjs`, `evals/history.py`. The OpenAPI snapshot `tests/snapshots/openapi.json`
+    `scripts/sbom.py`, `scripts/{load_api,explain_queries,mutation_check}.py`, `scripts/e2e_smoke.mjs` and
+    `scripts/make_scans.mjs` (both on `scripts/chrome.mjs`), `evals/history.py`. The OpenAPI snapshot `tests/snapshots/openapi.json`
     must be regenerated (`UPDATE_SNAPSHOT=1 uv run pytest tests/test_api_contract.py`) after any
     API change.
 -   `docs/` holds the architecture, threat model and decision notes; `SECURITY.md`
@@ -174,7 +180,7 @@ run.
     dependency injection.
 -   The session is an `AsyncSession`: every database call is awaited, and an
     attribute that is not loaded cannot be fetched implicitly (it raises
-    `MissingGreenlet`). Relationships use `lazy="raise"`. After a rollback every
+    `MissingGreenlet`). Relationships use `lazy="raise"` (except `Invoice.tax_lines`). After a rollback every
     loaded object is expired: read the ids or fields you still need *before* the
     operation that may roll back.
 -   psycopg cannot run async on Windows' default `ProactorEventLoop`. On Windows
@@ -296,7 +302,8 @@ endpoints); base, tax and withholding must also share a sign. - The
 extracted total must be printed in the invoice text
 (`_check_total_is_printed`): when the printed figures do not add up, a
 model tends to recompute the total and silently drop an amount, so a
-recomputed total is rejected and retried. - The category is matched against the
+recomputed total is rejected and retried. On a scan the first total read stands for the
+printed one (`_check_total_was_read`). - The category is matched against the
 authenticated user's categories; an unmatched category becomes `None`. -
 Output-validation attempts and provider/network failures are handled
 separately from HTTP status mapping. - The request endpoint records LLM
@@ -373,7 +380,7 @@ against official sources before implementing them.
 
 The first release is done and deployed: CRUD and authentication, an async
 extraction service and endpoint with usage/cost recording, daily budgets and
-rate limits, a 57-case synthetic eval, a multi-stage Dockerfile, a Compose file
+rate limits, a 70-case synthetic eval (10 are scans, `evals/scans.py`), a multi-stage Dockerfile, a Compose file
 with the API and PostgreSQL, CI on GitHub Actions, a README with screenshots and
 known limitations, and a public demo on Render (free web service, Neon database)
 described by `render.yaml` (the live service deploys only after the CI passes, checked on

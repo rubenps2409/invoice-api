@@ -6,6 +6,7 @@ import { text } from "./strings.js";
 import { dateTime } from "./format.js";
 import { store } from "./store.js";
 import { openDialog } from "./dialog.js";
+import { taxLinesEditor } from "./tax-lines.js";
 import { alertBox, confirmButton, field, fillWith, named, reviewBox, show } from "./ui.js";
 
 const AMOUNT_FIELDS = ["base_amount", "tax_amount", "withholding_amount", "total_amount"];
@@ -68,6 +69,7 @@ export function openDetail(invoice, { onSaved }) {
   inputs.supplier_id.value = String(invoice.supplier_id);
   inputs.category_id.value = invoice.category_id === null ? "" : String(invoice.category_id);
 
+  const taxLines = taxLinesEditor(invoice.tax_lines);
   const save = h("button", { class: "btn primary", type: "submit" }, text.detail.save);
 
   function current() {
@@ -95,6 +97,8 @@ export function openDetail(invoice, { onSaved }) {
         : AMOUNT_FIELDS.includes(name) ? Number(value) === Number(before) && value !== "" : value === before;
       if (!same) out[name] = value;
     }
+    const lines = taxLines.changed();
+    if (lines) out.tax_lines = lines;
     return out;
   }
 
@@ -168,6 +172,7 @@ export function openDetail(invoice, { onSaved }) {
           field(text.fields.tags, inputs.tags, text.fields.tagsHint),
         ),
         h("p", { class: "hint" }, text.detail.checkHint),
+        taxLines.node,
         historySection(invoice),
         error,
         h(

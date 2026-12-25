@@ -27,12 +27,13 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.db_helpers import read_in_parts
-from invoice_api.models import Category, Invoice, InvoiceStatus, Supplier
+from invoice_api.models import Category, Invoice, InvoiceStatus, InvoiceTaxLine, Supplier
 from invoice_api.schemas.summary import (
     CategoryTotal,
     CurrencySummary,
     InvoiceSummary,
     MonthTotal,
+    TaxRateTotal,
 )
 
 EXPORT_MAX_ROWS = 10_000
@@ -226,8 +227,9 @@ async def tag_counts(db: AsyncSession, user_id: int, limit: int) -> Sequence[Row
 
 
 async def summarize(db: AsyncSession, user_id: int, filters: InvoiceFilter) -> InvoiceSummary:
-    """Totals per currency (never mixed), per category and per month of issue."""
-    inv = filters.apply(select(Invoice), user_id).subquery().c
+    """Totals per currency (never mixed), per category, month of issue and tax rate."""
+    matching = filters.apply(select(Invoice), user_id).subquery()
+    inv = matching.c
     totals = (
         await db.execute(
             select(
@@ -257,6 +259,22 @@ async def summarize(db: AsyncSession, user_id: int, filters: InvoiceFilter) -> I
             .order_by(month)
         )
     ).all()
+    line = InvoiceTaxLine
+    by_rate = (
+        await db.execute(
+            select(
+                inv.currency,
+                line.rate,
+                func.count(),
+                func.sum(func.coalesce(line.base_amount, inv.base_amount)),
+                func.sum(func.coalesce(line.tax_amount, inv.tax_amount)),
+            )
+            .select_from(matching)
+            .outerjoin(line, line.invoice_id == inv.id)
+            .group_by(inv.currency, line.rate)
+            .order_by(line.rate.desc().nulls_last())
+        )
+    ).all()
     # Grouped once: looking for each currency's rows in the whole lists is quadratic.
     categories_of: defaultdict[str, list[CategoryTotal]] = defaultdict(list)
     for currency, category_id, count, total in by_category:
@@ -266,6 +284,11 @@ async def summarize(db: AsyncSession, user_id: int, filters: InvoiceFilter) -> I
     months_of: defaultdict[str, list[MonthTotal]] = defaultdict(list)
     for currency, name, count, total in by_month:
         months_of[currency].append(MonthTotal(month=name, count=count, total_amount=total))
+    rates_of: defaultdict[str, list[TaxRateTotal]] = defaultdict(list)
+    for currency, rate, count, base, tax in by_rate:
+        rates_of[currency].append(
+            TaxRateTotal(rate=rate, count=count, base_amount=base, tax_amount=tax)
+        )
     return InvoiceSummary(
         currencies=[
             CurrencySummary(
@@ -277,6 +300,7 @@ async def summarize(db: AsyncSession, user_id: int, filters: InvoiceFilter) -> I
                 total_amount=total,
                 by_category=categories_of[currency],
                 by_month=months_of[currency],
+                by_tax_rate=rates_of[currency],
             )
             for currency, count, base, tax, withholding, total in totals
         ]

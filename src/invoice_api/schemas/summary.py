@@ -3,6 +3,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, PlainSerializer
 
+from invoice_api.schemas.tax_line import Rate
+
 
 def _fixed_point(value: Decimal) -> str:
     return format(value, "f")
@@ -24,6 +26,16 @@ class MonthTotal(BaseModel):
     total_amount: Total
 
 
+class TaxRateTotal(BaseModel):
+    """What was charged at one rate. A null rate gathers the invoices without a breakdown,
+    so the rows add up to the totals of the currency."""
+
+    rate: Rate | None
+    count: int  # invoices
+    base_amount: Total
+    tax_amount: Total
+
+
 class CurrencySummary(BaseModel):
     """One currency: amounts in different currencies are never added together."""
 
@@ -35,6 +47,7 @@ class CurrencySummary(BaseModel):
     total_amount: Total
     by_category: list[CategoryTotal]
     by_month: list[MonthTotal]
+    by_tax_rate: list[TaxRateTotal]
 
 
 class InvoiceSummary(BaseModel):

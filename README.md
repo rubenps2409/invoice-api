@@ -18,7 +18,7 @@ authenticated user.
 ## The problem
 
 Freelancers and small companies in Spain receive invoices as free text or PDFs and key them
-in by hand: supplier, tax id, number, date, base, VAT, income-tax withholding (IRPF), total.
+in by hand: supplier, tax id, number, date, base, VAT by rate, income-tax withholding (IRPF), total.
 Asking an LLM for those fields is easy. Trusting the answer is not: a model that cannot make
 the printed figures add up tends to *recompute* the total and silently drop an amount.
 
@@ -28,9 +28,9 @@ that rejects what does not add up, and the controls a public endpoint that spend
 ## What it does
 
 - `POST /api/invoices/extract` turns invoice text into a stored `pending` invoice:
-  supplier (matched by tax id, then by name), number, date, taxable base, VAT, withholding,
-  total, currency (ISO 4217, required, never assumed) and an optional category taken from
-  the user's own categories.
+  supplier (matched by tax id, then by name), number, date, taxable base, VAT and its split by
+  rate, withholding, total, currency (ISO 4217, required, never assumed) and an optional
+  category taken from the user's own categories.
 - Every extraction is **validated before anything is saved**: schema, `base + tax - withholding
   = total` within one cent, same sign on all three amounts, and the total must appear in the
   invoice text. Invalid output is sent back to the model once with the reason; after that the
@@ -124,7 +124,7 @@ The API ships with a web page (`/`), in English, Spanish, Portuguese and French,
 - handle suppliers, categories, webhooks, API keys, two-factor sign-in, password, data export and
   account deletion.
 
-![The summary in the dark theme: totals, a chart by month and the categories](docs/page-summary.png)
+![The summary in the dark theme: totals, a chart by month, the tax rates and the categories](docs/page-summary.png)
 
 It is plain HTML, CSS and JavaScript modules with no build step and no dependencies, served by
 the same FastAPI app, so there is no CORS to configure and nothing else to deploy.
@@ -135,8 +135,8 @@ the same FastAPI app, so there is no CORS to configure and nothing else to deplo
   `sessionStorage`, so it disappears with the tab. Tests keep these rules.
 - It works with the keyboard alone (`?` lists the shortcuts, which can be switched off), and an
   axe-core audit of every section, in both themes, reported no violations.
-- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 49 checks): sign-up, two-factor sign-in,
-  editing, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
+- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 57 checks): sign-up, two-factor sign-in,
+  editing, tax rates, file upload, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.
 
@@ -162,7 +162,7 @@ To work on the code instead of running the container: `docker compose up -d db`,
 ```bash
 docker compose up -d db
 docker compose exec db createdb -U invoice invoice_test   # once; use the user from your .env
-uv run pytest -n 8 --dist worksteal   # about 1,800 tests in half a minute: no network, no API cost
+uv run pytest -n 8 --dist worksteal   # about 2,000 tests in half a minute: no network, no API cost
 uv run ruff check . && uv run ruff format --check . && uv run ty check src scripts evals tests
 ```
 
@@ -170,22 +170,23 @@ The suite never calls the model: it swaps the database for a savepoint and the e
 a fake. CI runs the same checks on every pull request, plus the migrations and a
 `docker compose up` smoke test, and the deploy waits for them to pass.
 
-The quality of the model is measured separately, with a real-model **eval** of 57 synthetic
-cases: 48 invoices and 9 documents that must be refused.
+The quality of the model is measured separately, with a real-model **eval** of 70 synthetic
+cases: 59 invoices and 11 documents that must be refused; 10 of them are scanned PDFs.
 
 ```bash
-uv run python -m evals.runner --runs 3      # needs ANTHROPIC_API_KEY; about $0.04
+uv run python -m evals.runner --runs 3      # needs ANTHROPIC_API_KEY; about $0.06
 uv run python -m evals.runner --model claude-sonnet-5-6 --prices 2,10   # compare a model
 uv run python -m evals.history              # the last run against the one before
 ```
 
 | Setup (2026-12-25) | Runs | Invoices fully correct | Refusals | Mean cost per invoice |
 |---|---|---|---|---|
-| **Claude Haiku 5.5** (the default) | 3 | 98.6% (97.9-100%) | 100% | $0.00017 |
-| Claude Haiku 5.5, low effort | 3 | 91.7% | 100% | $0.00013 |
-| Claude Sonnet 5.6, low effort | 1 | 100% | 100% | $0.0023 |
+| **Claude Haiku 5.5** (the default), 70 cases | 3 | 98.9% (98.3-100%) | 100% | $0.00022 |
+| Claude Haiku 5.5, low effort, 57 cases | 3 | 91.7% | 100% | $0.00013 |
+| Claude Sonnet 5.6, low effort, 57 cases | 1 | 100% | 100% | $0.0023 |
 
-Every miss was the optional category; no amount, date, number or currency was wrong. The reports
+The two misses in 177 extractions were a year read wrong; every amount and every split by rate was
+right. The last two rows were measured before the scans and the tax rates were added. The reports
 hold case ids, scores, tokens and cost, never invoice text. The tests themselves are checked with
 `scripts/mutation_check.py`, which breaks the amount rules on purpose and counts what goes
 unnoticed.
@@ -217,8 +218,9 @@ unnoticed.
 - It extracts and checks arithmetic. It is **not accounting or tax advice**, and it does not
   verify tax rules.
 - Advances and unmodelled amounts (such as non-taxable expenses) are refused with `422`
-  instead of being stored wrongly. An invoice has one tax rate; mixed rates are not modelled
-  line by line, so an inflated base or tax can still pass the sum check.
+  instead of being stored wrongly. Two taxes on the same base (the Spanish equivalence surcharge,
+  or a federal and a state tax) do not fit the split by rate: the invoice is stored without it and
+  flagged.
 - Extraction is synchronous: a request waits for the model. A scanned PDF costs more tokens and
   cannot be checked against any text, so it is always flagged for review.
 - Email (verification, password reset) is off until SMTP is configured; the demo runs without it.
@@ -227,7 +229,7 @@ unnoticed.
 - The in-memory flood limiter is per process, and by default the app uses a single database role
   (a row-only role is provided in `docker/db-roles.sql`).
   See `SECURITY.md` for the accepted risks, including that registration reveals a taken email.
-- The eval is synthetic and small (57 cases): it catches regressions, it does not promise a
+- The eval is synthetic and small (70 cases): it catches regressions, it does not promise a
   percentage on real invoices.
 - Registration is open. The budgets limit the damage, but enough accounts can use up the daily
   cap and pause extraction for everybody until 00:00 UTC.

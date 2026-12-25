@@ -44,7 +44,10 @@ SELECT 'N-' || n, u, (u - 1) * 20 + 1 + n % 20, n % 900, 0, 0, n % 900, 'EUR',
 FROM generate_series(1, {USERS}) u,
     generate_series(1, CASE WHEN u = {BIG_USER} THEN {BIG_USER_INVOICES}
                        ELSE {INVOICES_PER_USER} END) n
-ORDER BY random()  -- rows of one user scattered over the table, as they arrive in real life
+ORDER BY random();  -- rows of one user scattered over the table, as they arrive in real life
+
+INSERT INTO invoice_tax_lines (invoice_id, rate, base_amount, tax_amount)
+SELECT id, rate, base_amount / 2, 0 FROM invoices, unnest(ARRAY[21, 10]) rate
 """
 
 

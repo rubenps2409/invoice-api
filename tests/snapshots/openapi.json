@@ -498,6 +498,13 @@
             "title": "By Month",
             "type": "array"
           },
+          "by_tax_rate": {
+            "items": {
+              "$ref": "#/components/schemas/TaxRateTotal"
+            },
+            "title": "By Tax Rate",
+            "type": "array"
+          },
           "count": {
             "title": "Count",
             "type": "integer"
@@ -527,7 +534,8 @@
           "withholding_amount",
           "total_amount",
           "by_category",
-          "by_month"
+          "by_month",
+          "by_tax_rate"
         ],
         "title": "CurrencySummary",
         "type": "object"
@@ -636,6 +644,7 @@
           "supplier_gone",
           "invalid_status_change",
           "invalid_amounts",
+          "invalid_tax_lines",
           "invalid_due_date",
           "invalid_filter",
           "invalid_cursor",
@@ -876,6 +885,15 @@
             ],
             "title": "Tax Amount"
           },
+          "tax_lines": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TaxLine-Input"
+            },
+            "maxItems": 10,
+            "title": "Tax Lines",
+            "type": "array"
+          },
           "total_amount": {
             "anyOf": [
               {
@@ -1022,6 +1040,14 @@
           "tax_amount": {
             "title": "Tax Amount",
             "type": "string"
+          },
+          "tax_lines": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TaxLine-Output"
+            },
+            "title": "Tax Lines",
+            "type": "array"
           },
           "total_amount": {
             "title": "Total Amount",
@@ -1213,6 +1239,21 @@
               }
             ],
             "title": "Tax Amount"
+          },
+          "tax_lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TaxLine-Input"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Lines"
           },
           "total_amount": {
             "anyOf": [
@@ -1572,6 +1613,115 @@
           "count"
         ],
         "title": "TagCount",
+        "type": "object"
+      },
+      "TaxLine-Input": {
+        "additionalProperties": false,
+        "description": "What the invoice charges at one rate. A base that is exempt goes with rate 0.",
+        "properties": {
+          "base_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Base Amount"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Rate"
+          },
+          "tax_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Tax Amount"
+          }
+        },
+        "required": [
+          "rate",
+          "base_amount",
+          "tax_amount"
+        ],
+        "title": "TaxLine",
+        "type": "object"
+      },
+      "TaxLine-Output": {
+        "additionalProperties": false,
+        "description": "What the invoice charges at one rate. A base that is exempt goes with rate 0.",
+        "properties": {
+          "base_amount": {
+            "title": "Base Amount",
+            "type": "string"
+          },
+          "rate": {
+            "title": "Rate",
+            "type": "string"
+          },
+          "tax_amount": {
+            "title": "Tax Amount",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rate",
+          "base_amount",
+          "tax_amount"
+        ],
+        "title": "TaxLine",
+        "type": "object"
+      },
+      "TaxRateTotal": {
+        "description": "What was charged at one rate. A null rate gathers the invoices without a breakdown,\nso the rows add up to the totals of the currency.",
+        "properties": {
+          "base_amount": {
+            "title": "Base Amount",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "rate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate"
+          },
+          "tax_amount": {
+            "title": "Tax Amount",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rate",
+          "count",
+          "base_amount",
+          "tax_amount"
+        ],
+        "title": "TaxRateTotal",
         "type": "object"
       },
       "Token": {
@@ -4406,7 +4556,7 @@
     },
     "/api/v1/invoices/summary": {
       "get": {
-        "description": "Totals per currency (never mixed), per category and per month of issue.",
+        "description": "Totals per currency (never mixed), per category, month of issue and tax rate.",
         "operationId": "summarize_invoices_api_v1_invoices_summary_get",
         "parameters": [
           {

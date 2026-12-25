@@ -503,6 +503,7 @@ async def test_the_summary_of_many_currencies_reads_each_row_once(monkeypatch):
         [(code, 1, one, one, one, one) for code in codes],
         [(code, None, 1, one) for code in codes],
         [(code, "2026-01", 1, one) for code in codes],
+        [(code, one, 1, one, one) for code in codes],
     ]
 
     class Db:
@@ -517,4 +518,7 @@ async def test_the_summary_of_many_currencies_reads_each_row_once(monkeypatch):
 
     assert time.perf_counter() - started < 1  # it was more than 2 seconds
     assert len(summary.currencies) == 5_000
-    assert all(len(c.by_month) == len(c.by_category) == 1 for c in summary.currencies)
+    assert all(
+        len(c.by_month) == len(c.by_category) == len(c.by_tax_rate) == 1
+        for c in summary.currencies
+    )

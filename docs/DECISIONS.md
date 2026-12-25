@@ -90,7 +90,7 @@ Measured on 44 synthetic cases, 3 runs each: JSON mode 98.2% of invoices fully c
 mode 84.2% (and 66% more input tokens). Both refuse every bad input. JSON mode stays the default.
 
 **Why the smallest model, and why not a stronger one for the retry?**
-Measured on the 57 cases (2026-12-25): Claude Haiku 5.5 gets 98.6% of invoices fully right and only
+Measured on the 57 cases there were then (2026-12-25): Claude Haiku 5.5 gets 98.6% of invoices fully right and only
 ever misses the optional category; Claude Sonnet 5.6 gets 100% at about 14 times the cost per invoice.
 Haiku needed no retry in any extraction case, so a stronger model for the retry
 (`LLM_FALLBACK_MODEL`) would almost never run: the option exists, is off, and Sonnet is the one to
@@ -106,8 +106,8 @@ only when calls are 5 to 60 minutes apart, for a prompt that costs 0.02 cents un
 **Why "evidence" flags instead of model confidence scores?**
 Models are poorly calibrated about their own certainty; a check against the source text is
 not. Each amount and identifier is compared with the figures printed in the text, and anything
-not found is flagged. Run offline over the synthetic eval cases, it would have flagged 1 of 38
-invoices: the one whose tax is a sum of two rates, which is the right one to look at.
+not found is flagged. Run offline over the 51 text invoices of the eval, it flags two: one whose
+items share a rate, so its figures by rate are sums, and one whose text also names another currency.
 
 **How would you stop a compromised app from wrecking the database?**
 `docker/db-roles.sql` creates a role with row rights only; migrations connect as the owner
@@ -182,9 +182,26 @@ a copy of every invoice from then on. It is a breaking change of the API, accept
 one is rare and done by a person. Keys also expire in 90 days unless asked otherwise: a forgotten key
 should stop by itself.
 
+**How is an invoice with several tax rates stored?**
+As rows of its own table, one per invoice and rate, not as JSON: the summary adds them up by rate, and
+the database checks each one. The invoice keeps its total base and tax, so nothing that read them
+changed. The rows are always loaded with the invoice (the one relationship that is not `lazy="raise"`),
+in one extra statement per list. Old invoices have no breakdown and none was made up for them.
+
+**What if the breakdown the model gives is wrong?**
+The invoice is stored without it and flagged. Refusing it would lose an invoice whose main figures are
+right for the sake of an optional detail. The same idea applies to `PATCH`: a client that does not
+know the field can still change the amounts, and a breakdown that no longer matches is removed.
+
+**What did the scans in the eval find?**
+That our own retry was the problem. On an invoice with expenses outside the base, the model read the
+printed total 12 times out of 12; told that the figures did not add up, it changed the total in 8. With
+text, the total is looked up in the source; a scan has no text, so the first total read now stands for
+the printed one. That case went from 4 refusals in 12 to 8 in 8. The price: a total misread at first
+cannot be corrected by the retry, and the invoice is refused.
+
 **What was deliberately not done?**
-Per-line tax rates (a modelling decision: how to store, show and total several rates, and it
-changes the prompt, which only the paid eval can validate), a released and signed image
+Taxes that share a base (the equivalence surcharge) in the breakdown, a released and signed image
 (needs a registry decision), and tests in browsers other than Chrome.
 
 **What would change at 100× the load?**

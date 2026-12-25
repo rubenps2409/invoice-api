@@ -12,13 +12,11 @@ from pydantic import (
 )
 
 from invoice_api.models.invoice import INVOICE_MAX_TAGS, INVOICE_TAG_MAX_LENGTH, InvoiceStatus
-from invoice_api.schemas.common import Currency, DbId, Money, Str100
+from invoice_api.schemas.common import TOTALS_TOLERANCE, Currency, DbId, Money, Str100
+from invoice_api.schemas.tax_line import TaxLine, TaxLines, check_tax_lines
 
 _NULLABLE = {"category_id", "due_date"}
 _DEFAULT_CURRENCY = "EUR"
-# Invoices round their figures line by line, so the printed ones can be a cent
-# apart. The tolerance is applied once, to the final comparison.
-_TOTALS_TOLERANCE = Decimal("0.01")
 
 
 def normalize_tag(tag: str) -> str:
@@ -53,7 +51,7 @@ def check_amounts(base: Decimal, tax: Decimal, withholding: Decimal, total: Deci
             "base_amount, tax_amount and withholding_amount must all be positive "
             "or all negative"
         )
-    if abs(base + tax - withholding - total) > _TOTALS_TOLERANCE:
+    if abs(base + tax - withholding - total) > TOTALS_TOLERANCE:
         raise ValueError(
             "total_amount must equal base_amount + tax_amount - withholding_amount"
         )
@@ -80,12 +78,14 @@ class InvoiceCreate(BaseModel):
     due_date: date | None = None
     status: InvoiceStatus = InvoiceStatus.PENDING
     tags: Tags = []
+    tax_lines: TaxLines = []  # the tax by rate, if known: it has to add up
 
     @model_validator(mode="after")
     def _totals_match(self) -> Self:
         check_amounts(
             self.base_amount, self.tax_amount, self.withholding_amount, self.total_amount
         )
+        check_tax_lines(self.tax_lines, self.base_amount, self.tax_amount)
         check_due_date(self.issue_date, self.due_date)
         return self
 
@@ -107,6 +107,9 @@ class InvoiceUpdate(BaseModel):
     due_date: date | None = None  # explicit null clears it
     status: InvoiceStatus | None = None
     tags: Tags | None = None  # replaces all the tags
+    # Replaces the whole breakdown. Left out, the stored one stays, unless the new amounts
+    # no longer match it: then it is removed.
+    tax_lines: TaxLines | None = None
 
     @model_validator(mode="after")
     def _validate_patch(self) -> Self:
@@ -124,6 +127,8 @@ class InvoiceUpdate(BaseModel):
         # With a partial payload, the router checks against the stored values.
         if None not in amounts:
             check_amounts(*cast(tuple[Decimal, Decimal, Decimal, Decimal], amounts))
+        if self.tax_lines and self.base_amount is not None and self.tax_amount is not None:
+            check_tax_lines(self.tax_lines, self.base_amount, self.tax_amount)
         if self.issue_date is not None:
             check_due_date(self.issue_date, self.due_date)
         return self
@@ -145,6 +150,8 @@ class InvoiceRead(BaseModel):
     due_date: date | None = None
     paid_at: datetime | None = None
     tags: list[str] = []
+    # The tax by rate, highest first. Empty: the breakdown is not known.
+    tax_lines: list[TaxLine] = []
     status: InvoiceStatus
     created_at: datetime
     updated_at: datetime

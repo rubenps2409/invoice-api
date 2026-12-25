@@ -3,8 +3,16 @@
 
 import { h } from "./dom.js";
 import { text } from "./strings.js";
-import { money, isoDate, isZero, negate } from "./format.js";
+import { money, isoDate, isZero, negate, percent } from "./format.js";
 import { reviewBadge, statusBadge } from "./ui.js";
+
+// One row for each rate, with its base when there are several.
+function taxRows({ tax_lines: lines, tax_amount: tax, currency }) {
+  if (lines.length > 1) {
+    return lines.map((line) => [text.fields.taxOn(percent(line.rate), money(line.base_amount, currency)), line.tax_amount]);
+  }
+  return [[lines.length === 1 ? text.fields.taxAt(percent(lines[0].rate)) : text.fields.tax, tax]];
+}
 
 export function slip(invoice, { heading, supplier, category }, ...below) {
   const currency = invoice.currency;
@@ -14,7 +22,7 @@ export function slip(invoice, { heading, supplier, category }, ...below) {
 
   const rows = [
     amount(text.fields.base, money(invoice.base_amount, currency)),
-    amount(text.fields.tax, money(invoice.tax_amount, currency)),
+    ...taxRows(invoice).map(([label, value]) => amount(label, money(value, currency))),
   ];
   if (!isZero(invoice.withholding_amount)) {
     rows.push(amount(text.fields.withholding, money(negate(invoice.withholding_amount), currency)));

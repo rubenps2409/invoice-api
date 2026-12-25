@@ -175,6 +175,19 @@ def test_the_prompt_defines_the_base_the_withholding_and_the_currency():
     assert "Never change or invent a value" in SYSTEM_PROMPT
 
 
+def test_the_prompt_asks_for_the_tax_by_rate_and_never_a_withholding_in_it():
+    assert '"tax_lines"' in SYSTEM_PROMPT
+    assert "exempt or reverse-charged has rate 0" in SYSTEM_PROMPT
+    assert "A withholding or a non-taxable expense is\n  never one of them" in SYSTEM_PROMPT
+
+
+def test_every_few_shot_example_has_a_breakdown_and_one_has_two_rates():
+    rates = [ExtractedInvoice.model_validate(e).tax_lines for _, _, e in FEW_SHOT_EXAMPLES]
+
+    assert all(rates)
+    assert [len(lines or []) for lines in rates].count(2) == 1
+
+
 def test_the_prompt_forbids_guessing_a_currency_and_fixes_the_credit_note_sign():
     assert "Never fall back to a default" in SYSTEM_PROMPT
     assert "every amount is negative, the" in SYSTEM_PROMPT
@@ -611,6 +624,43 @@ async def test_a_pdf_answer_that_does_not_add_up_is_still_refused():
         await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
 
 
+async def test_a_retry_on_a_scan_cannot_change_the_total_to_make_it_add_up():
+    # The scan has 82.00 of expenses: it reads the total well and is told it does not add up.
+    read = {**VALID, "total_amount": 203.0}
+    client = FakeClient(reply(read), reply(VALID))
+
+    with pytest.raises(ExtractionInvalidOutput) as failure:
+        await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+    assert failure.value.attempts[-1].detail == "total_amount changed in a retry"
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        {**VALID, "base_amount": 110.0},  # the total was right and another figure was not
+        {**VALID, "currency": None},
+        {**VALID, "total_amount": None},
+        {**VALID, "total_amount": -121.0},  # only the sign: the figure is the printed one
+        "not json",
+    ],
+    ids=["base", "currency", "no-total", "sign", "no-json"],
+)
+async def test_a_retry_on_a_scan_can_fix_everything_else(first):
+    client = FakeClient(reply(first), reply(VALID))
+
+    result = await make_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+    assert [a.outcome for a in result.attempts] == ["invalid_output", "ok"]
+
+
+async def test_tool_mode_keeps_the_total_of_a_scan_too():
+    client = FakeClient(tool_reply({**VALID, "total_amount": 203.0}), tool_reply(VALID))
+
+    with pytest.raises(ExtractionInvalidOutput):
+        await tool_extractor(client).extract_pdf(b"%PDF-1.4 fake")
+
+
 async def test_a_pdf_category_is_matched_against_the_users_own():
     client = FakeClient(reply({**VALID, "category_name": "made up"}))
 
@@ -710,8 +760,10 @@ async def test_tool_mode_examples_are_calls_answered_in_order():
     await tool_extractor(client).extract("Invoice INV-1. Total 121,00")
 
     messages = client.calls[0]["messages"]
-    assert [m["role"] for m in messages] == ["user", "assistant"] * 3 + ["user"]
-    for index in (1, 3, 5):
+    assert [m["role"] for m in messages] == ["user", "assistant"] * len(FEW_SHOT_EXAMPLES) + [
+        "user"
+    ]
+    for index in range(1, 2 * len(FEW_SHOT_EXAMPLES), 2):
         (use,) = messages[index]["content"]
         assert use["type"] == "tool_use"
         # The next user message starts by answering that very call.

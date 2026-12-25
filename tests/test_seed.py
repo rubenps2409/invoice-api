@@ -38,6 +38,15 @@ async def test_every_invoice_respects_the_totals_rule(seeded):
         )
 
 
+async def test_every_invoice_has_the_breakdown_of_its_tax(seeded):
+    db, user = seeded
+
+    for invoice in await invoices_of(db, user):
+        (line,) = invoice.tax_lines
+        assert (line.base_amount, line.tax_amount) == (invoice.base_amount, invoice.tax_amount)
+        assert abs(line.base_amount * line.rate / 100 - line.tax_amount) <= Decimal("0.01")
+
+
 async def test_the_data_has_withholdings_foreign_currencies_and_credit_notes(seeded):
     db, user = seeded
     invoices = await invoices_of(db, user)
