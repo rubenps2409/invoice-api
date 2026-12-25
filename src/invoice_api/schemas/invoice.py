@@ -132,3 +132,16 @@ class DuplicateCandidates(BaseModel):
 
     first: InvoiceRead
     second: InvoiceRead
+
+
+class TrashedInvoice(BaseModel):
+    """What a deleted invoice looked like, and until when it can be restored."""
+
+    id: int
+    number: str
+    supplier_id: int
+    total_amount: Money
+    currency: str
+    issue_date: date
+    deleted_at: datetime
+    expires_at: datetime

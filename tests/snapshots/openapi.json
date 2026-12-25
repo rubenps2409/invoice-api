@@ -1008,6 +1008,58 @@
         "title": "Token",
         "type": "object"
       },
+      "TrashedInvoice": {
+        "description": "What a deleted invoice looked like, and until when it can be restored.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "title": "Deleted At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "issue_date": {
+            "format": "date",
+            "title": "Issue Date",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "supplier_id": {
+            "title": "Supplier Id",
+            "type": "integer"
+          },
+          "total_amount": {
+            "title": "Total Amount",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "supplier_id",
+          "total_amount",
+          "currency",
+          "issue_date",
+          "deleted_at",
+          "expires_at"
+        ],
+        "title": "TrashedInvoice",
+        "type": "object"
+      },
       "UsageRead": {
         "description": "What the user has spent today (a UTC day). The costs are estimates made\nfrom the configured prices, not what the provider will invoice.",
         "properties": {
@@ -2809,8 +2861,128 @@
         ]
       }
     },
+    "/api/v1/invoices/trash": {
+      "get": {
+        "description": "Deleted invoices that can still be restored, most recently deleted first.",
+        "operationId": "list_trash_api_v1_invoices_trash_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrashedInvoice"
+                  },
+                  "title": "Response List Trash Api V1 Invoices Trash Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "List Trash",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/trash/{trash_id}": {
+      "delete": {
+        "description": "Forget a deleted invoice for good.",
+        "operationId": "delete_from_trash_api_v1_invoices_trash__trash_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Trash Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Delete From Trash",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/trash/{trash_id}/restore": {
+      "post": {
+        "operationId": "restore_invoice_api_v1_invoices_trash__trash_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Trash Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Another invoice now has this number for the supplier"
+          },
+          "422": {
+            "description": "The supplier was deleted meanwhile"
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "summary": "Restore Invoice",
+        "tags": [
+          "invoices"
+        ]
+      }
+    },
     "/api/v1/invoices/{invoice_id}": {
       "delete": {
+        "description": "Moves the invoice to the trash, where it can be restored for a while.",
         "operationId": "delete_invoice_api_v1_invoices__invoice_id__delete",
         "parameters": [
           {

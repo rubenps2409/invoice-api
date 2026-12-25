@@ -2,17 +2,25 @@ import base64
 import csv
 import io
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import and_, false, func, not_, or_, select, tuple_
 
+from invoice_api.config import settings
 from invoice_api.constants import DEFAULT_PAGE_SIZE, INVOICE_DUPLICATE_DETAIL
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, Skip
-from invoice_api.models import Category, Invoice, InvoiceCorrection, InvoiceStatus, Supplier
+from invoice_api.models import (
+    Category,
+    Invoice,
+    InvoiceCorrection,
+    InvoiceStatus,
+    InvoiceTrash,
+    Supplier,
+)
 from invoice_api.models.invoice import STATUS_TRANSITIONS
 from invoice_api.schemas.common import DbId, Money
 from invoice_api.schemas.invoice import (
@@ -20,6 +28,7 @@ from invoice_api.schemas.invoice import (
     InvoiceCreate,
     InvoiceRead,
     InvoiceUpdate,
+    TrashedInvoice,
     check_amounts,
     check_due_date,
 )
@@ -30,6 +39,8 @@ from invoice_api.schemas.summary import (
     MonthTotal,
 )
 from invoice_api.services.duplicates import find_pairs
+from invoice_api.services.trash import SupplierGone, move_to_trash, purge_expired
+from invoice_api.services.trash import restore as restore_from_trash
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -280,6 +291,76 @@ async def list_invoices(
     return rows
 
 
+def _trashed(item: InvoiceTrash) -> TrashedInvoice:
+    data = item.payload
+    return TrashedInvoice(
+        id=item.id,
+        number=data["number"],
+        supplier_id=data["supplier_id"],
+        total_amount=Decimal(data["total_amount"]),
+        currency=data["currency"],
+        issue_date=date.fromisoformat(data["issue_date"]),
+        deleted_at=item.deleted_at,
+        expires_at=item.deleted_at + timedelta(days=settings.TRASH_RETENTION_DAYS),
+    )
+
+
+async def _get_owned_trash(db: DbSession, trash_id: int, user_id: int) -> InvoiceTrash:
+    item = await db.scalar(
+        select(InvoiceTrash).where(
+            InvoiceTrash.id == trash_id, InvoiceTrash.user_id == user_id
+        )
+    )
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Deleted invoice not found")
+    return item
+
+
+@router.get("/trash", response_model=list[TrashedInvoice])
+async def list_trash(db: DbSession, user_id: CurrentUserId):
+    """Deleted invoices that can still be restored, most recently deleted first."""
+    await purge_expired(db, user_id)
+    await db.commit()
+    items = await db.scalars(
+        select(InvoiceTrash)
+        .where(InvoiceTrash.user_id == user_id)
+        .order_by(InvoiceTrash.deleted_at.desc(), InvoiceTrash.id.desc())
+    )
+    return [_trashed(item) for item in items.all()]
+
+
+@router.post(
+    "/trash/{trash_id}/restore",
+    response_model=InvoiceRead,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        409: {"description": "Another invoice now has this number for the supplier"},
+        422: {"description": "The supplier was deleted meanwhile"},
+    },
+)
+async def restore_invoice(trash_id: IdPath, db: DbSession, user_id: CurrentUserId):
+    item = await _get_owned_trash(db, trash_id, user_id)
+    try:
+        invoice = await restore_from_trash(db, user_id, item)
+    except SupplierGone as exc:
+        raise HTTPException(
+            _UNPROCESSABLE, "The supplier of this invoice no longer exists"
+        ) from exc
+    await commit_or_conflict(
+        db, unique_detail=INVOICE_DUPLICATE_DETAIL, fk_detail=_REFERENCE_REMOVED
+    )
+    return invoice
+
+
+@router.delete("/trash/{trash_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_from_trash(trash_id: IdPath, db: DbSession, user_id: CurrentUserId):
+    """Forget a deleted invoice for good."""
+    item = await _get_owned_trash(db, trash_id, user_id)
+    await db.delete(item)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/duplicates", response_model=list[DuplicateCandidates])
 async def list_possible_duplicates(db: DbSession, user_id: CurrentUserId):
     """Pairs of invoices with the same supplier, currency and total, issued within 7 days of
@@ -516,7 +597,8 @@ async def confirm_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUse
 
 @router.delete("/{invoice_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_invoice(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
+    """Moves the invoice to the trash, where it can be restored for a while."""
     invoice = await _get_owned_invoice(db, invoice_id, user_id)
-    await db.delete(invoice)
+    await move_to_trash(db, invoice)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

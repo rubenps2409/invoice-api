@@ -1,6 +1,7 @@
 from invoice_api.models.base import Base
 from invoice_api.models.category import Category
 from invoice_api.models.invoice import Invoice, InvoiceCorrection, InvoiceStatus
+from invoice_api.models.invoice_trash import InvoiceTrash
 from invoice_api.models.llm_call import LlmCall
 from invoice_api.models.one_time_token import OneTimeToken, TokenPurpose
 from invoice_api.models.rate_limit_event import RateLimitEvent
@@ -13,6 +14,7 @@ __all__ = [
     "Invoice",
     "InvoiceCorrection",
     "InvoiceStatus",
+    "InvoiceTrash",
     "Supplier",
     "User",
     "LlmCall",

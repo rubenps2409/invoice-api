@@ -149,6 +149,8 @@ class Settings(BaseSettings):
 
     # The model-call log is kept this long: the budgets only need today.
     LLM_CALLS_RETENTION_DAYS: int = Field(90, ge=1)
+    # A deleted invoice can be restored for this long, then it is gone for good.
+    TRASH_RETENTION_DAYS: int = Field(30, ge=1)
 
     LOGIN_MAX_FAILURES_PER_IP_AND_EMAIL: int = 5
     LOGIN_MAX_FAILURES_PER_IP: int = 20
