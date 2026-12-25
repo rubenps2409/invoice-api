@@ -465,3 +465,18 @@ async def test_the_database_refuses_a_malformed_currency(db, user):
 
     with pytest.raises(IntegrityError, match="currency_is_iso_shaped"):
         await db.flush()
+
+
+async def test_a_name_taken_also_with_the_tax_id_appended_gets_a_number(db, user):
+    """Anybody can name a supplier like that by hand; the next invoice must still be stored."""
+    await add_supplier(db, user, "Acme S.L.", tax_id="B12345678")
+    await add_supplier(db, user, "Acme S.L. (A98765432)", tax_id="C11111111")
+
+    invoice = await create_invoice_from_extraction(
+        db, user.id, extracted(supplier_tax_id="A98765432")
+    )
+
+    supplier = await db.get(Supplier, invoice.supplier_id)
+    assert supplier is not None and supplier.tax_id == "A98765432"
+    assert supplier.name.startswith("Acme S.L.")
+    assert await count(db, Supplier) == 3

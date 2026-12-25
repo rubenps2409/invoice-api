@@ -3,20 +3,24 @@
 Safe means the address cannot be used to reach the server's own network: the host must
 resolve only to public addresses, the connection goes to the address that was checked (not
 to a second lookup), redirects are not followed and the answer's body is never read.
-Bounded means three attempts a delivery, a timeout each and a switch-off after enough
-failed deliveries in a row. Deliveries run after the response, in the same process.
+Bounded means three attempts a delivery, a deadline each, a share of the deliveries per user
+and a switch-off after enough failed ones in a row. They run after the response, in the same
+process.
 """
 
 import asyncio
 import base64
+import functools
 import hashlib
 import hmac
 import ipaddress
 import json
 import logging
 import secrets
+import socket
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,6 +36,7 @@ from invoice_api.config import settings
 from invoice_api.database import SessionLocal
 from invoice_api.models import Invoice, Webhook
 from invoice_api.schemas.invoice import InvoiceRead
+from invoice_api.services.concurrency import Slots, TooManyInFlight
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +48,14 @@ PING = "ping"
 SIGNATURE_HEADER = "X-Webhook-Signature"
 # Seconds to wait before the second and the third attempt of a delivery.
 _RETRY_DELAYS = (1.0, 5.0)
+
+# Attempts in flight at once in this process, and deliveries per user: one that only has slow
+# addresses must not take everybody's turn. What does not fit in a user's line is dropped.
+_IN_FLIGHT = asyncio.Semaphore(20)
+_per_user = Slots(running=4, waiting=100)
+# Names are looked up in threads of their own. A lookup cannot be cancelled, and the threads
+# that asyncio would use also hash passwords and find the address of the model.
+_lookups = ThreadPoolExecutor(8, thread_name_prefix="webhook-dns")
 
 
 class UnsafeUrl(ValueError):
@@ -130,9 +143,10 @@ class Sender(Protocol):
 
 class HttpSender:
     async def resolve(self, host: str, port: int) -> list[str]:
+        look_up = functools.partial(socket.getaddrinfo, host, port, type=socket.SOCK_STREAM)
         try:
-            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=1)
-        except OSError:
+            infos = await asyncio.get_running_loop().run_in_executor(_lookups, look_up)
+        except (OSError, UnicodeError):  # UnicodeError: a label too long for DNS
             return []
         return sorted({str(info[4][0]) for info in infos})
 
@@ -171,7 +185,11 @@ async def validate_url(sender: Sender, url: str) -> None:
         ipaddress.ip_address(host)
         addresses = [host]
     except ValueError:
-        addresses = await sender.resolve(host, port)
+        try:
+            async with asyncio.timeout(settings.WEBHOOK_TIMEOUT_SECONDS):
+                addresses = await sender.resolve(host, port)
+        except TimeoutError as exc:
+            raise UnsafeUrl("The host does not resolve") from exc
     if settings.WEBHOOK_ALLOW_HTTP:
         return  # local trials need loopback addresses
     check_public(addresses)
@@ -186,6 +204,16 @@ async def targets_for(db: AsyncSession, user_id: int, event: str) -> list[Target
         )
     )
     return [Target(w.id, w.url, w.salt, w.user_id) for w in rows.all()]
+
+
+async def disable_all(db: AsyncSession, user_id: int) -> None:
+    """Stop telling anybody about this account's invoices. The owner can switch back on the
+    addresses they recognise. The caller commits."""
+    await db.execute(
+        update(Webhook)
+        .where(Webhook.user_id == user_id, Webhook.disabled_at.is_(None))
+        .values(disabled_at=datetime.now(UTC))
+    )
 
 
 def build_body(event: str, data: dict) -> bytes:
@@ -218,23 +246,28 @@ async def _attempt(sender: Sender, target: Target, event: str, body: bytes) -> i
     return await sender.post(target.url, addresses[0], headers, body)
 
 
-# Deliveries in flight at once, in this process: a slow address cannot pile them up.
-_IN_FLIGHT = asyncio.Semaphore(20)
+async def ping(sender: Sender, target: Target) -> int | None:
+    """One attempt, now. `TooManyInFlight` when this user has a full line."""
+    async with _per_user.slot(target.user_id):
+        return await _deliver(sender, target, PING, build_body(PING, {}), retry_delays=())
 
 
-async def deliver(sender: Sender, target: Target, event: str, body: bytes) -> int | None:
-    """Up to three attempts. Returns the last status (None if none reached the address)."""
-    async with _IN_FLIGHT:
-        return await _deliver(sender, target, event, body)
-
-
-async def _deliver(sender: Sender, target: Target, event: str, body: bytes) -> int | None:
+async def _deliver(
+    sender: Sender,
+    target: Target,
+    event: str,
+    body: bytes,
+    *,
+    retry_delays: tuple[float, ...],
+) -> int | None:
+    """Returns the last status (None if no attempt reached the address)."""
     status_code: int | None = None
-    for attempt, delay in enumerate((0.0, *_RETRY_DELAYS)):
+    for attempt, delay in enumerate((0.0, *retry_delays)):
         if delay:
             await asyncio.sleep(delay)
         try:
-            status_code = await _attempt(sender, target, event, body)
+            async with _IN_FLIGHT, asyncio.timeout(settings.WEBHOOK_TIMEOUT_SECONDS):
+                status_code = await _attempt(sender, target, event, body)
         except (UnsafeUrl, httpx.HTTPError, OSError) as exc:
             status_code = None
             logger.info(
@@ -248,6 +281,15 @@ async def _deliver(sender: Sender, target: Target, event: str, body: bytes) -> i
 
 def _session() -> AbstractAsyncContextManager[AsyncSession]:
     return SessionLocal()
+
+
+async def _still_wanted(webhook_id: int) -> bool:
+    """It may have been deleted or switched off while the delivery waited in line."""
+    async with _session() as db:
+        found = await db.scalar(
+            select(Webhook.id).where(Webhook.id == webhook_id, Webhook.disabled_at.is_(None))
+        )
+    return found is not None
 
 
 async def record_result(webhook_id: int, status_code: int | None) -> None:
@@ -278,8 +320,15 @@ async def deliver_all(sender: Sender, targets: list[Target], event: str, data: d
     body = build_body(event, data)
     for target in targets:
         try:
-            status_code = await deliver(sender, target, event, body)
+            async with _per_user.slot(target.user_id):
+                if not await _still_wanted(target.id):
+                    continue
+                status_code = await _deliver(
+                    sender, target, event, body, retry_delays=_RETRY_DELAYS
+                )
             await record_result(target.id, status_code)
+        except TooManyInFlight:
+            logger.warning("webhook %s: a delivery was dropped, too many waiting", target.id)
         except Exception:
             logger.exception("webhook %s delivery crashed", target.id)
 

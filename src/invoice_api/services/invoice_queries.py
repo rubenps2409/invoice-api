@@ -5,6 +5,7 @@ Every function takes the user's id and only ever sees that user's rows.
 
 import base64
 import json
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -14,6 +15,7 @@ from enum import StrEnum
 from sqlalchemy import Row, Select, and_, false, func, not_, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from invoice_api.db_helpers import read_in_parts
 from invoice_api.models import Category, Invoice, InvoiceStatus, Supplier
 from invoice_api.schemas.summary import (
     CategoryTotal,
@@ -197,7 +199,7 @@ async def export_rows(
         .order_by(*_ordering(sort, order))
         .limit(EXPORT_MAX_ROWS)
     )
-    return (await db.execute(stmt)).all()
+    return await read_in_parts(db, stmt)
 
 
 async def tag_counts(db: AsyncSession, user_id: int, limit: int) -> Sequence[Row]:
@@ -242,6 +244,15 @@ async def summarize(db: AsyncSession, user_id: int, filters: InvoiceFilter) -> I
             .order_by(month)
         )
     ).all()
+    # Grouped once: looking for each currency's rows in the whole lists is quadratic.
+    categories_of: defaultdict[str, list[CategoryTotal]] = defaultdict(list)
+    for currency, category_id, count, total in by_category:
+        categories_of[currency].append(
+            CategoryTotal(category_id=category_id, count=count, total_amount=total)
+        )
+    months_of: defaultdict[str, list[MonthTotal]] = defaultdict(list)
+    for currency, name, count, total in by_month:
+        months_of[currency].append(MonthTotal(month=name, count=count, total_amount=total))
     return InvoiceSummary(
         currencies=[
             CurrencySummary(
@@ -251,16 +262,8 @@ async def summarize(db: AsyncSession, user_id: int, filters: InvoiceFilter) -> I
                 tax_amount=tax,
                 withholding_amount=withholding,
                 total_amount=total,
-                by_category=[
-                    CategoryTotal(category_id=cat, count=n, total_amount=amount)
-                    for cur, cat, n, amount in by_category
-                    if cur == currency
-                ],
-                by_month=[
-                    MonthTotal(month=m, count=n, total_amount=amount)
-                    for cur, m, n, amount in by_month
-                    if cur == currency
-                ],
+                by_category=categories_of[currency],
+                by_month=months_of[currency],
             )
             for currency, count, base, tax, withholding, total in totals
         ]

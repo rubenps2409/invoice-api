@@ -49,9 +49,16 @@ The project uses a `src` layout:
     `hash_password_async` / `verify_password_async` (a thread), never on the
     event loop. Alembic stays synchronous.
 -   `src/invoice_api/services/concurrency.py`: cap on model calls in flight per
-    process (`LLM_MAX_CONCURRENT_CALLS`); past it extraction answers 503.
--   Other services worth knowing: `pdf_text.py` (PDF parsing with caps; scans go to
-    the model), `review.py` (reasons an extraction needs a person), `idempotency.py`
+    process (`LLM_MAX_CONCURRENT_CALLS`); past it extraction answers 503. `Slots` is the
+    share per user of slow work (PDFs, webhooks, downloads, the same extraction twice).
+-   No slow step (model, PDF, upload, webhook, DNS, password hash) may hold a database
+    connection: `rollback()` or `commit()` before it (`tests/test_connections.py`).
+    `DbSession` has `scope="function"`, so it closes before the answer and the background
+    tasks; keep it. Whatever changes how an account is reached (password, keys, webhooks,
+    two-factor) calls `lock_account` before writing.
+-   Other services worth knowing: `pdf_text.py` (runs `pdf_parser.py` in a process of its
+    own per PDF, with memory and time limits and an empty environment, so that script must
+    not import the application; scans go to the model), `review.py` (reasons an extraction needs a person), `idempotency.py`
     (hash of text/file → the stored invoice), `one_time_tokens.py` + `email.py`
     (verification and reset links), `passwords.py` (breached-password check, fails
     open), `request_limiter.py` (in-memory per-user flood limit), `rate_limit.py`

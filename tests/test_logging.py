@@ -4,6 +4,7 @@ import json
 import logging
 import sys
 
+import httpx
 import pytest
 from httpx import ASGITransport, AsyncClient
 from starlette.applications import Starlette
@@ -186,3 +187,20 @@ async def test_an_unsafe_request_id_is_replaced(http, value):
 
     assert response.headers["x-request-id"] != value
     assert len(response.headers["x-request-id"]) == 32
+
+
+async def test_the_addresses_the_server_calls_are_not_logged(restore_logging, caplog):
+    """httpx logs each one at INFO, and a webhook's often carries a secret."""
+    configure_logging(Environment.DEVELOPMENT, "INFO")
+    transport = httpx.MockTransport(lambda request: httpx.Response(200))
+    async with httpx.AsyncClient(transport=transport) as http_client:
+        await http_client.post("https://hooks.example.com/services/secret-token")
+
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    assert "secret-token" not in caplog.text
+
+
+async def test_a_database_error_does_not_show_the_row():
+    from invoice_api.database import engine
+
+    assert engine.sync_engine.hide_parameters is True

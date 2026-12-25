@@ -1,5 +1,7 @@
+import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -13,6 +15,7 @@ from invoice_api.dependencies import (
     ExtractionUserId,
     NotifierDep,
     enforce_extraction_hit,
+    too_many_extractions,
 )
 from invoice_api.errors import (
     DUPLICATE_INVOICE,
@@ -36,6 +39,7 @@ from invoice_api.services.concurrency import (
     get_in_flight_limit,
 )
 from invoice_api.services.extraction import (
+    MAX_PROMPT_CATEGORIES,
     ExtractionError,
     ExtractionInvalidOutput,
     ExtractionResult,
@@ -69,7 +73,8 @@ _USER_BUDGET_REACHED = Problem(
 _TEMPORARILY_UNAVAILABLE = Problem(
     ErrorCode.EXTRACTION_UNAVAILABLE, "Invoice extraction is temporarily unavailable"
 )
-# Too many model calls in flight: free slots appear within seconds.
+_UPLOAD_TOO_SLOW = Problem(ErrorCode.UPLOAD_TIMEOUT, "The file took too long to arrive")
+# Too many model calls or files in flight: free slots appear within seconds.
 _BUSY_RETRY_AFTER_SECONDS = 5
 
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
@@ -128,6 +133,28 @@ async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
         ) from exc
 
 
+def _busy() -> ApiError:
+    return retry_later(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        _TEMPORARILY_UNAVAILABLE,
+        _BUSY_RETRY_AFTER_SECONDS,
+    )
+
+
+@asynccontextmanager
+async def _one_at_a_time(
+    db: AsyncSession, user_id: int, source_hash: str
+) -> AsyncGenerator[None]:
+    """The same input from the same user waits for the one before, which may be calling the
+    model: whoever waits must not hold a database connection."""
+    await db.rollback()
+    try:
+        async with single_flight.guard(user_id, source_hash):
+            yield
+    except TooManyInFlight as exc:
+        raise too_many_extractions(_BUSY_RETRY_AFTER_SECONDS) from exc
+
+
 async def _extract_and_store(
     db: AsyncSession,
     user_id: int,
@@ -140,7 +167,10 @@ async def _extract_and_store(
     """The part that text and files share: the user's categories, the model call inside
     a slot, the usage record, and the stored invoice."""
     names = await db.scalars(
-        select(Category.name).where(Category.user_id == user_id).order_by(Category.name)
+        select(Category.name)
+        .where(Category.user_id == user_id)
+        .order_by(Category.name)
+        .limit(MAX_PROMPT_CATEGORIES)
     )
     categories = names.all()
 
@@ -153,11 +183,7 @@ async def _extract_and_store(
             result = await call(categories)
     except TooManyInFlight as exc:
         logger.warning("extraction refused: too many model calls in flight")
-        raise retry_later(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            _TEMPORARILY_UNAVAILABLE,
-            _BUSY_RETRY_AFTER_SECONDS,
-        ) from exc
+        raise _busy() from exc
     except ExtractionError as exc:
         # The tokens were spent even though the extraction failed.
         await record_attempts(db, user_id, exc.attempts, model=extractor.model)
@@ -213,7 +239,7 @@ async def _extract_text(
     notify: Notifier,
 ):
     source_hash = text_hash(text)
-    async with single_flight.guard(user_id, source_hash):
+    async with _one_at_a_time(db, user_id, source_hash):
         if (previous := await _replay(db, user_id, source_hash, response)) is not None:
             return previous
         await _enforce_budget(db, user_id)
@@ -296,9 +322,15 @@ async def _read_upload(request: Request) -> bytes:
     """The uploaded file's bytes. The multipart body is parsed here, after the user was
     authenticated, so an anonymous request never makes the server parse or spool one."""
     try:
-        form = await request.form(
-            max_files=1, max_fields=1, max_part_size=settings.MAX_UPLOAD_BYTES
-        )
+        async with asyncio.timeout(settings.UPLOAD_TIMEOUT_SECONDS):
+            form = await request.form(
+                max_files=1, max_fields=1, max_part_size=settings.MAX_UPLOAD_BYTES
+            )
+    except TimeoutError as exc:
+        # The rest of the file is never read, so the connection cannot be used again.
+        raise ApiError(
+            status.HTTP_408_REQUEST_TIMEOUT, _UPLOAD_TOO_SLOW, headers={"Connection": "close"}
+        ) from exc
     except Exception as exc:
         raise ApiError(
             _UNPROCESSABLE,
@@ -328,6 +360,7 @@ async def _read_upload(request: Request) -> bytes:
     status_code=status.HTTP_201_CREATED,
     responses={
         **_EXTRACT_RESPONSES,
+        408: {"description": "The file took too long to arrive"},
         413: {"description": "The file is larger than the upload limit"},
         415: {"description": "The file is not a PDF"},
     },
@@ -361,9 +394,12 @@ async def extract_invoice_from_file(
     and goes through every check of the text endpoint; a scan is sent whole to the model.
     Sending the same file again returns its invoice (200, `Idempotent-Replay`).
     """
+    # Finding the user opened a transaction, and the file arrives as slowly as its sender
+    # wants: do not hold a database connection meanwhile.
+    await db.rollback()
     data = await _read_upload(request)
     source_hash = file_hash(data)
-    async with single_flight.guard(user_id, source_hash):
+    async with _one_at_a_time(db, user_id, source_hash):
         if (previous := await _replay(db, user_id, source_hash, response)) is not None:
             return previous
         await _enforce_budget(db, user_id)
@@ -371,7 +407,10 @@ async def extract_invoice_from_file(
         await db.rollback()
 
         try:
-            content = await read_pdf_async(data)
+            content = await read_pdf_async(user_id, data)
+        except TooManyInFlight as exc:
+            logger.warning("extraction refused: too many files being read")
+            raise _busy() from exc
         except NotAPdf as exc:
             raise ApiError(
                 status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, Problem(ErrorCode.NOT_A_PDF, str(exc))

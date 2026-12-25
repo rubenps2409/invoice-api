@@ -1,7 +1,11 @@
+import asyncio
+import json
+
 from fastapi import APIRouter, Response, status
 from sqlalchemy import delete, select, update
 
-from invoice_api.dependencies import DbSession, SessionUser
+from invoice_api.db_helpers import read_in_parts
+from invoice_api.dependencies import DbSession, OneExport, SessionUser, lock_account
 from invoice_api.models import (
     AuditEvent,
     Category,
@@ -26,42 +30,23 @@ async def read_current_user(user: SessionUser):
 @router.get("/me/audit", response_model=list[AuditEventRead])
 async def read_audit_trail(user: SessionUser, db: DbSession):
     """What happened to the account that is worth a look: password changes, two-factor,
-    keys, webhooks, sign-ins from a new place. Newest first, the last 200 at most."""
+    keys, webhooks, sign-ins from a new place. Newest first, the last 200 of each kind."""
     events = await db.scalars(
         select(AuditEvent).where(AuditEvent.user_id == user.id).order_by(AuditEvent.id.desc())
     )
     return events.all()
 
 
-@router.get("/me/export")
-async def export_my_data(user: SessionUser, db: DbSession):
-    """Everything the service holds about the user, as one JSON document (the right of
-    access and of portability). Passwords and tokens are not part of it."""
-    categories = (
-        await db.scalars(
-            select(Category).where(Category.user_id == user.id).order_by(Category.id)
-        )
-    ).all()
-    suppliers = (
-        await db.scalars(
-            select(Supplier).where(Supplier.user_id == user.id).order_by(Supplier.id)
-        )
-    ).all()
-    invoices = (
-        await db.scalars(
-            select(Invoice).where(Invoice.user_id == user.id).order_by(Invoice.id)
-        )
-    ).all()
-    calls = (
-        await db.scalars(
-            select(LlmCall).where(LlmCall.user_id == user.id).order_by(LlmCall.id)
-        )
-    ).all()
-    return {
+def _account_document(user: User, found: dict[str, list]) -> bytes:
+    document = {
         "user": UserRead.model_validate(user).model_dump(mode="json"),
-        "categories": [{"id": c.id, "name": c.name} for c in categories],
-        "suppliers": [{"id": s.id, "name": s.name, "tax_id": s.tax_id} for s in suppliers],
-        "invoices": [InvoiceRead.model_validate(i).model_dump(mode="json") for i in invoices],
+        "categories": [{"id": c.id, "name": c.name} for c in found["categories"]],
+        "suppliers": [
+            {"id": s.id, "name": s.name, "tax_id": s.tax_id} for s in found["suppliers"]
+        ],
+        "invoices": [
+            InvoiceRead.model_validate(i).model_dump(mode="json") for i in found["invoices"]
+        ],
         "extraction_calls": [
             {
                 "created_at": c.created_at.isoformat(),
@@ -71,9 +56,30 @@ async def export_my_data(user: SessionUser, db: DbSession):
                 "output_tokens": c.output_tokens,
                 "cost_usd": str(c.cost_usd),
             }
-            for c in calls
+            for c in found["calls"]
         ],
     }
+    return json.dumps(document, ensure_ascii=False).encode()
+
+
+@router.get("/me/export", dependencies=[OneExport])
+async def export_my_data(user: SessionUser, db: DbSession):
+    """Everything the service holds about the user, as one JSON document (the right of
+    access and of portability). Passwords and tokens are not part of it."""
+    tables = {
+        "categories": Category,
+        "suppliers": Supplier,
+        "invoices": Invoice,
+        "calls": LlmCall,
+    }
+    found: dict[str, list] = {}
+    for name, model in tables.items():
+        rows = await read_in_parts(
+            db, select(model).where(model.user_id == user.id).order_by(model.id)
+        )
+        found[name] = [row for (row,) in rows]
+    content = await asyncio.to_thread(_account_document, user, found)
+    return Response(content, media_type="application/json")
 
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
@@ -83,8 +89,9 @@ async def delete_account(data: PasswordConfirmation, user: SessionUser, db: DbSe
     The model calls stay, without a user: what they cost still counts towards the daily
     budget of the whole service, so deleting an account cannot be used to reset it.
     """
-    user_id = user.id
+    user_id, token_version = user.id, user.token_version
     await check_current_password(db, user, data.password)
+    await lock_account(db, user_id, token_version)
     # Invoices first: they point at suppliers and categories.
     await db.execute(delete(Invoice).where(Invoice.user_id == user_id))
     await db.execute(delete(Supplier).where(Supplier.user_id == user_id))

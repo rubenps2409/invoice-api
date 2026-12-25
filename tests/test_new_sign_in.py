@@ -1,12 +1,15 @@
 """A sign-in from a network the account had not been used from warns its owner."""
 
+import hashlib
+import hmac
+
 import pytest
 from sqlalchemy import select
 
 from invoice_api.config import settings
 from invoice_api.main import app
 from invoice_api.models import LoginDevice
-from invoice_api.services.devices import fingerprint
+from invoice_api.services.devices import client_place, fingerprint
 from invoice_api.services.email import get_mailer
 from tests.conftest import PASSWORD, create_user, make_client
 
@@ -115,3 +118,16 @@ async def test_only_the_latest_places_are_remembered(client, db, account, mailer
 
     assert len((await db.scalars(select(LoginDevice))).all()) == 20
     assert len(mailer.sent) == 24
+
+
+def test_each_ipv4_address_is_a_place_also_when_written_as_ipv6():
+    """A server that listens on both writes 203.0.113.1 as ::ffff:203.0.113.1."""
+    assert client_place("::ffff:203.0.113.1") == client_place("203.0.113.1") == "203.0.113.1"
+    assert fingerprint(1, "::ffff:203.0.113.1") != fingerprint(1, "::ffff:198.51.100.7")
+
+
+def test_the_places_stored_before_are_still_known():
+    material = b"device:1:203.0.113.1/32"
+    stored = hmac.new(settings.SECRET_KEY.encode(), material, hashlib.sha256).hexdigest()
+
+    assert fingerprint(1, "203.0.113.1") == stored

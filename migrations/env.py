@@ -9,8 +9,11 @@ from invoice_api.models import Base
 config = context.config
 # Migrations may need rights the running app should not have (CREATE, ALTER, DROP): with
 # MIGRATION_DATABASE_URL they connect as the owner while the app uses a DML-only role.
+# The % is doubled because the configuration would read it as a substitution, and say so in an
+# error that shows the whole address, password included.
 config.set_main_option(
-    "sqlalchemy.url", settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+    "sqlalchemy.url",
+    (settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL).replace("%", "%%"),
 )
 
 if config.config_file_name is not None:

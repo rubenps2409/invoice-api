@@ -144,10 +144,15 @@ function dataSection(ctx) {
   }
 
   async function onLogoutAll() {
+    show(error, "");
     try {
       await request("POST", "/auth/logout");
-    } catch {
-      /* the token may be gone already: the result is the same */
+    } catch (failure) {
+      // With a 401 the session was over already. Anything else means that nothing was closed.
+      if (failure?.status !== 401) {
+        show(error, explain(failure));
+        return;
+      }
     }
     ctx.signOut(text.account.loggedOutEverywhere);
   }

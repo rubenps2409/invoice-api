@@ -4,6 +4,23 @@ Dates are when the work landed on its branch. Nothing below is released under a 
 
 ## Unreleased
 
+### Security (2026-12-25)
+- **API change**: `POST /auth/2fa/enable` needs the `password`, and `POST /auth/2fa/recovery-codes`
+  a two-factor `code`. Wrong codes count towards the same limit as wrong passwords.
+- **Accounts**: a password reset or change switches the webhooks off and cancels pending reset
+  links; neither can be undone by a request that was already running. The email is refused as a
+  password there too, and invalid reset links are limited per IP.
+- **Shared resources**: no slow step holds a database connection; bounded shares per user for
+  PDFs, webhook deliveries, downloads and repeated extractions; deadlines for uploads (`408`,
+  `upload_timeout`) and for each webhook attempt; an IPv6 client is its /64.
+- **PDFs** are read in a separate process with a memory ceiling, a deadline and no secrets.
+- Prompt-tag, code-fence, summary and duplicate searches take time in proportion to the input.
+- Formula protection in the CSV also after a `;`; database errors, webhook addresses and invoice
+  figures stay out of the logs; rate-limit keys and recovery codes are stored as keyed hashes.
+- New settings: `UPLOAD_TIMEOUT_SECONDS`, `PDF_PARSE_MEMORY_MB`, `PDF_MAX_CONCURRENT_PARSES`,
+  `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`.
+- The page drops the answers of a session that has ended.
+
 ### Added
 - **PDF upload** (`POST /api/invoices/extract-file`): text PDFs are read as text and checked as
   usual; scans go to the model as a document (up to 3 pages). Hostile PDFs are refused.

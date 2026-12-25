@@ -2,6 +2,7 @@
 
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -99,3 +100,15 @@ def test_verify_cleans_up_when_the_restore_itself_fails(monkeypatch, tmp_path):
 def test_the_script_never_reads_the_env_file():
     source = SCRIPT.read_text(encoding="utf-8")
     assert ".env" not in source.replace("docker-compose.yaml", "").split('"""')[2]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such permissions")
+def test_only_the_owner_can_read_the_dump(monkeypatch, tmp_path):
+    install(monkeypatch, FakeContainer({}, {}))
+    target = tmp_path / "x.dump"
+    target.write_bytes(b"older")
+    target.chmod(0o644)
+
+    backup_db.dump(target)
+
+    assert target.stat().st_mode & 0o777 == 0o600

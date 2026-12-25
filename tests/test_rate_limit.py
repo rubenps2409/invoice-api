@@ -1,5 +1,6 @@
 """Event counting per key and window."""
 
+import hashlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -146,3 +147,8 @@ async def test_events_older_than_a_day_are_deleted_when_reserving(db):
 
     ages = sorted(NOW - e.created_at for e in await events(db))
     assert ages == [timedelta(0), timedelta(hours=23)]
+
+
+def test_the_keys_need_the_secret_of_the_server():
+    """There are few enough IPv4 addresses to try them all on a plain hash."""
+    assert hash_key("1.2.3.4") != hashlib.sha256(b"1.2.3.4").hexdigest()

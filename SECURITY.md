@@ -21,14 +21,25 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   Have I Been Pwned range API with k-anonymity (only a 5-character hash prefix leaves the
   server; fails open). JWTs carry `iss`, `aud`, `iat`, `exp` and a per-user `ver` that is bumped
   by logout, password change and reset, so every older token stops working at once.
-- **Abuse limits**: login and registration per client IP (hashed keys in PostgreSQL), failed
-  logins per IP+email and per IP (never per email alone), a per-user request flood limit, a
-  per-user extraction rate, and daily USD budgets per user and for the whole service.
+- **Getting an account back**: a password reset ends the sessions, revokes the API keys, cancels
+  the other reset links and switches the webhooks off (the owner enables again the ones they
+  recognise); it also turns two-factor off if the address had never been verified. A password
+  change does the same except for the keys. Changes to how an account is reached lock its row
+  and check the session again, so a request already running cannot undo a reset. Turning
+  two-factor on, off or renewing its recovery codes asks for the password and a code.
+- **Abuse limits**: login, registration and invalid reset links per client IP (keyed hashes in
+  PostgreSQL; an IPv6 client is its /64), failed logins per IP+email and per IP (never per email
+  alone), a per-user request flood limit (API keys counted apart from sessions), a per-user
+  extraction rate, and daily USD budgets per user and for the whole service.
+- **Fair shares**: no slow step (the model, a PDF, an upload, a webhook, a password hash) holds a
+  database connection, and each user has a bounded share of the PDF readers, the webhook
+  deliveries and the downloads, with a deadline for each.
 - **Authorization**: every query filters by the owner; there is a cross-user test per resource.
 - **Untrusted input**: invoice text is delimited and treated as data (and the delimiter tags are
   stripped from it); the model's answer must pass schema and arithmetic checks and the total
-  must be printed in the source. PDFs are parsed with pypdf under a deadline and are refused
-  when encrypted, too long, or carrying `/OpenAction`, `/AA`, `/JavaScript` or embedded files.
+  must be printed in the source. PDFs are parsed with pypdf in a process of their own, with a
+  memory ceiling, a deadline and an empty environment, and are refused when encrypted, too long,
+  or carrying `/OpenAction`, `/AA`, `/JavaScript` or embedded files.
 - **HTTP edge**: request body size limits (a bigger one only for the upload route), security
   headers on every API response, a strict Content-Security-Policy on the page (`default-src
   'none'`, no inline code), HSTS in production, log lines that never carry query strings,
@@ -59,14 +70,17 @@ See `docs/THREAT_MODEL.md` for the reasoning. In short:
   `MIGRATION_DATABASE_URL` so the running app cannot change the schema.
 - Personal API keys and sessions are independent: logging out or changing the password ends
   sessions but not keys (a password *reset* revokes them). Revoke a key from the account page.
+- The memory ceiling of the PDF reader exists on Linux only (the image, the CI). On Windows, a
+  development machine, only the deadline applies.
 - Two-factor guesses are limited per IP and per IP+email like passwords, not per account: an
   attacker who knows the password and rotates IPs gets about 3 chances in a million per guess.
   The two-factor secret is derived from `SECRET_KEY`: changing it resets two-factor enrolments,
-  webhook secrets and the new-sign-in memory (rotate `JWT_SECRET_KEY` instead).
+  recovery codes, webhook secrets and the new-sign-in memory (rotate `JWT_SECRET_KEY` instead).
 - Restoring an invoice from the trash brings back the invoice itself, not its change history nor the
   record of which fields the owner corrected: those rows are deleted with it.
 - Webhook deliveries run in the API process after the response, bounded (20 in flight, 3 attempts,
-  5 s each) but not durable: a restart can drop a delivery. A durable queue would fix it.
+  5 s each, 4 at once per user) but not durable: a restart can drop a delivery, and so can a line
+  of more than 100 waiting for the same user. A durable queue would fix it.
 - The JWT `kid` header is the first 8 hex digits of the SHA-256 of the signing key.
 - Prompt-injection defense is layered (delimiters, validation, arithmetic) but a model can
   still be wrong with a passing schema. Uncertain extractions are flagged for review rather

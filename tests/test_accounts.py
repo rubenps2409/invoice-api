@@ -1,5 +1,6 @@
 """Sessions, password change and reset, email verification, export and deletion."""
 
+import asyncio
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -7,10 +8,12 @@ import jwt
 import pytest
 from sqlalchemy import func, select, update
 
+from invoice_api import dependencies
 from invoice_api.config import settings
 from invoice_api.constants import TOKEN_AUDIENCE, TOKEN_ISSUER
 from invoice_api.main import app
 from invoice_api.models import (
+    ApiKey,
     Invoice,
     LlmCall,
     OneTimeToken,
@@ -18,7 +21,9 @@ from invoice_api.models import (
     Supplier,
     TokenPurpose,
     User,
+    Webhook,
 )
+from invoice_api.routers import api_keys, auth, users
 from invoice_api.services import passwords
 from invoice_api.services.email import get_mailer
 from tests.conftest import PASSWORD, add_llm_call, create_user, login_headers, user_id_of
@@ -711,3 +716,184 @@ async def test_a_successful_login_does_not_count_against_the_limit(client, db):
     assert (
         await db.scalar(select(func.count()).select_from(RateLimitEvent)) == 1
     )  # the register
+
+
+# --- getting an account back ---------------------------------------------------------------
+# Somebody else has the password or a session. What the owner does must put them out.
+
+
+async def add_webhook(db, user_id):
+    db.add(Webhook(user_id=user_id, url="https://evil.example", events=[], salt="0" * 32))
+    await db.commit()
+
+
+async def active_webhooks(db):
+    return await db.scalar(
+        select(func.count()).select_from(Webhook).where(Webhook.disabled_at.is_(None))
+    )
+
+
+async def test_a_reset_switches_the_webhooks_off(client, mailer, db):
+    user = await create_user(client, EMAIL)
+    await add_webhook(db, user["id"])
+    await forgot(client, EMAIL)
+
+    await reset(client, mailer.last_secret())
+
+    assert await active_webhooks(db) == 0
+
+
+async def test_changing_the_password_switches_the_webhooks_off(client, headers_b, db):
+    user = await create_user(client, EMAIL)
+    await add_webhook(db, user["id"])
+    await add_webhook(db, await user_id_of(client, headers_b))
+
+    await change(client, await login_headers(client, EMAIL))
+
+    assert await active_webhooks(db) == 1  # the one of the other user
+
+
+async def test_a_change_of_password_that_was_running_cannot_undo_a_reset(
+    client, mailer, db, monkeypatch
+):
+    """The intruder knows the old password and keeps asking for a change. The owner's reset
+    arrives while one of those requests is hashing."""
+    await create_user(client, EMAIL)
+    intruder = await login_headers(client, EMAIL)
+    await forgot(client, EMAIL)
+    real_hash = auth.hash_password_async
+
+    async def reset_meanwhile(password):
+        if password == "the-intruders-choice-1":
+            monkeypatch.setattr(auth, "hash_password_async", real_hash)
+            assert (await reset(client, mailer.last_secret())).status_code == 204
+        return await real_hash(password)
+
+    monkeypatch.setattr(auth, "hash_password_async", reset_meanwhile)
+
+    response = await change(client, intruder, new="the-intruders-choice-1")
+
+    assert response.status_code == 401
+    assert (await login(client, password=NEW_PASSWORD)).status_code == 200
+    assert (await login(client, password="the-intruders-choice-1")).status_code == 401
+
+
+async def test_nothing_is_added_for_a_session_that_has_just_ended(client, db, monkeypatch):
+    """A key or a webhook asked for before the reset, and written after it."""
+    user = await create_user(client, EMAIL)
+    headers = await login_headers(client, EMAIL)
+    real_lock = dependencies.lock_account
+
+    async def ended_meanwhile(db, user_id, token_version):
+        await db.execute(update(User).values(token_version=User.token_version + 1))
+        await real_lock(db, user_id, token_version)
+
+    monkeypatch.setattr(api_keys, "lock_account", ended_meanwhile)
+
+    response = await client.post("/api/api-keys", json={"name": "k"}, headers=headers)
+
+    assert response.status_code == 401
+    assert await db.scalar(select(func.count()).select_from(ApiKey)) == 0
+    assert user["id"]
+
+
+async def test_a_change_of_password_cancels_the_reset_links(client, mailer):
+    await create_user(client, EMAIL)
+    await forgot(client, EMAIL)
+
+    await change(client, await login_headers(client, EMAIL))
+
+    assert (
+        await reset(client, mailer.last_secret(), "from-the-old-link-1")
+    ).status_code == 422
+
+
+async def turn_two_factor_on(db):
+    await db.execute(update(User).values(totp_enabled_at=func.now(), totp_salt="0" * 32))
+    await db.commit()
+
+
+async def test_whoever_owns_the_mailbox_gets_an_address_that_a_stranger_registered(
+    client, mailer, db
+):
+    """The stranger never verified it, and turned two-factor on to keep it."""
+    await create_user(client, EMAIL)
+    await turn_two_factor_on(db)
+    await forgot(client, EMAIL)
+
+    await reset(client, mailer.last_secret())
+
+    assert (await login(client, password=NEW_PASSWORD)).status_code == 200
+
+
+async def test_a_reset_keeps_the_second_factor_of_a_verified_account(client, mailer, db):
+    """The mailbox alone must not be enough to take it off."""
+    await create_user(client, EMAIL)
+    await turn_two_factor_on(db)
+    await db.execute(update(User).values(email_verified_at=func.now()))
+    await db.commit()
+    await forgot(client, EMAIL)
+
+    await reset(client, mailer.last_secret())
+
+    refused = await login(client, password=NEW_PASSWORD)
+    assert refused.status_code == 401
+    assert refused.json()["code"] == "second_factor_required"
+
+
+async def test_a_made_up_reset_link_costs_no_hash_and_is_limited(client, monkeypatch):
+    async def must_not_run(password):
+        raise AssertionError("hashed for a link that does not exist")
+
+    monkeypatch.setattr(auth, "hash_password_async", must_not_run)
+    monkeypatch.setattr(settings, "LOGIN_MAX_FAILURES_PER_IP", 2)
+
+    statuses = [(await reset(client, "x" * 43)).status_code for _ in range(3)]
+
+    assert statuses == [422, 422, 429]
+
+
+async def test_good_resets_are_not_counted(client, mailer, monkeypatch):
+    monkeypatch.setattr(settings, "LOGIN_MAX_FAILURES_PER_IP", 1)
+    await create_user(client, EMAIL)
+
+    for number in range(2):
+        await forgot(client, EMAIL)
+        done = await reset(client, mailer.last_secret(), f"another-password-{number}")
+        assert done.status_code == 204
+
+
+async def test_the_email_is_refused_as_a_new_password_too(client, mailer):
+    await create_user(client, EMAIL)
+    await forgot(client, EMAIL)
+
+    changed = await change(client, await login_headers(client, EMAIL), new=EMAIL.upper())
+    done = await reset(client, mailer.last_secret(), EMAIL)
+
+    assert changed.status_code == done.status_code == 422
+    assert "email address" in changed.json()["detail"]
+
+
+async def test_only_one_export_at_a_time_each(client, headers_a, headers_b, monkeypatch):
+    gate, entered = asyncio.Event(), asyncio.Event()
+    real = users.read_in_parts
+
+    async def slow(db, stmt):
+        entered.set()
+        await gate.wait()
+        return await real(db, stmt)
+
+    monkeypatch.setattr(users, "read_in_parts", slow)
+    first = asyncio.create_task(client.get("/api/users/me/export", headers=headers_a))
+    await entered.wait()
+
+    async with asyncio.timeout(5):  # without the limit it would wait for the gate too
+        refused = await client.get("/api/users/me/export", headers=headers_a)
+    csv_refused = await client.get("/api/invoices/export.csv", headers=headers_a)
+    somebody_else = await client.get("/api/invoices/export.csv", headers=headers_b)
+    gate.set()
+
+    assert refused.status_code == csv_refused.status_code == 429
+    assert somebody_else.status_code == 200
+    assert (await first).status_code == 200
+    assert (await client.get("/api/users/me/export", headers=headers_a)).status_code == 200

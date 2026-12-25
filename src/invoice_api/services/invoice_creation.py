@@ -1,5 +1,6 @@
 """Turn an extracted invoice into stored rows for one user."""
 
+import itertools
 from collections.abc import Sequence
 
 from psycopg.errors import UniqueViolation
@@ -54,14 +55,18 @@ async def _find_supplier(
 
 async def _free_name(db: AsyncSession, user_id: int, name: str, tax_id: str | None) -> str:
     """Supplier names are unique per user. A different company (other tax id) with
-    exactly the same name gets its tax id appended so both can exist."""
-    taken = await db.scalar(
-        select(Supplier.id).where(Supplier.user_id == user_id, Supplier.name == name)
-    )
-    if taken is None or tax_id is None:
-        return name
-    suffix = f" ({tax_id})"
-    return name[: SUPPLIER_NAME_MAX_LENGTH - len(suffix)] + suffix
+    exactly the same name gets its tax id appended so both can exist, and a number too if
+    somebody is already called that."""
+    candidate = name
+    for number in itertools.count(1):
+        taken = await db.scalar(
+            select(Supplier.id).where(Supplier.user_id == user_id, Supplier.name == candidate)
+        )
+        if taken is None or tax_id is None:
+            break
+        suffix = f" ({tax_id})" if number == 1 else f" ({tax_id}) {number}"
+        candidate = name[: SUPPLIER_NAME_MAX_LENGTH - len(suffix)] + suffix
+    return candidate
 
 
 async def _create_supplier(

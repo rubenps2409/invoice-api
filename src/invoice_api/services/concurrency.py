@@ -1,4 +1,4 @@
-"""A cap on how many model calls are in flight at once in this process.
+"""Caps on how much slow work is in flight at once in this process.
 
 Waiting for the model is cheap now that the app is async, but not free: every call
 holds an open HTTP request to the provider, and a slow provider could pile up
@@ -7,7 +7,7 @@ the client learns to come back later and the server's memory stays bounded.
 """
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Hashable
 from contextlib import asynccontextmanager
 from functools import lru_cache
 
@@ -30,6 +30,35 @@ class InFlightLimit:
             raise TooManyInFlight
         async with self._slots:
             yield
+
+
+class Slots:
+    """For each key, `running` at once and at most `waiting` more in line."""
+
+    def __init__(self, running: int, waiting: int = 0):
+        self._running = running
+        self._most = running + waiting
+        # A key is forgotten when its last user leaves.
+        self._keys: dict[Hashable, tuple[asyncio.Semaphore, int]] = {}
+
+    @asynccontextmanager
+    async def slot(self, key: Hashable = None) -> AsyncGenerator[None]:
+        slots, users = self._keys.get(key) or (asyncio.Semaphore(self._running), 0)
+        if users >= self._most:
+            raise TooManyInFlight
+        self._keys[key] = (slots, users + 1)
+        try:
+            async with slots:
+                yield
+        finally:
+            slots, users = self._keys[key]
+            if users == 1:
+                del self._keys[key]
+            else:
+                self._keys[key] = (slots, users - 1)
+
+    def __len__(self) -> int:
+        return len(self._keys)
 
 
 @lru_cache

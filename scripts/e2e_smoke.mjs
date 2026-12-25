@@ -238,7 +238,7 @@ try {
   await press("Set it up", "#main");
   await waitFor(`!!document.getElementById('tf-code')`);
   const secret = await ev(`document.getElementById('tf-code').closest('form').querySelector('.secret').textContent`);
-  await fill({ "tf-code": totp(secret) });
+  await fill({ "tf-new-password": PASSWORD, "tf-code": totp(secret) });
   await press("Turn it on", "#main");
   check("the second factor gives recovery codes", await waitFor(`document.querySelectorAll('.recovery li').length > 5`));
   const recovery = await ev(`document.querySelector('.recovery li').textContent`);
@@ -251,6 +251,29 @@ try {
   await fill({ otp: recovery });
   await ev(`document.querySelector('form').requestSubmit()`);
   check("a recovery code signs in", await waitFor(`!!document.querySelector('.tabs')`));
+
+  // --- signing out with a list still on its way, and somebody else signing in
+  await ev(`location.hash = 'summary'`);
+  await waitFor(`!document.querySelector('.loading')`);
+  await ev(`window.fetch = ((real) => {
+    let late = false;
+    return (url, options) => {
+      if (late || !String(url).includes('/invoices?')) return real(url, options);
+      late = true;
+      return real(url, options).then((answer) => new Promise((done) => setTimeout(() => { window.lateAnswer = answer.status; done(answer); }, 2500)));
+    };
+  })(window.fetch)`);
+  await ev(`location.hash = 'invoices'`);
+  await sleep(300);
+  await press("Sign out");
+  await waitFor(`!!document.querySelector('#email')`);
+  await ev(`document.querySelectorAll('.seg')[1].click()`);
+  await fill({ email: `other-${email}`, password: PASSWORD });
+  await ev(`document.querySelector('form').requestSubmit()`);
+  check("somebody else signs in", await waitFor(`!!document.querySelector('.tabs')`));
+  check("the late list arrives", await waitFor(`window.lateAnswer === 200`));
+  await sleep(300);
+  check("and is not shown to them", await ev(`!!document.querySelector('.tabs') && document.querySelectorAll('#main tbody tr').length === 0`) === true);
 
   check("no errors in the console", problems.length === 0, JSON.stringify(problems));
 } catch (error) {

@@ -1,4 +1,5 @@
 import { h, clear, focusHeading } from "./dom.js";
+import { closeDialogs } from "./dialog.js";
 import { request, session, setSlowHandler, setUnauthorizedHandler } from "./api.js";
 import { text, setLanguage, currentLanguage, LANGUAGES } from "./strings.js";
 import { usd } from "./format.js";
@@ -55,7 +56,7 @@ setSlowHandler((isSlow) => {
 window.addEventListener("offline", drawNotice);
 window.addEventListener("online", drawNotice);
 
-setUnauthorizedHandler(() => showAuth(text.auth.expired));
+setUnauthorizedHandler(() => signOut(text.auth.expired));
 
 function switcher() {
   return languageSwitch(currentLanguage(), changeLanguage, LANGUAGES);
@@ -161,6 +162,7 @@ function showAuth(message) {
   user = null;
   usageEls = null;
   stopRenewing();
+  closeDialogs(); // they show somebody's data
   redraw = () => showAuth(message);
   clear(root).append(
     authView({

@@ -1,5 +1,6 @@
 import base64
 import json
+import time
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, cast
@@ -13,6 +14,7 @@ from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services import extraction
 from invoice_api.services.extraction import (
     FEW_SHOT_EXAMPLES,
+    MAX_PROMPT_CATEGORIES,
     SYSTEM_PROMPT,
     AttemptOutcome,
     ExtractionInvalidOutput,
@@ -20,6 +22,10 @@ from invoice_api.services.extraction import (
     ExtractionTimeout,
     ExtractionUnavailable,
     InvoiceExtractor,
+    _categories_block,
+    _InvalidOutput,
+    _parse_json_object,
+    _strip_prompt_tags,
 )
 
 # The model may only return a total that is printed in the invoice.
@@ -199,7 +205,9 @@ async def test_a_total_that_is_not_printed_is_retried_with_feedback():
         AttemptOutcome.INVALID_OUTPUT,
         AttemptOutcome.OK,
     ]
-    assert "726.00 is not printed" in result.attempts[0].detail
+    # The figure goes to the model and to the user, but not to the log or the ledger.
+    assert result.attempts[0].detail == "total_amount is not printed in the invoice"
+    assert "726.00 is not printed" in client.calls[1]["messages"][-1]["content"]
     feedback = client.calls[1]["messages"][-1]["content"]
     assert "copy the printed total, never compute it" in feedback
 
@@ -876,3 +884,52 @@ def test_the_prompt_says_a_quote_or_a_delivery_note_is_not_an_invoice():
 
     for word in ("quote", "proforma", "purchase order", "delivery note"):
         assert word in SYSTEM_PROMPT
+
+
+# --- hostile text cannot stop the server ---------------------------------------------------
+
+
+def _seconds(work) -> float:
+    started = time.perf_counter()
+    work()
+    return time.perf_counter() - started
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<" + " " * 20_000,
+        "< " * 10_000,
+        "</inv" * 2_000 + "oice>" * 2_000,
+        "</" + " " * 20_000,
+    ],
+    ids=["spaces", "openings", "nested", "slash"],
+)
+def test_removing_the_prompt_tags_takes_time_in_proportion_to_the_text(text):
+    assert _seconds(lambda: _strip_prompt_tags(text)) < 0.2  # it was seconds
+
+
+@pytest.mark.parametrize("gap", [" ", "\n"])
+def test_an_unclosed_code_fence_is_read_quickly(gap):
+    def read():
+        with pytest.raises(_InvalidOutput):
+            _parse_json_object("```json" + gap * 5_000 + "x")
+
+    assert _seconds(read) < 0.2
+
+
+@pytest.mark.parametrize("raw", ["[" * 100_000, '{"a": ' + "9" * 5_000 + "}"])
+def test_absurd_json_is_an_invalid_answer_not_a_crash(raw):
+    with pytest.raises(_InvalidOutput):
+        _parse_json_object(raw)
+
+
+def test_the_categories_of_the_prompt_are_bounded():
+    many = _categories_block([f"category {i:04d}" for i in range(5_000)])
+    long = _categories_block(["x" * 100] * 100)
+
+    assert many.count("category ") == MAX_PROMPT_CATEGORIES
+    assert len(long) < 5_000
+    assert _categories_block(["Software", "Travel"]) == (
+        '<categories>\n["Software", "Travel"]\n</categories>\n'
+    )

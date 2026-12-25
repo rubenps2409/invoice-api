@@ -23,6 +23,7 @@ class TwoFactorSetup(BaseModel):
 class TwoFactorEnable(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    password: CurrentPassword
     code: SecondFactorCode
 
 
@@ -37,6 +38,7 @@ class RecoveryCodesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     password: CurrentPassword
+    code: SecondFactorCode
 
 
 class RecoveryCodes(BaseModel):

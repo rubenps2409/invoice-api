@@ -167,3 +167,16 @@ async def test_an_attempt_by_the_fallback_model_is_priced_with_its_own_prices(
     assert [c.model for c in calls] == ["main", "stronger"]
     assert calls[0].cost_usd == settings.LLM_INPUT_PRICE_PER_MTOK
     assert calls[1].cost_usd == Decimal("1.50")
+
+
+async def test_the_cost_counts_although_the_account_was_deleted_meanwhile(db, user):
+    """Or registering, extracting and deleting in a loop would spend without a limit."""
+    gone = user.id
+    await db.delete(user)
+    await db.commit()
+
+    (call,) = await record_attempts(
+        db, gone, [Attempt(AttemptOutcome.OK, input_tokens=1000)], model="m"
+    )
+
+    assert call.user_id is None and call.cost_usd > 0

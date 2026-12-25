@@ -1,11 +1,32 @@
+import asyncio
 import re
+import subprocess
+import sys
+import threading
 import time
+import zlib
 
 import pytest
 
 from invoice_api.config import settings
-from invoice_api.services.pdf_text import NotAPdf, PdfRejected, read_pdf, read_pdf_async
+from invoice_api.services import pdf_text
+from invoice_api.services.concurrency import TooManyInFlight
+from invoice_api.services.pdf_parser import Limits, parse
+from invoice_api.services.pdf_text import (
+    NotAPdf,
+    PdfContent,
+    PdfRejected,
+    read_pdf,
+    read_pdf_async,
+)
 from tests.pdf_factory import INVOICE_LINES, make_pdf
+
+LIMITS = Limits(
+    pages=settings.MAX_PDF_PAGES,
+    chars=settings.MAX_INVOICE_TEXT_CHARS,
+    memory_bytes=0,
+    cpu_seconds=0,
+)
 
 
 def test_the_text_of_a_pdf_is_read():
@@ -33,7 +54,7 @@ def test_the_pages_are_joined():
 
 
 async def test_the_async_version_reads_the_same():
-    content = await read_pdf_async(make_pdf([INVOICE_LINES]))
+    content = await read_pdf_async(1, make_pdf([INVOICE_LINES]))
 
     assert content.text is not None
 
@@ -131,8 +152,6 @@ def test_nul_bytes_in_the_text_are_dropped():
 
 
 def test_a_decompression_bomb_is_refused_quickly():
-    import zlib
-
     bomb = zlib.compress(b"BT /F1 11 Tf (x) Tj ET " + b" " * (400 * 1024 * 1024), 9)
     assert len(bomb) < 1024 * 1024  # fits in an upload
     pdf = make_pdf([INVOICE_LINES])
@@ -163,7 +182,7 @@ def test_every_eval_invoice_keeps_its_printed_amounts_through_a_pdf():
         if case.expected is None:
             continue
         pdf = make_pdf([case.text.split("\n")])
-        extracted = read_pdf(pdf).text
+        extracted = parse(pdf, LIMITS).text
 
         assert extracted is not None, case.id
         missing = printed_amounts(case.text) - printed_amounts(extracted)
@@ -240,3 +259,110 @@ def test_a_page_tree_that_points_to_itself_ends():
     with pytest.raises(PdfRejected):
         read_pdf(data)
     assert time.monotonic() - started < 5
+
+
+# --- the process that reads it --------------------------------------------------------------
+
+
+def _with_content(content: bytes, to_unicode: str = "0041") -> bytes:
+    """A one-page file with this content stream, whose font turns the code 41 into the
+    given UTF-16 text."""
+    cmap = (
+        "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def "
+        "1 begincodespacerange <00> <FF> endcodespacerange "
+        f"1 beginbfchar <41> <{to_unicode}> endbfchar endcmap end end"
+    ).encode()
+
+    def stream(raw: bytes) -> bytes:
+        packed = zlib.compress(raw, 9)
+        head = b"<< /Length %d /Filter /FlateDecode >>" % len(packed)
+        return head + b"\nstream\n" + packed + b"\nendstream"
+
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        stream(content),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+        stream(cmap),
+    ]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
+    size, start = len(objects) + 1, len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n%s" % (size, table)
+    return out + b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % (size, start)
+
+
+def test_a_page_that_never_ends_is_cut_at_the_deadline(monkeypatch):
+    monkeypatch.setattr(settings, "PDF_PARSE_TIMEOUT_SECONDS", 1.0)
+    endless = _with_content(b"BT /F1 12 Tf " + b"(ab) Tj 1 0 0 1 0 0 Tm " * 600_000 + b"ET")
+    assert len(endless) < 100_000
+    started = time.monotonic()
+
+    with pytest.raises(PdfRejected, match="too long"):
+        read_pdf(endless)
+
+    assert time.monotonic() - started < 4  # the parser was killed, not waited for
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no memory ceiling to set")
+def test_a_small_file_that_expands_to_gigabytes_is_refused():
+    bomb = _with_content(b"BT /F1 12 Tf <" + b"41" * 4_000_000 + b"> Tj ET", "0041" * 250)
+    assert len(bomb) < 20_000
+
+    with pytest.raises(PdfRejected, match="too much memory"):
+        read_pdf(bomb)
+
+
+def test_the_parser_gets_no_secret_and_its_complaints_are_not_logged(monkeypatch):
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(kwargs, command=command)
+        return subprocess.CompletedProcess(command, 0, stdout=b'{"pages": 1, "text": null}')
+
+    monkeypatch.setattr(pdf_text.subprocess, "run", fake_run)
+
+    assert read_pdf(b"%PDF-1.4") == PdfContent(pages=1, text=None)
+    assert set(seen["env"]) <= {"SYSTEMROOT"}
+    assert seen["stderr"] == subprocess.DEVNULL
+    assert settings.SECRET_KEY not in str(seen["command"])
+
+
+def test_a_parser_that_dies_without_an_answer_is_a_refusal(monkeypatch):
+    def killed(command, **kwargs):
+        return subprocess.CompletedProcess(command, -9, stdout=b"")
+
+    monkeypatch.setattr(pdf_text.subprocess, "run", killed)
+
+    with pytest.raises(PdfRejected, match="damaged"):
+        read_pdf(b"%PDF-1.4")
+
+
+async def test_one_user_cannot_take_every_turn(monkeypatch):
+    """One file of each user is read at a time, two more wait, and the rest are refused."""
+    gate = threading.Event()
+    reading = []
+
+    def slow(data):
+        reading.append(data)
+        gate.wait(5)
+        return PdfContent(pages=1, text=None)
+
+    monkeypatch.setattr(pdf_text, "read_pdf", slow)
+    mine = [asyncio.create_task(read_pdf_async(1, b"mine")) for _ in range(3)]
+    await asyncio.sleep(0.05)
+
+    with pytest.raises(TooManyInFlight):
+        await read_pdf_async(1, b"one too many")
+    other = asyncio.create_task(read_pdf_async(2, b"other"))
+    await asyncio.sleep(0.05)
+    assert sorted(reading) == [b"mine", b"other"]
+
+    gate.set()
+    await asyncio.gather(*mine, other)

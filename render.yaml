@@ -36,6 +36,9 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # One PDF at a time: each is read in a process of up to 256 MB, and the plan has 512.
+      - key: PDF_MAX_CONCURRENT_PARSES
+        value: "1"
       # A public demo: a lower ceiling than the default 5 USD a day for the whole service.
       - key: GLOBAL_DAILY_BUDGET_USD
         value: "2.00"

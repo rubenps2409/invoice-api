@@ -6,6 +6,7 @@ never holds an IP or an email in clear.
 """
 
 import hashlib
+import hmac
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -14,6 +15,7 @@ from enum import StrEnum
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from invoice_api.config import settings
 from invoice_api.constants import RATE_LIMIT_MAX_WINDOW_MINUTES
 from invoice_api.models import RateLimitEvent
 
@@ -23,6 +25,8 @@ class RateLimitAction(StrEnum):
     REGISTER = "register"
     # A wrong current password when changing it or deleting the account, per user.
     PASSWORD_FAILED = "password_failed"
+    # A password reset with a link that does not exist, per IP.
+    RESET_FAILED = "reset_failed"
     # A password-reset or verification email asked for, per IP or per account.
     EMAIL_REQUESTED = "email_requested"
     # The owner was told that failed sign-ins locked somebody out, per account.
@@ -36,10 +40,12 @@ class RateLimitExceeded(Exception):
 
 
 def hash_key(*parts: str) -> str:
-    """A fixed-length key for the given parts, e.g. an IP and an email."""
+    """A fixed-length key for the given parts, e.g. an IP and an email. Made with the
+    server's secret: there are few enough IPv4 addresses to try them all on a plain hash."""
     # A separator that cannot appear in an IP or an email, so ("a", "bc") and
     # ("ab", "c") do not collide.
-    return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
+    material = "\x1f".join(("rate-limit", *parts)).encode()
+    return hmac.new(settings.SECRET_KEY.encode(), material, hashlib.sha256).hexdigest()
 
 
 @dataclass(frozen=True)

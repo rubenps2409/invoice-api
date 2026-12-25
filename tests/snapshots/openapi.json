@@ -612,6 +612,7 @@
           "extraction_timeout",
           "extraction_provider_error",
           "upload_invalid",
+          "upload_timeout",
           "not_a_pdf",
           "pdf_rejected",
           "duplicate_invoice",
@@ -1383,6 +1384,12 @@
       "RecoveryCodesRequest": {
         "additionalProperties": false,
         "properties": {
+          "code": {
+            "maxLength": 20,
+            "minLength": 6,
+            "title": "Code",
+            "type": "string"
+          },
           "password": {
             "maxLength": 128,
             "minLength": 1,
@@ -1391,7 +1398,8 @@
           }
         },
         "required": [
-          "password"
+          "password",
+          "code"
         ],
         "title": "RecoveryCodesRequest",
         "type": "object"
@@ -1648,9 +1656,16 @@
             "minLength": 6,
             "title": "Code",
             "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
           }
         },
         "required": [
+          "password",
           "code"
         ],
         "title": "TwoFactorEnable",
@@ -2031,6 +2046,7 @@
   "paths": {
     "/api/v1/api-keys": {
       "get": {
+        "description": "Newest first. When there are too many to list, the active ones come before.",
         "operationId": "list_api_keys_api_v1_api_keys_get",
         "responses": {
           "200": {
@@ -2241,7 +2257,7 @@
     },
     "/api/v1/auth/2fa/enable": {
       "post": {
-        "description": "Confirm the app works by sending a code from it. Returns the recovery codes, once.",
+        "description": "Confirm the app works by sending a code from it. Returns the recovery codes, once.\nNeeds the password, so a stolen session alone cannot lock the owner out.",
         "operationId": "enable_api_v1_auth_2fa_enable_post",
         "requestBody": {
           "content": {
@@ -2268,7 +2284,7 @@
             "description": "Already enabled"
           },
           "422": {
-            "description": "No setup in progress, or the code is wrong"
+            "description": "No setup in progress, or the password or code is wrong"
           },
           "4XX": {
             "content": {
@@ -2294,7 +2310,7 @@
     },
     "/api/v1/auth/2fa/recovery-codes": {
       "post": {
-        "description": "A new set of recovery codes: the old ones stop working.",
+        "description": "A new set of recovery codes: the old ones stop working. Needs a current code (or a\nrecovery code) too, or the password alone would be enough to get a second factor.",
         "operationId": "new_recovery_codes_api_v1_auth_2fa_recovery_codes_post",
         "requestBody": {
           "content": {
@@ -2316,6 +2332,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Wrong password or code"
           },
           "4XX": {
             "content": {
@@ -2381,7 +2400,7 @@
     },
     "/api/v1/auth/change-password": {
       "post": {
-        "description": "Sets a new password and ends every other session. The answer carries a token for\nthis one, so the caller stays signed in.",
+        "description": "Sets a new password, ends every other session and switches the webhooks off: the\nowner enables again the ones they recognise. The answer carries a token for this\nsession, so the caller stays signed in.",
         "operationId": "change_password_api_v1_auth_change_password_post",
         "requestBody": {
           "content": {
@@ -2666,6 +2685,7 @@
     },
     "/api/v1/auth/reset-password": {
       "post": {
+        "description": "Sets a new password with the link of an email, and closes every other way in:\nsessions, API keys and webhooks. If the address had never been verified, two-factor\nsign-in is turned off too, because whoever turned it on had not proven it was theirs.",
         "operationId": "reset_password_api_v1_auth_reset_password_post",
         "requestBody": {
           "content": {
@@ -2683,6 +2703,9 @@
           },
           "422": {
             "description": "The link is invalid or expired"
+          },
+          "429": {
+            "description": "Too many invalid links from this IP"
           },
           "4XX": {
             "content": {
@@ -4229,6 +4252,9 @@
             },
             "description": "Successful Response"
           },
+          "408": {
+            "description": "The file took too long to arrive"
+          },
           "409": {
             "description": "The invoice already exists for that supplier"
           },
@@ -4851,7 +4877,7 @@
     },
     "/api/v1/invoices/{invoice_id}/history": {
       "get": {
-        "description": "What was changed in the invoice by hand, oldest first.",
+        "description": "What was changed in the invoice by hand, oldest first (the last 500 changes).",
         "operationId": "invoice_history_api_v1_invoices__invoice_id__history_get",
         "parameters": [
           {
@@ -5386,7 +5412,7 @@
     },
     "/api/v1/users/me/audit": {
       "get": {
-        "description": "What happened to the account that is worth a look: password changes, two-factor,\nkeys, webhooks, sign-ins from a new place. Newest first, the last 200 at most.",
+        "description": "What happened to the account that is worth a look: password changes, two-factor,\nkeys, webhooks, sign-ins from a new place. Newest first, the last 200 of each kind.",
         "operationId": "read_audit_trail_api_v1_users_me_audit_get",
         "responses": {
           "200": {
@@ -5645,7 +5671,7 @@
     },
     "/api/v1/webhooks/{webhook_id}/test": {
       "post": {
-        "description": "Send a `ping` now and say how the address answered. The webhook's failure count is\nnot touched.",
+        "description": "Send a `ping` now, once, and say how the address answered. The webhook's failure\ncount is not touched.",
         "operationId": "test_webhook_api_v1_webhooks__webhook_id__test_post",
         "parameters": [
           {
@@ -5670,6 +5696,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "429": {
+            "description": "Too many deliveries of this user are waiting"
           },
           "4XX": {
             "content": {

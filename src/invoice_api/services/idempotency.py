@@ -5,7 +5,6 @@ on the invoice it produced. Sending the same text again, a double click or a cli
 retried after a timeout, answers with that invoice without calling the model.
 """
 
-import asyncio
 import hashlib
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -14,6 +13,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.models import Invoice
+from invoice_api.services.concurrency import Slots
+
+# Of the same input, behind the one being served. A person sends two; a loop, hundreds.
+_MAX_WAITING = 5
 
 
 def text_hash(text: str) -> str:
@@ -45,25 +48,16 @@ class SingleFlight:
     """
 
     def __init__(self) -> None:
-        self._locks: dict[tuple[int, str], tuple[asyncio.Lock, int]] = {}
+        self._slots = Slots(running=1, waiting=_MAX_WAITING)
 
     @asynccontextmanager
     async def guard(self, user_id: int, source_hash: str) -> AsyncGenerator[None]:
-        key = (user_id, source_hash)
-        lock, users = self._locks.get(key, (asyncio.Lock(), 0))
-        self._locks[key] = (lock, users + 1)
-        try:
-            async with lock:
-                yield
-        finally:
-            lock, users = self._locks[key]
-            if users == 1:
-                del self._locks[key]
-            else:
-                self._locks[key] = (lock, users - 1)
+        """`TooManyInFlight` when too many of the same are already in line."""
+        async with self._slots.slot((user_id, source_hash)):
+            yield
 
     def __len__(self) -> int:
-        return len(self._locks)
+        return len(self._slots)
 
 
 single_flight = SingleFlight()

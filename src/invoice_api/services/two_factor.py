@@ -1,12 +1,14 @@
 """Second factor of the sign-in: an authenticator app code, or a recovery code."""
 
 import hashlib
+import hmac
 import secrets
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from invoice_api.config import settings
 from invoice_api.models import RecoveryCode, User
 from invoice_api.services import totp
 
@@ -20,6 +22,14 @@ def _normalize(code: str) -> str:
 
 
 def _hash(code: str) -> str:
+    """Made with the server's secret: with only 40 bits in a code, a copy of the database
+    would be enough to find it from a plain hash."""
+    material = f"recovery:{_normalize(code)}".encode()
+    return hmac.new(settings.SECRET_KEY.encode(), material, hashlib.sha256).hexdigest()
+
+
+def _plain_hash(code: str) -> str:
+    """How older codes are stored. They work until the user gets new ones."""
     return hashlib.sha256(_normalize(code).encode()).hexdigest()
 
 
@@ -61,7 +71,7 @@ async def use_recovery_code(db: AsyncSession, user_id: int, code: str) -> bool:
         update(RecoveryCode)
         .where(
             RecoveryCode.user_id == user_id,
-            RecoveryCode.code_hash == _hash(code),
+            RecoveryCode.code_hash.in_((_hash(code), _plain_hash(code))),
             RecoveryCode.used_at.is_(None),
         )
         .values(used_at=datetime.now(UTC))

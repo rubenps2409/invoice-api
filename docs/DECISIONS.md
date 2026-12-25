@@ -141,6 +141,25 @@ The policy of the page allows only its own files, and a library is hundreds of k
 of columns. It is about 150 lines of SVG, reads with the arrow keys, and has the same figures in a
 table below for whoever cannot see it.
 
+**Why is every PDF read in a process of its own?**
+A page of a few hundred bytes can describe gigabytes of text, inside one call of the parser that
+nothing in the same process can interrupt: a deadline checked between pages never gets its turn. The
+operating system can stop a process, so the parser gets one with a memory ceiling, a deadline and an
+empty environment. The price is starting Python each time: about 0.15 s, or 2 to 3 s on the tenth
+of a CPU of the demo. A pool of warm processes would save that and keep the state of one file for
+the next; it is not worth it at this size.
+
+**Why does a session close before the answer is sent?**
+There are 15 database connections for everybody. By default the framework keeps the session of a
+request until its background tasks end, so one user with a few slow webhooks could hold them all.
+The rule is simpler to keep than to remember: no slow step holds a connection, and
+`tests/test_connections.py` checks each one.
+
+**Why does changing the password switch the webhooks off?**
+Whoever changes it may be putting somebody else out, and a webhook is a copy of every invoice sent to
+an address. Switching it on again takes the owner one click; finding out that it was never theirs
+could take months.
+
 **What was deliberately not done?**
 Per-line tax rates (a modelling decision: how to store, show and total several rates, and it
 changes the prompt, which only the paid eval can validate), a released and signed image

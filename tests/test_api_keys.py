@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from invoice_api.config import settings
 from invoice_api.models import ApiKey
 from invoice_api.models.api_key import API_KEY_NAME_MAX_LENGTH
+from invoice_api.services.request_limiter import limiter
 from tests.conftest import PASSWORD
 
 URL = "/api/api-keys"
@@ -210,3 +211,36 @@ async def test_resetting_the_password_revokes_the_keys(client, db, headers_a):
 
     assert reset.status_code == 204
     assert (await client.get("/api/suppliers", headers=bearer(key))).status_code == 401
+
+
+async def test_a_key_cannot_use_up_the_requests_of_the_session(client, headers_a, monkeypatch):
+    """Whoever holds a leaked key could otherwise stop its owner from revoking it."""
+    key = await make_key(client, headers_a)
+    monkeypatch.setattr(settings, "REQUESTS_PER_MINUTE_PER_USER", 3)
+    limiter.reset()
+    with_key = [
+        (await client.get("/api/suppliers", headers=bearer(key))).status_code for _ in range(4)
+    ]
+
+    keys = await client.get(URL, headers=headers_a)
+    revoked = await client.delete(f"{URL}/{keys.json()[0]['id']}", headers=headers_a)
+
+    assert with_key == [200, 200, 200, 429]
+    assert revoked.status_code == 204
+
+
+async def test_the_active_keys_are_listed_when_there_are_too_many(
+    client, headers_a, monkeypatch
+):
+    from invoice_api.routers import api_keys
+
+    monkeypatch.setattr(api_keys, "LIST_MAX_ROWS", 2)
+    await make_key(client, headers_a, name="old and active")
+    for i in range(3):
+        await make_key(client, headers_a, name=f"revoked {i}")
+        newest = (await client.get(URL, headers=headers_a)).json()[0]
+        await client.delete(f"{URL}/{newest['id']}", headers=headers_a)
+
+    listed = (await client.get(URL, headers=headers_a)).json()
+
+    assert [k["name"] for k in listed] == ["revoked 2", "old and active"]

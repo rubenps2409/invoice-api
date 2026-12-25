@@ -48,22 +48,24 @@ function twoFactor() {
           required: true,
           pattern: "[0-9]{6}",
         });
+        const password = h("input", { id: "tf-new-password", type: "password", autocomplete: "current-password", required: true, maxLength: 128 });
         const form = h(
           "form",
           { onsubmit: onConfirm },
           h("p", { class: "hint" }, text.security.setupLead),
           h("p", { class: "mono secret" }, setup.secret),
           field(text.security.code, code),
+          field(text.account.currentPassword, password),
           h("button", { class: "btn primary", type: "submit" }, text.security.confirm),
         );
         async function onConfirm(event) {
           event.preventDefault();
           show(error, "");
           try {
-            const done = await request("POST", "/auth/2fa/enable", { json: { code: code.value.trim() } });
+            const done = await request("POST", "/auth/2fa/enable", { json: { password: password.value, code: code.value.trim() } });
             clear(body).append(h("p", { class: "info" }, text.security.enabled), codesView(done.recovery_codes));
           } catch (failure) {
-            show(error, failure?.status === 422 ? text.security.wrongCode : explain(failure));
+            show(error, failure?.status === 422 ? text.security.wrongPasswordOrCode : explain(failure));
           }
         }
         clear(box).append(form);
@@ -96,7 +98,7 @@ function twoFactor() {
     async function onNewCodes() {
       show(error, "");
       try {
-        const fresh = await request("POST", "/auth/2fa/recovery-codes", { json: { password: password.value } });
+        const fresh = await request("POST", "/auth/2fa/recovery-codes", { json: { password: password.value, code: code.value.trim() } });
         clear(codesBox).append(codesView(fresh.recovery_codes));
       } catch (failure) {
         show(error, failure?.status === 422 ? text.security.wrongPasswordOrCode : explain(failure));

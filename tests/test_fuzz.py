@@ -4,8 +4,9 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from invoice_api.services.extraction import _strip_prompt_tags
-from invoice_api.services.pdf_text import NotAPdf, PdfRejected, read_pdf
+from invoice_api.services.pdf_parser import PdfRejected, parse
 from tests.pdf_factory import INVOICE_LINES, make_pdf
+from tests.test_pdf_text import LIMITS
 
 VALID = make_pdf([INVOICE_LINES])
 SLOW_OK = settings(
@@ -16,9 +17,10 @@ SLOW_OK = settings(
 
 
 def reads_or_refuses(data: bytes) -> None:
+    """In this process: starting another for each of hundreds of small files adds nothing."""
     try:
-        read_pdf(data)
-    except (NotAPdf, PdfRejected):
+        parse(data, LIMITS)
+    except PdfRejected:
         pass
 
 

@@ -134,7 +134,7 @@ the same FastAPI app, so there is no CORS to configure and nothing else to deplo
   `sessionStorage`, so it disappears with the tab. Tests keep these rules.
 - It works with the keyboard alone (`?` lists the shortcuts, which can be switched off), and an
   axe-core audit of every section, in both themes, reported no violations.
-- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 40 checks): sign-up, two-factor sign-in,
+- CI drives it in a real Chrome (`scripts/e2e_smoke.mjs`, 46 checks): sign-up, two-factor sign-in,
   editing, trash, batch, chart, themes, languages, a phone-sized screen and no console errors.
 - The API returns ids, not names, so the page also reads the suppliers and categories lists to
   show names.
@@ -161,7 +161,7 @@ To work on the code instead of running the container: `docker compose up -d db`,
 ```bash
 docker compose up -d db
 docker compose exec db createdb -U invoice invoice_test   # once; use the user from your .env
-uv run pytest -n 8 --dist worksteal   # about 1,700 tests in half a minute: no network, no API cost
+uv run pytest -n 8 --dist worksteal   # about 1,800 tests in half a minute: no network, no API cost
 uv run ruff check . && uv run ruff format --check . && uv run ty check src scripts evals tests
 ```
 

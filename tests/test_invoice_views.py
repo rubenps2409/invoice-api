@@ -2,8 +2,14 @@
 
 import csv
 import io
+import time
+from itertools import product
+from string import ascii_uppercase
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.fixture
@@ -461,3 +467,54 @@ async def test_the_json_export_follows_the_filters_and_needs_a_session(
         "zeta" in r["supplier"].lower() or "zeta" in r["number"].lower() for r in zeta
     )
     assert (await client.get("/api/invoices/export.json")).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("name", "cell"),
+    [
+        ("Acme;=1+1", "Acme;'=1+1"),
+        ('Acme; "=1+1', "Acme;' \"=1+1"),
+        ("Acme;Sons - Ltd", "Acme;Sons - Ltd"),
+        ("Acme; Sons", "Acme; Sons"),
+        ("=1;=2", "'=1;'=2"),
+    ],
+)
+async def test_a_formula_cannot_hide_behind_a_semicolon(
+    client, headers_a, make_supplier, make_invoice, name, cell
+):
+    """Where the comma is the decimal separator, a spreadsheet splits the cells there."""
+    supplier = await make_supplier(headers_a, name)
+    await make_invoice(headers_a, supplier["id"])
+
+    (row,) = parse(await client.get("/api/invoices/export.csv", headers=headers_a))
+
+    assert row["supplier"] == cell
+
+
+async def test_the_summary_of_many_currencies_reads_each_row_once(monkeypatch):
+    """Any three letters are a currency, so one user can have thousands."""
+    from decimal import Decimal
+
+    from invoice_api.services import invoice_queries
+
+    codes = ["".join(code) for code in product(ascii_uppercase, repeat=3)][:5_000]
+    one = Decimal(1)
+    answers = [
+        [(code, 1, one, one, one, one) for code in codes],
+        [(code, None, 1, one) for code in codes],
+        [(code, "2026-01", 1, one) for code in codes],
+    ]
+
+    class Db:
+        async def execute(self, stmt):
+            rows = answers.pop(0)
+            return SimpleNamespace(all=lambda: rows)
+
+    started = time.perf_counter()
+    summary = await invoice_queries.summarize(
+        cast(AsyncSession, Db()), 1, invoice_queries.InvoiceFilter()
+    )
+
+    assert time.perf_counter() - started < 1  # it was more than 2 seconds
+    assert len(summary.currencies) == 5_000
+    assert all(len(c.by_month) == len(c.by_category) == 1 for c in summary.currencies)

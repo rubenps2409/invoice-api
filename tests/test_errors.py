@@ -137,3 +137,26 @@ def test_the_page_only_translates_codes_that_exist(table):
     keys = set(re.findall(r"^    (\w+):", block.group(1), re.M))
 
     assert keys and keys <= set(ErrorCode)
+
+
+@pytest.mark.parametrize("accept", ["application/json", "application/problem+json"])
+async def test_a_body_with_thousands_of_mistakes_gets_a_short_answer(
+    client, headers_a, accept
+):
+    body = {f"wrong{i}": 1 for i in range(5_000)}
+
+    response = await client.post(
+        "/api/suppliers", json=body, headers={**headers_a, "Accept": accept}
+    )
+
+    assert response.status_code == 422
+    errors = response.json()["errors" if "problem" in accept else "detail"]
+    assert len(errors) == 20
+
+
+@pytest.mark.parametrize("prefix", ["/api", "/api/v1"])
+@pytest.mark.parametrize("form", ["register", "forgot-password", "reset-password"])
+async def test_the_forms_without_an_account_take_small_bodies_only(client, prefix, form):
+    response = await client.post(f"{prefix}/auth/{form}", json={"email": "x" * 9_000})
+
+    assert response.status_code == 413

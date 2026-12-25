@@ -13,20 +13,31 @@ from invoice_api.config import settings
 from invoice_api.models import LoginDevice
 
 _REMEMBERED = 20  # per user: the oldest are forgotten
-_IPV4_PREFIX = 32
 _IPV6_PREFIX = 64  # one home or office usually has a whole /64
 
 
-def fingerprint(user_id: int, ip: str) -> str:
-    """Keyed, so a copy of the table does not reveal addresses. Addresses of the same
-    IPv6 /64 count as one place."""
+def client_place(ip: str) -> str:
+    """What counts as one client: an IPv4 address, or a whole IPv6 /64, inside which a
+    single machine can use a new address for every request."""
     try:
         address = ipaddress.ip_address(ip)
-        prefix = _IPV4_PREFIX if address.version == 4 else _IPV6_PREFIX
-        network = str(ipaddress.ip_network((address, prefix), strict=False))
     except ValueError:
-        network = ip
-    material = f"device:{user_id}:{network}".encode()
+        return ip
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is None:
+            return str(ipaddress.ip_network((address, _IPV6_PREFIX), strict=False))
+        address = address.ipv4_mapped
+    return str(address)
+
+
+def fingerprint(user_id: int, ip: str) -> str:
+    """Keyed, so a copy of the table does not reveal addresses."""
+    place = client_place(ip)
+    try:
+        place = str(ipaddress.ip_network(place))  # as stored so far: 203.0.113.1/32
+    except ValueError:
+        pass
+    material = f"device:{user_id}:{place}".encode()
     return hmac.new(settings.SECRET_KEY.encode(), material, hashlib.sha256).hexdigest()
 
 

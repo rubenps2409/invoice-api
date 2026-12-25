@@ -145,6 +145,8 @@ class Settings(BaseSettings):
     MAX_REQUEST_BODY_BYTES: int = Field(256 * 1024, ge=1024)
     # PDF upload. The file is read in memory and dropped: it is never stored.
     MAX_UPLOAD_BYTES: int = Field(5 * 1024 * 1024, ge=1024)
+    # How long the file may take to arrive.
+    UPLOAD_TIMEOUT_SECONDS: float = Field(60.0, gt=0)
     MAX_PDF_PAGES: int = Field(10, ge=1)
     # Texts one batch extraction accepts (each one is a model call and counts for the budget).
     MAX_BATCH_ITEMS: int = Field(5, ge=1)
@@ -156,6 +158,7 @@ class Settings(BaseSettings):
     LOCKOUT_EMAIL: bool = True
     # Webhooks.
     MAX_WEBHOOKS_PER_USER: int = Field(5, ge=1)
+    # For a whole attempt: finding the address, connecting and answering.
     WEBHOOK_TIMEOUT_SECONDS: float = Field(5.0, gt=0)
     # Failed deliveries in a row that switch a webhook off.
     WEBHOOK_MAX_CONSECUTIVE_FAILURES: int = Field(10, ge=1)
@@ -163,7 +166,11 @@ class Settings(BaseSettings):
     WEBHOOK_ALLOW_HTTP: bool = False
     # A scan has no text, so the whole file goes to the model, which charges per page.
     MAX_SCANNED_PDF_PAGES: int = Field(3, ge=1)
+    # Each PDF is read in a process of its own: killed after this long, refused more memory
+    # than this (Linux only), and at most this many at once.
     PDF_PARSE_TIMEOUT_SECONDS: float = Field(10.0, gt=0)
+    PDF_PARSE_MEMORY_MB: int = Field(256, ge=128)
+    PDF_MAX_CONCURRENT_PARSES: int = Field(2, ge=1)
     LLM_INPUT_PRICE_PER_MTOK: Decimal = Decimal("0.10")
     LLM_OUTPUT_PRICE_PER_MTOK: Decimal = Decimal("0.50")
 
@@ -186,8 +193,11 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = Field(5, ge=1)
     DB_MAX_OVERFLOW: int = Field(10, ge=0)
     DB_POOL_TIMEOUT_SECONDS: float = Field(10.0, gt=0)
-    # 0 turns it off (for a pooler that rejects session settings).
+    # 0 turns either off (for a pooler that rejects session settings).
     DB_STATEMENT_TIMEOUT_MS: int = Field(15_000, ge=0)
+    # A transaction that nobody is using gives its connection back: no slow step (the model,
+    # a PDF, a webhook) should have one open, and this is what happens if one does.
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = Field(30_000, ge=0)
 
     # The model-call log is kept this long: the budgets only need today.
     LLM_CALLS_RETENTION_DAYS: int = Field(90, ge=1)

@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Response, status
 from sqlalchemy import select
 
-from invoice_api.constants import DEFAULT_PAGE_SIZE, NEXT_CURSOR_HEADER
+from invoice_api.constants import DEFAULT_PAGE_SIZE, LIST_MAX_ROWS, NEXT_CURSOR_HEADER
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import CurrentUserId, DbSession, IdPath, Limit, NotifierDep, Skip
 from invoice_api.errors import (
@@ -167,14 +167,15 @@ async def update_invoice(
 
 @router.get("/{invoice_id}/history", response_model=list[InvoiceChangeRead])
 async def invoice_history(invoice_id: IdPath, db: DbSession, user_id: CurrentUserId):
-    """What was changed in the invoice by hand, oldest first."""
+    """What was changed in the invoice by hand, oldest first (the last 500 changes)."""
     invoice = await get_owned(db, Invoice, invoice_id, user_id, _NOT_FOUND)
     changes = await db.scalars(
         select(InvoiceChange)
         .where(InvoiceChange.invoice_id == invoice.id)
-        .order_by(InvoiceChange.created_at, InvoiceChange.id)
+        .order_by(InvoiceChange.created_at.desc(), InvoiceChange.id.desc())
+        .limit(LIST_MAX_ROWS)
     )
-    return changes.all()
+    return changes.all()[::-1]
 
 
 @router.post("/{invoice_id}/review", response_model=InvoiceRead)

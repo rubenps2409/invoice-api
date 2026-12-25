@@ -14,3 +14,6 @@ wheels/
 .ruff_cache/
 .pytest_cache/
 .coverage
+# Database backups
+backups/
+*.dump

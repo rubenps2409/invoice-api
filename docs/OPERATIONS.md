@@ -60,6 +60,13 @@ compare it with the last good run before touching the prompt.
 the visitor's address, everyone shares one: see `FORWARDED_ALLOW_IPS` in the README. Waiting
 15 minutes clears it; so does deleting the rows of `rate_limit_events`.
 
+**PDFs answer 503 or "took too long to read"** and texts work. Each PDF is read in its own process:
+`PDF_MAX_CONCURRENT_PARSES` at once, up to `PDF_PARSE_MEMORY_MB` and `PDF_PARSE_TIMEOUT_SECONDS`
+each. On a small machine start with one at a time: it takes 2 or 3 seconds with a tenth of a CPU.
+
+**A user says their webhooks stopped.** Changing or resetting the password switches them off on
+purpose, and so do too many failed deliveries in a row. They enable them again in *Account*.
+
 **The database is unreachable** (`database_unavailable`, `ready` fails). The app recovers by itself
 when the database comes back; a restart is not needed.
 
@@ -71,10 +78,25 @@ copy (`scripts/backup_db.py`), fix the migration, push again.
 | Secret | Do | Effect |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | revoke it in the Console, set a new one | extraction pauses for a moment |
-| `JWT_SECRET_KEY` | new value there and the old one **not** in `JWT_PREVIOUS_SECRET_KEY` | everyone signs in again |
-| `SECRET_KEY` | new value | also resets two-factor enrolments and webhook secrets: warn the users first |
-| `DATABASE_URL` | change the password in the database, update the setting | a restart |
+| `JWT_SECRET_KEY` | new value there and the old one **not** in `JWT_PREVIOUS_SECRET_KEY`, then the SQL below | everyone signs in again |
+| `SECRET_KEY` | new value, then the SQL below | also resets two-factor enrolments, recovery codes and webhook secrets: warn the users first |
+| `DATABASE_URL`, `MIGRATION_DATABASE_URL` | change the password of that role in the database, close its open sessions (below), update the setting | a restart |
 | a user's API key | the user revokes it in *Account* | that key stops at once |
+
+With a signing key, somebody could have entered any account and left a key or a webhook behind.
+A new value does not remove those:
+
+```sql
+UPDATE api_keys SET revoked_at = now() WHERE revoked_at IS NULL;
+UPDATE webhooks SET disabled_at = now() WHERE disabled_at IS NULL;
+```
+
+A new database password does not close the connections that are already open:
+
+```sql
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+WHERE usename = '<the role>' AND pid <> pg_backend_pid();
+```
 
 For a planned rotation of the signing key, put the old value in `JWT_PREVIOUS_SECRET_KEY`: open
 sessions keep working until they expire, and then it can be removed.

@@ -1,8 +1,14 @@
 """Invoices that look like the same one entered twice under different numbers."""
 
+import time
+from datetime import date, timedelta
+
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from invoice_api.main import app
+from invoice_api.services.duplicates import MAX_PAIRS, WINDOW, _pair_up
 from invoice_api.services.extraction import get_extractor
 from tests.test_extract_endpoint import FakeExtractor, succeed
 
@@ -109,3 +115,40 @@ async def test_an_extraction_that_looks_like_a_stored_invoice_needs_review(clien
     assert second.json()["needs_review"] is True
     assert "possible_duplicate" in second.json()["review_reasons"]
     assert EXTRACTED["invoice_number"] != "OTHER-NUMBER"
+
+
+# --- the search itself ----------------------------------------------------------------------
+
+
+def row(id_, day, group="same"):
+    return (id_, date(2026, 1, 1) + timedelta(days=day), group)
+
+
+def every_pair(rows):
+    """What it must find, written the slow and obvious way."""
+    return [
+        (a, b)
+        for a, day_a, group_a in rows
+        for b, day_b, group_b in rows
+        if a < b and group_a == group_b and abs(day_a - day_b) <= WINDOW
+    ][:MAX_PAIRS]
+
+
+@given(
+    st.lists(st.tuples(st.integers(0, 40), st.sampled_from("ab")), max_size=40).map(
+        lambda found: [row(i, day, group) for i, (day, group) in enumerate(found, 1)]
+    )
+)
+def test_it_finds_the_same_pairs_as_comparing_everything(rows):
+    assert _pair_up(rows) == every_pair(rows)
+
+
+@pytest.mark.parametrize("step", [0, 8], ids=["all alike", "all too far apart"])
+def test_thousands_of_look_alikes_are_searched_quickly(step):
+    rows = [row(i, i * step) for i in range(1, 10_001)]
+    started = time.perf_counter()
+
+    pairs_found = _pair_up(rows)
+
+    assert len(pairs_found) == (MAX_PAIRS if step == 0 else 0)
+    assert time.perf_counter() - started < 1

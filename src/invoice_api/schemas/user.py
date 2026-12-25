@@ -16,6 +16,12 @@ NewPassword = Annotated[
 # The current password is only compared, never judged: no minimum.
 CurrentPassword = Annotated[str, Field(min_length=1, max_length=PASSWORD_MAX_LENGTH)]
 
+PASSWORD_IS_EMAIL_DETAIL = "the password must not be the email address"
+
+
+def is_the_email(password: str, email: str) -> bool:
+    return password.lower() == email.lower()
+
 
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -31,8 +37,8 @@ class UserCreate(BaseModel):
 
     @model_validator(mode="after")
     def _password_is_not_the_email(self) -> Self:
-        if self.password.lower() == self.email:
-            raise ValueError("the password must not be the email address")
+        if is_the_email(self.password, self.email):
+            raise ValueError(PASSWORD_IS_EMAIL_DETAIL)
         return self
 
 

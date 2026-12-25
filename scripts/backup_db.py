@@ -40,7 +40,11 @@ def dump(target: Path) -> int:
     result = compose(f"pg_dump {_SHELL_USER_DB} --format=custom --no-owner")
     if not result.stdout.startswith(b"PGDMP"):
         raise SystemExit("pg_dump did not produce a custom-format dump")
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # Everybody's invoices and password hashes: for the owner of the file only (on Windows,
+    # what the folder allows).
+    target.touch(mode=0o600)
+    target.chmod(0o600)
     target.write_bytes(result.stdout)
     return len(result.stdout)
 

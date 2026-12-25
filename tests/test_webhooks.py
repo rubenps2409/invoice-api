@@ -1,5 +1,6 @@
 """Webhooks: registered per user, signed, safe against reaching the inside, bounded."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -13,7 +14,14 @@ from invoice_api.config import settings
 from invoice_api.main import app
 from invoice_api.models import Webhook
 from invoice_api.services import webhooks
-from invoice_api.services.webhooks import HttpSender, UnsafeUrl, check_public, get_sender
+from invoice_api.services.concurrency import Slots
+from invoice_api.services.webhooks import (
+    HttpSender,
+    Target,
+    UnsafeUrl,
+    check_public,
+    get_sender,
+)
 
 URL = "/api/webhooks"
 HOOK = "https://hooks.example.com/invoices"
@@ -483,3 +491,98 @@ async def test_a_test_ping_does_not_hold_the_connection(client, headers_a, sende
     response = await client.post(f"{URL}/{created['id']}/test", headers=headers_a)
 
     assert response.status_code == 200
+
+
+# --- one user cannot take the deliveries of the others --------------------------------------
+
+
+@pytest.fixture
+def few_slots(monkeypatch):
+    slots = Slots(running=1, waiting=1)
+    monkeypatch.setattr(webhooks, "_per_user", slots)
+    return slots
+
+
+async def test_the_test_endpoint_tries_once(client, headers_a, sender):
+    created = await hook(client, headers_a)
+    sender.statuses = [500]
+
+    await client.post(f"{URL}/{created['id']}/test", headers=headers_a)
+
+    assert len(sender.posts) == 1
+
+
+async def test_too_many_tests_at_once_are_429_for_that_user_only(
+    client, headers_a, headers_b, sender, few_slots
+):
+    gate = asyncio.Event()
+    fast_post = sender.post
+
+    async def slow_post(url, *args):
+        if url == HOOK:
+            await gate.wait()
+        return await fast_post(url, *args)
+
+    sender.post = slow_post
+    mine = await hook(client, headers_a)
+    other = await hook(client, headers_b, url="https://other.example.com/x")
+
+    def test(webhook, headers):
+        return client.post(f"{URL}/{webhook['id']}/test", headers=headers)
+
+    waiting = []
+    for _ in range(2):  # one by one: the tests share a single database session
+        waiting.append(asyncio.create_task(test(mine, headers_a)))
+        await asyncio.sleep(0.1)
+    refused = await test(mine, headers_a)
+    unaffected = await test(other, headers_b)
+    gate.set()
+
+    assert refused.status_code == 429 and "Retry-After" in refused.headers
+    assert unaffected.json()["delivered"] is True
+    assert {(await task).status_code for task in waiting} == {200}
+    assert len(few_slots) == 0
+
+
+async def test_an_attempt_has_one_deadline_for_everything(sender, monkeypatch):
+    """An address that answers a byte at a time never hits a timeout per read."""
+    monkeypatch.setattr(settings, "WEBHOOK_TIMEOUT_SECONDS", 0.05)
+
+    async def endless(*args):
+        await asyncio.sleep(30)
+
+    sender.post = endless
+    target = Target(1, HOOK, "0" * 32, 1)
+
+    assert await asyncio.wait_for(webhooks.ping(sender, target), timeout=5) is None
+
+
+async def test_a_webhook_deleted_while_its_delivery_waited_is_not_called(
+    client, db, headers_a, sender
+):
+    created = await hook(client, headers_a)
+    row = (await db.scalars(select(Webhook))).one()
+    target = Target(row.id, row.url, row.salt, row.user_id)
+    await client.delete(f"{URL}/{created['id']}", headers=headers_a)
+
+    await webhooks.deliver_all(sender, [target], webhooks.CREATED, {})
+
+    assert sender.posts == []
+
+
+async def test_deliveries_that_do_not_fit_are_dropped_and_said(
+    client, db, headers_a, sender, monkeypatch, caplog
+):
+    await hook(client, headers_a)
+    row = (await db.scalars(select(Webhook))).one()
+    target = Target(row.id, row.url, row.salt, row.user_id)
+    monkeypatch.setattr(webhooks, "_per_user", Slots(running=0))
+
+    await webhooks.deliver_all(sender, [target], webhooks.CREATED, {})
+
+    assert sender.posts == []
+    assert "a delivery was dropped" in caplog.text
+
+
+async def test_a_host_name_too_long_for_dns_does_not_resolve():
+    assert await HttpSender().resolve("a" * 70 + ".example.com", 443) == []

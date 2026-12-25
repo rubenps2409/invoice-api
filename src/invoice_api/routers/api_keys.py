@@ -2,7 +2,8 @@ from fastapi import APIRouter, Response, status
 from sqlalchemy import func, select
 
 from invoice_api.config import settings
-from invoice_api.dependencies import DbSession, IdPath, SessionUser
+from invoice_api.constants import LIST_MAX_ROWS
+from invoice_api.dependencies import DbSession, IdPath, SessionUser, lock_account
 from invoice_api.errors import ApiError, ErrorCode, Problem
 from invoice_api.models import ApiKey, AuditEventType
 from invoice_api.ownership import get_owned
@@ -24,6 +25,7 @@ async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
     cannot be shown again. Use it as a bearer token. A key never reaches the account or
     the keys (those need a session), and a `read` key only does GET."""
     user_id = user.id
+    await lock_account(db, user_id, user.token_version)
     active = await db.scalar(
         select(func.count())
         .select_from(ApiKey)
@@ -42,8 +44,15 @@ async def create_api_key(data: ApiKeyCreate, user: SessionUser, db: DbSession):
 
 @router.get("", response_model=list[ApiKeyRead])
 async def list_api_keys(user: SessionUser, db: DbSession):
+    """Newest first. When there are too many to list, the active ones come before."""
+    listed = (
+        select(ApiKey.id)
+        .where(ApiKey.user_id == user.id)
+        .order_by(ApiKey.revoked_at.is_not(None), ApiKey.id.desc())
+        .limit(LIST_MAX_ROWS)
+    )
     rows = await db.scalars(
-        select(ApiKey).where(ApiKey.user_id == user.id).order_by(ApiKey.id.desc())
+        select(ApiKey).where(ApiKey.id.in_(listed)).order_by(ApiKey.id.desc())
     )
     return rows.all()
 

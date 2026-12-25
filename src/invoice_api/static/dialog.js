@@ -6,6 +6,13 @@ import { text } from "./strings.js";
 
 let count = 0;
 
+export function closeDialogs() {
+  for (const dialog of document.querySelectorAll("dialog")) {
+    dialog.close();
+    dialog.remove();
+  }
+}
+
 export function openDialog({ title, content }) {
   count += 1;
   const titleId = `dialog-title-${count}`;

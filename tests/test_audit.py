@@ -93,9 +93,11 @@ async def test_revoking_twice_records_once(client, headers_a):
 
 
 async def test_two_factor_changes_are_recorded(client, headers_a):
-    secret, _, step = await enable(client, headers_a)
+    secret, codes, step = await enable(client, headers_a)
     await client.post(
-        "/api/auth/2fa/recovery-codes", json={"password": PASSWORD}, headers=headers_a
+        "/api/auth/2fa/recovery-codes",
+        json={"password": PASSWORD, "code": codes[0]},
+        headers=headers_a,
     )
     await client.post(
         "/api/auth/2fa/disable",
@@ -178,3 +180,18 @@ def test_every_event_fits_its_column(event):
     from invoice_api.models.audit_event import AUDIT_EVENT_TYPE_MAX_LENGTH
 
     assert len(event.value) <= AUDIT_EVENT_TYPE_MAX_LENGTH
+
+
+async def test_many_events_of_one_kind_do_not_push_out_the_others(
+    client, headers_a, monkeypatch
+):
+    monkeypatch.setattr(audit, "KEPT_EVENTS", 2)
+    key = (await client.post("/api/api-keys", json={"name": "k"}, headers=headers_a)).json()
+    for _ in range(4):
+        other = await client.post("/api/api-keys", json={"name": "x"}, headers=headers_a)
+        await client.delete(f"/api/api-keys/{other.json()['id']}", headers=headers_a)
+    await client.delete(f"/api/api-keys/{key['id']}", headers=headers_a)
+
+    trail = names(await events(client, headers_a))
+
+    assert trail.count("api_key_created") == 2 and trail.count("api_key_revoked") == 2

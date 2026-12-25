@@ -8,17 +8,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
 from invoice_api.db_helpers import commit_or_conflict
-from invoice_api.dependencies import ClientIp, DbSession, SessionUser
+from invoice_api.dependencies import ClientIp, DbSession, SessionUser, lock_account
 from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauthorized
 from invoice_api.models import ApiKey, AuditEventType, TokenPurpose, User
 from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import (
+    PASSWORD_IS_EMAIL_DETAIL,
     EmailToken,
     ForgotPassword,
     PasswordChange,
     ResetPassword,
     UserCreate,
     UserRead,
+    is_the_email,
 )
 from invoice_api.security import (
     create_access_token,
@@ -26,7 +28,7 @@ from invoice_api.security import (
     hash_password_async,
     verify_password_async,
 )
-from invoice_api.services import audit, devices, one_time_tokens, two_factor
+from invoice_api.services import audit, devices, one_time_tokens, two_factor, webhooks
 from invoice_api.services.email import (
     Mailer,
     get_mailer,
@@ -53,6 +55,8 @@ _INVALID_CREDENTIALS = Problem(ErrorCode.INVALID_CREDENTIALS, "Incorrect email o
 _TOO_MANY_ATTEMPTS = Problem(ErrorCode.TOO_MANY_ATTEMPTS, "Too many attempts, try again later")
 _INVALID_LINK = Problem(ErrorCode.INVALID_LINK, "This link is invalid or has expired")
 _WRONG_PASSWORD = Problem(ErrorCode.WRONG_PASSWORD, "Incorrect password")
+WRONG_CODE = Problem(ErrorCode.WRONG_CODE, "Incorrect code")
+_SAME_AS_EMAIL = Problem(ErrorCode.VALIDATION_ERROR, PASSWORD_IS_EMAIL_DETAIL)
 _SECOND_FACTOR_REQUIRED = Problem(ErrorCode.SECOND_FACTOR_REQUIRED, "Two-factor code required")
 _INVALID_SECOND_FACTOR = Problem(ErrorCode.SECOND_FACTOR_INVALID, "Invalid two-factor code")
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
@@ -95,9 +99,12 @@ async def reserve_or_429(
     return ids
 
 
-async def check_current_password(db: AsyncSession, user: User, password: str) -> None:
-    """Wrong passwords are counted per user: whoever is typing already holds a valid token,
-    so locking this account's password checks cannot lock anybody else out."""
+async def check_current_password(
+    db: AsyncSession, user: User, password: str, second_factor: str | None = None
+) -> None:
+    """The password again and, if given, a two-factor code. Wrong ones are counted per user:
+    whoever is typing already holds a valid token, so locking this account's checks cannot
+    lock anybody else out."""
     user_id, hashed = user.id, user.hashed_password
     window = _minutes(settings.PASSWORD_CHECK_WINDOW_MINUTES)
     ids = await reserve_or_429(
@@ -107,8 +114,18 @@ async def check_current_password(db: AsyncSession, user: User, password: str) ->
     )
     if not await verify_password_async(password, hashed):
         raise ApiError(_UNPROCESSABLE, _WRONG_PASSWORD)
+    if second_factor is not None and not await two_factor.check_second_factor(
+        db, user, second_factor
+    ):
+        await db.rollback()
+        raise ApiError(_UNPROCESSABLE, WRONG_CODE)
     await release(db, ids)
     await db.commit()
+
+
+def _ensure_not_the_email(password: str, email: str) -> None:
+    if is_the_email(password, email):
+        raise ApiError(_UNPROCESSABLE, _SAME_AS_EMAIL)
 
 
 async def ensure_not_breached(password: str) -> None:
@@ -228,6 +245,8 @@ async def login(
     user = await db.scalar(select(User).where(User.email == email))
 
     hashed_password = user.hashed_password if user else _DUMMY_HASH
+    # The hash may wait for its turn: do not hold a database connection meanwhile.
+    await db.commit()
     password_ok = await verify_password_async(form.password, hashed_password)
     if user is None or not password_ok:
         notice = await _lockout_notice(
@@ -286,12 +305,16 @@ async def logout(user: SessionUser, db: DbSession):
     responses={422: {"description": "Wrong current password, or a leaked new one"}},
 )
 async def change_password(data: PasswordChange, user: SessionUser, db: DbSession):
-    """Sets a new password and ends every other session. The answer carries a token for
-    this one, so the caller stays signed in."""
-    user_id = user.id
+    """Sets a new password, ends every other session and switches the webhooks off: the
+    owner enables again the ones they recognise. The answer carries a token for this
+    session, so the caller stays signed in."""
+    user_id, token_version = user.id, user.token_version
+    _ensure_not_the_email(data.new_password, user.email)
     await check_current_password(db, user, data.current_password)
     await ensure_not_breached(data.new_password)
     hashed = await hash_password_async(data.new_password)
+    # All of that took a while: a reset by the owner in between must win.
+    await lock_account(db, user_id, token_version)
     result = await db.execute(
         update(User)
         .where(User.id == user_id)
@@ -299,6 +322,9 @@ async def change_password(data: PasswordChange, user: SessionUser, db: DbSession
         .returning(User.token_version)
     )
     version = result.scalar_one()
+    await webhooks.disable_all(db, user_id)
+    # A reset link that is still in the mailbox would undo this change.
+    await one_time_tokens.revoke(db, user_id, TokenPurpose.RESET_PASSWORD)
     await audit.record(db, user_id, AuditEventType.PASSWORD_CHANGED)
     await db.commit()
     return Token(
@@ -346,9 +372,35 @@ async def forgot_password(
 @router.post(
     "/reset-password",
     status_code=status.HTTP_204_NO_CONTENT,
-    responses={422: {"description": "The link is invalid or expired"}},
+    responses={
+        422: {"description": "The link is invalid or expired"},
+        429: {"description": "Too many invalid links from this IP"},
+    },
 )
-async def reset_password(data: ResetPassword, db: DbSession):
+async def reset_password(data: ResetPassword, db: DbSession, ip: ClientIp):
+    """Sets a new password with the link of an email, and closes every other way in:
+    sessions, API keys and webhooks. If the address had never been verified, two-factor
+    sign-in is turned off too, because whoever turned it on had not proven it was theirs."""
+    ids = await reserve_or_429(
+        db,
+        RateLimitAction.RESET_FAILED,
+        Limit(
+            hash_key("reset", ip),
+            settings.LOGIN_MAX_FAILURES_PER_IP,
+            _minutes(settings.LOGIN_WINDOW_MINUTES),
+        ),
+    )
+    # Looked at before the slow work, so a made-up link costs no hash; spent after it.
+    owner_id = await one_time_tokens.owner(db, data.token, TokenPurpose.RESET_PASSWORD)
+    owner = await db.get(User, owner_id) if owner_id is not None else None
+    if owner is None:
+        raise ApiError(_UNPROCESSABLE, _INVALID_LINK)
+    was_verified = owner.email_verified
+    email = owner.email
+    await release(db, ids)
+    await db.commit()
+
+    _ensure_not_the_email(data.new_password, email)
     await ensure_not_breached(data.new_password)
     hashed = await hash_password_async(data.new_password)
     user_id = await one_time_tokens.consume(db, data.token, TokenPurpose.RESET_PASSWORD)
@@ -372,6 +424,10 @@ async def reset_password(data: ResetPassword, db: DbSession):
         .where(ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
         .values(revoked_at=func.now())
     )
+    await webhooks.disable_all(db, user_id)
+    await one_time_tokens.revoke(db, user_id, TokenPurpose.RESET_PASSWORD)
+    if not was_verified:
+        await two_factor.disable(db, user_id)
     await audit.record(db, user_id, AuditEventType.PASSWORD_RESET)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

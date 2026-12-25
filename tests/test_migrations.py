@@ -3,6 +3,7 @@
 Uses a scratch database of its own (created and dropped here), never the test or dev ones.
 """
 
+import io
 import logging
 import os
 
@@ -98,3 +99,15 @@ def test_running_a_migration_leaves_the_application_loggers_on(scratch, config):
     command.upgrade(config, "head")
 
     assert logger.disabled is False
+
+
+def test_a_percent_sign_in_the_address_is_accepted(monkeypatch, config):
+    """Passwords are written percent-encoded there, and the error showed the whole address."""
+    address = "postgresql+psycopg://owner:p%40ss@db.example/invoices"
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", address)
+    config.output_buffer = io.StringIO()
+
+    command.upgrade(config, "head", sql=True)  # writes the SQL, connects to nothing
+
+    assert config.get_main_option("sqlalchemy.url") == address
+    assert "CREATE TABLE" in config.output_buffer.getvalue()

@@ -1,100 +1,87 @@
 """Read the text of an uploaded PDF, or say why it cannot be used.
 
-A PDF is untrusted input in a complicated format, so this module only *reads*: it
-never runs anything in the file, and it refuses the features that exist to run
-things (scripts, launch actions, attachments) and anything that is too big to be
-an invoice. The file is processed in memory and dropped: it is never stored.
+A PDF is untrusted input in a complicated format, so it is only *read*: nothing in the file
+is ever run, and the features that exist to run things (scripts, launch actions,
+attachments) are refused, like anything too big to be an invoice. The reading happens in a
+process of its own (`pdf_parser.py`) that this module starts and, at the deadline, kills. The
+file is processed in memory and dropped: it is never stored.
 """
 
 import asyncio
-import io
-import time
-from dataclasses import dataclass
-from typing import cast
-
-from pypdf import PdfReader
-from pypdf.generic import DictionaryObject
+import json
+import math
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from invoice_api.config import settings
+from invoice_api.services.concurrency import Slots
+from invoice_api.services.pdf_parser import PdfContent, PdfRejected
+
+__all__ = ["NotAPdf", "PdfContent", "PdfRejected", "read_pdf", "read_pdf_async"]
 
 PDF_MAGIC = b"%PDF-"
 # Viewers accept the header anywhere in the first kilobyte; so does this.
 _MAGIC_WINDOW = 1024
-# Less text than this on every page means a scan (or an image-only export).
-_MIN_TEXT_CHARS = 20
-# Catalog entries that run something when the file is opened, and names that hold
-# scripts or attachments. An invoice has none of them.
-_ACTIVE_CATALOG_KEYS = ("/OpenAction", "/AA")
-_ACTIVE_NAME_KEYS = ("/JavaScript", "/EmbeddedFiles")
+_PARSER = Path(__file__).with_name("pdf_parser.py")
+# Windows cannot start Python without this one. Nothing else reaches the parser.
+_ENVIRONMENT = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
 
-
-class PdfRejected(Exception):
-    """The file cannot be used. The message is safe to show to the user."""
+# One file at a time per user, so nobody takes every turn, and a short line in all: each
+# one waiting keeps its file in memory.
+_per_user = Slots(running=1, waiting=2)
+_in_all = Slots(running=settings.PDF_MAX_CONCURRENT_PARSES, waiting=10)
+# Threads of its own, that only wait for the parser: the default ones also hash passwords.
+_threads = ThreadPoolExecutor(settings.PDF_MAX_CONCURRENT_PARSES, thread_name_prefix="pdf")
 
 
 class NotAPdf(PdfRejected):
     pass
 
 
-@dataclass(frozen=True)
-class PdfContent:
-    pages: int
-    # None when the file has no text layer: it is a scan, to be read by the model.
-    text: str | None
-
-
 def looks_like_pdf(data: bytes) -> bool:
     return PDF_MAGIC in data[:_MAGIC_WINDOW]
 
 
-def _has_active_content(reader: PdfReader) -> bool:
-    root = cast(DictionaryObject, reader.trailer["/Root"])
-    if any(key in root for key in _ACTIVE_CATALOG_KEYS):
-        return True
-    names = root.get("/Names")
-    return names is not None and any(
-        key in cast(DictionaryObject, names.get_object()) for key in _ACTIVE_NAME_KEYS
+def _limits() -> str:
+    return json.dumps(
+        {
+            "pages": settings.MAX_PDF_PAGES,
+            "chars": settings.MAX_INVOICE_TEXT_CHARS,
+            "memory_bytes": settings.PDF_PARSE_MEMORY_MB * 1024 * 1024,
+            "cpu_seconds": math.ceil(settings.PDF_PARSE_TIMEOUT_SECONDS) + 1,
+        }
     )
 
 
 def read_pdf(data: bytes) -> PdfContent:
-    """Blocking and CPU-bound: call it through `read_pdf_async`."""
+    """Blocks until the parser ends or is killed: call it through `read_pdf_async`."""
     if not looks_like_pdf(data):
         raise NotAPdf("The file is not a PDF")
-    deadline = time.monotonic() + settings.PDF_PARSE_TIMEOUT_SECONDS
     try:
-        reader = PdfReader(io.BytesIO(data), strict=False)
-        if reader.is_encrypted:
-            raise PdfRejected("Encrypted PDFs are not supported")
-        pages = len(reader.pages)
-        if pages == 0:
-            raise PdfRejected("The PDF has no pages")
-        if pages > settings.MAX_PDF_PAGES:
-            raise PdfRejected(f"The PDF has more than {settings.MAX_PDF_PAGES} pages")
-        if _has_active_content(reader):
-            raise PdfRejected("PDFs with scripts, launch actions or attachments are refused")
-
-        chunks: list[str] = []
-        length = 0
-        for page in reader.pages:
-            if time.monotonic() > deadline:
-                raise PdfRejected("The PDF took too long to read")
-            chunk = page.extract_text().replace("\x00", "")
-            chunks.append(chunk)
-            length += len(chunk)
-            if length > settings.MAX_INVOICE_TEXT_CHARS:
-                raise PdfRejected(
-                    f"The text of the PDF is longer than {settings.MAX_INVOICE_TEXT_CHARS} "
-                    "characters"
-                )
-    except PdfRejected:
-        raise
-    except Exception as exc:  # a malformed file can break the parser in any way
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(_PARSER), _limits()],
+            input=data,
+            stdout=subprocess.PIPE,
+            # What the parser says about a file is text chosen by whoever made the file.
+            stderr=subprocess.DEVNULL,
+            env=_ENVIRONMENT,
+            timeout=settings.PDF_PARSE_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise PdfRejected("The PDF took too long to read") from exc
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError as exc:  # it was killed or crashed before it could answer
         raise PdfRejected("The PDF is damaged or cannot be read") from exc
+    if "rejected" in answer:
+        raise PdfRejected(answer["rejected"])
+    return PdfContent(**answer)
 
-    text = "\n".join(chunks).strip()
-    return PdfContent(pages=pages, text=text if len(text) >= _MIN_TEXT_CHARS else None)
 
-
-async def read_pdf_async(data: bytes) -> PdfContent:
-    return await asyncio.to_thread(read_pdf, data)
+async def read_pdf_async(user_id: int, data: bytes) -> PdfContent:
+    """`TooManyInFlight` when this user, or everybody together, has too many in line."""
+    async with _per_user.slot(user_id), _in_all.slot():
+        return await asyncio.get_running_loop().run_in_executor(_threads, read_pdf, data)

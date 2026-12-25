@@ -5,16 +5,20 @@ see is the same invoice typed or extracted twice with a different number (a pro-
 final one, a re-sent copy): same supplier, same currency, same total, issued a few days apart.
 """
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import Row, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from invoice_api.models import Invoice, InvoiceStatus
 
 WINDOW = timedelta(days=7)
 MAX_PAIRS = 100
+# Invoices compared, the oldest first, among those that share supplier, currency and total.
+_MAX_COMPARED = 10_000
 
 
 async def find_similar(
@@ -38,23 +42,54 @@ async def find_similar(
     return list((await db.scalars(stmt.order_by(Invoice.id))).all())
 
 
+def _pair_up(rows: Sequence[Row]) -> list[tuple[int, int]]:
+    """(id, id) of the first MAX_PAIRS pairs. `rows` are (id, date, group...) by id.
+
+    Joining the table with itself would build every pair before keeping 100, and thousands
+    of look-alikes make millions of pairs. Here each invoice only looks at the dates near its
+    own, and the search stops as soon as there are enough."""
+    groups: defaultdict[tuple, list[tuple[date, int]]] = defaultdict(list)
+    for id_, issued, *group in rows:
+        groups[tuple(group)].append((issued, id_))
+    for members in groups.values():
+        members.sort()
+    pairs: list[tuple[int, int]] = []
+    for id_, issued, *group in rows:
+        members = groups[tuple(group)]
+        near = members[
+            bisect_left(members, (issued - WINDOW, 0)) : bisect_right(
+                members, (issued + WINDOW + timedelta(days=1), 0)
+            )
+        ]
+        pairs += [(id_, other) for other in sorted(o for _, o in near if o > id_)]
+        if len(pairs) >= MAX_PAIRS:
+            break
+    return pairs[:MAX_PAIRS]
+
+
 async def find_pairs(db: AsyncSession, user_id: int) -> list[tuple[Invoice, Invoice]]:
     """Every pair of the user's invoices that look alike, oldest id first."""
-    first, second = aliased(Invoice), aliased(Invoice)
-    stmt = (
-        select(first, second)
-        .where(
-            first.user_id == user_id,
-            second.user_id == user_id,
-            first.id < second.id,
-            first.supplier_id == second.supplier_id,
-            first.currency == second.currency,
-            first.total_amount == second.total_amount,
-            first.status != InvoiceStatus.CANCELLED,
-            second.status != InvoiceStatus.CANCELLED,
-            second.issue_date.between(first.issue_date - WINDOW, first.issue_date + WINDOW),
+    group = (Invoice.supplier_id, Invoice.currency, Invoice.total_amount)
+    alike = (
+        select(
+            Invoice.id,
+            Invoice.issue_date,
+            *group,
+            func.count().over(partition_by=group).label("size"),
         )
-        .order_by(first.id, second.id)
-        .limit(MAX_PAIRS)
+        .where(Invoice.user_id == user_id, Invoice.status != InvoiceStatus.CANCELLED)
+        .subquery()
+        .c
     )
-    return [(a, b) for a, b in (await db.execute(stmt)).all()]
+    rows = await db.execute(
+        select(
+            alike.id, alike.issue_date, alike.supplier_id, alike.currency, alike.total_amount
+        )
+        .where(alike.size > 1)
+        .order_by(alike.id)
+        .limit(_MAX_COMPARED)
+    )
+    pairs = _pair_up(rows.all())
+    ids = {id_ for pair in pairs for id_ in pair}
+    found = {i.id: i for i in await db.scalars(select(Invoice).where(Invoice.id.in_(ids)))}
+    return [(found[a], found[b]) for a, b in pairs]

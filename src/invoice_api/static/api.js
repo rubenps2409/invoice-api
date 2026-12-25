@@ -22,6 +22,9 @@ class ApiError extends Error {
 // so every access is guarded and the page also works with the token in memory only.
 let memoryToken = null;
 export const session = {
+  // Goes up when a session ends. What was asked in one session is of no use to the next one, which
+  // may be somebody else's.
+  number: 0,
   get token() {
     try {
       return sessionStorage.getItem(TOKEN_KEY) ?? memoryToken;
@@ -38,6 +41,7 @@ export const session = {
     }
   },
   clear() {
+    this.number += 1;
     memoryToken = null;
     try {
       sessionStorage.removeItem(TOKEN_KEY);
@@ -71,6 +75,11 @@ function describe(body, status) {
   return status >= 500 ? text.errors.generic : `HTTP ${status}`;
 }
 
+// The answer to a question of a session that has ended is thrown away, whatever it says.
+function ensureSameSession(number) {
+  if (session.number !== number) throw new ApiError(401, text.auth.expired);
+}
+
 async function readJson(response) {
   try {
     return await response.json();
@@ -85,6 +94,7 @@ async function send(method, path, { query, headers = {}, body, auth = true, sign
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
   }
+  const asked = session.number;
   const token = auth ? session.token : null;
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -94,6 +104,7 @@ async function send(method, path, { query, headers = {}, body, auth = true, sign
   } catch {
     throw new ApiError(0, navigator.onLine === false ? text.errors.offline : text.errors.network);
   }
+  if (token) ensureSameSession(asked);
   if (response.ok) return response;
 
   const payload = await readJson(response);
@@ -129,9 +140,11 @@ export async function request(method, path, { json, form, file, query, auth = tr
     onSlowChange(true);
   }, SLOW_AFTER_MS);
 
+  const asked = session.number;
   try {
     const response = await send(method, path, { query, headers, body, auth, signal: controller.signal });
     const payload = await readJson(response);
+    if (auth) ensureSameSession(asked);
     if (withMeta) return { data: payload, status: response.status };
     if (withTotal) {
       // A list endpoint tells how many items match, whatever the page.

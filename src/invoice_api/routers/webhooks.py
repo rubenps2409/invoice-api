@@ -1,3 +1,4 @@
+import math
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -5,17 +6,21 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select, update
 
 from invoice_api.config import settings
-from invoice_api.dependencies import DbSession, IdPath, SessionUser
-from invoice_api.errors import ApiError, ErrorCode, Problem
+from invoice_api.dependencies import DbSession, IdPath, SessionUser, lock_account
+from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later
 from invoice_api.models import AuditEventType, Webhook
 from invoice_api.ownership import get_owned
 from invoice_api.schemas.webhook import WebhookCreate, WebhookCreated, WebhookRead, WebhookTest
 from invoice_api.services import audit, webhooks
+from invoice_api.services.concurrency import TooManyInFlight
 from invoice_api.services.webhooks import Sender, Target, UnsafeUrl
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
 _NOT_FOUND = "Webhook not found"
+_TOO_MANY_DELIVERIES = Problem(
+    ErrorCode.TOO_MANY_REQUESTS, "Too many deliveries are waiting, try again in a moment"
+)
 _UNPROCESSABLE = status.HTTP_422_UNPROCESSABLE_CONTENT
 SenderDep = Annotated[Sender, Depends(webhooks.get_sender)]
 
@@ -40,13 +45,16 @@ async def create_webhook(
     """Register an address to be called (POST, JSON) when an invoice is created, updated or
     deleted. Each call is signed: `X-Webhook-Signature: t=<unix time>,v1=<hex>`, where the
     hex is HMAC-SHA256 of `<t>.<body>` with the secret this answer returns, once."""
-    user_id = user.id
+    user_id, token_version = user.id, user.token_version
+    # The host may take seconds to be found: do not hold a database connection meanwhile.
+    await db.rollback()
     try:
         await webhooks.validate_url(sender, data.url)
     except UnsafeUrl as exc:
         raise ApiError(
             _UNPROCESSABLE, Problem(ErrorCode.WEBHOOK_URL_REFUSED, str(exc))
         ) from exc
+    await lock_account(db, user_id, token_version)
     count = await db.scalar(
         select(func.count()).select_from(Webhook).where(Webhook.user_id == user_id)
     )
@@ -96,18 +104,28 @@ async def enable_webhook(webhook_id: IdPath, user: SessionUser, db: DbSession):
     return row
 
 
-@router.post("/{webhook_id}/test", response_model=WebhookTest)
+@router.post(
+    "/{webhook_id}/test",
+    response_model=WebhookTest,
+    responses={429: {"description": "Too many deliveries of this user are waiting"}},
+)
 async def test_webhook(
     webhook_id: IdPath, user: SessionUser, db: DbSession, sender: SenderDep
 ):
-    """Send a `ping` now and say how the address answered. The webhook's failure count is
-    not touched."""
+    """Send a `ping` now, once, and say how the address answered. The webhook's failure
+    count is not touched."""
     row = await get_owned(db, Webhook, webhook_id, user.id, _NOT_FOUND)
     target = Target(row.id, row.url, row.salt, row.user_id)
     # The delivery can take many seconds: do not hold a database connection meanwhile.
     await db.rollback()
-    body = webhooks.build_body(webhooks.PING, {})
-    status_code = await webhooks.deliver(sender, target, webhooks.PING, body)
+    try:
+        status_code = await webhooks.ping(sender, target)
+    except TooManyInFlight as exc:
+        raise retry_later(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            _TOO_MANY_DELIVERIES,
+            math.ceil(settings.WEBHOOK_TIMEOUT_SECONDS),
+        ) from exc
     return WebhookTest(
         delivered=status_code is not None and 200 <= status_code < 300,
         status_code=status_code,

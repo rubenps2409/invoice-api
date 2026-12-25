@@ -227,3 +227,16 @@ async def test_registering_and_failing_to_log_in_are_counted_separately(client):
         await register(client, f"user{i}@example.com")
 
     assert (await login(client, "user0@example.com", PASSWORD)).status_code == 200
+
+
+async def test_a_new_ipv6_address_of_the_same_network_is_the_same_client(client):
+    """One machine has a whole /64 to choose from: 2^64 addresses."""
+    statuses = []
+    for i in range(6):  # another email each time, so only the limit per IP counts
+        async with make_client((f"2001:db8:1:2::{i + 1}", 50000)) as attacker:
+            statuses.append((await login(attacker, f"user{i}@example.com")).status_code)
+    async with make_client(("2001:db8:1:3::1", 50000)) as neighbour:
+        elsewhere = await login(neighbour, "user9@example.com")
+
+    assert statuses == [401] * 5 + [429]
+    assert elsewhere.status_code == 401

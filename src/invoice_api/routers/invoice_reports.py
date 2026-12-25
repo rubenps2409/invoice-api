@@ -1,13 +1,17 @@
 """Read-only views over the user's invoices: tags, duplicates, totals and exports."""
 
+import asyncio
 import csv
 import io
 import json
+import re
+from collections.abc import Sequence
 
 from fastapi import APIRouter, Response
+from sqlalchemy import Row
 
 from invoice_api.constants import LIST_MAX_ROWS
-from invoice_api.dependencies import CurrentUserId, DbSession
+from invoice_api.dependencies import CurrentUserId, DbSession, OneExport
 from invoice_api.routers.invoice_params import Filters, Order, Sort
 from invoice_api.schemas.invoice import DuplicateCandidates, InvoiceRead, TagCount
 from invoice_api.schemas.summary import InvoiceSummary
@@ -57,6 +61,9 @@ _CSV_COLUMNS = (
     "tags",
 )
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
+# Where a spreadsheet may start another cell inside this one. In Spain and much of Europe it
+# splits a CSV at the semicolons, so "Acme;=1+1" is a formula in a cell of its own there.
+_CELL_INSIDE = re.compile(r"([;\t\r\n])(?=[\s\"]*[=+\-@])")
 
 
 def _csv_text(value: str | None) -> str:
@@ -64,6 +71,7 @@ def _csv_text(value: str | None) -> str:
     called "=HYPERLINK(...)" must stay text when the file is opened."""
     if not value:
         return ""
+    value = _CELL_INSIDE.sub(r"\1'", value)
     return f"'{value}" if value.startswith(_FORMULA_STARTS) else value
 
 
@@ -75,19 +83,10 @@ def _download(content: str, media_type: str, filename: str) -> Response:
     )
 
 
-@router.get("/export.csv", response_class=Response)
-async def export_invoices_csv(
-    db: DbSession,
-    user_id: CurrentUserId,
-    filters: Filters,
-    sort: Sort = SortField.ISSUE_DATE,
-    order: Order = SortOrder.DESC,
-):
-    """The matching invoices as a CSV file (at most 10 000 rows), for a spreadsheet."""
+def _as_csv(rows: Sequence[Row]) -> str:
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(_CSV_COLUMNS)
-    rows = await invoice_queries.export_rows(db, user_id, filters, sort, order)
     for invoice, supplier_name, tax_id, category_name in rows:
         writer.writerow(
             [
@@ -109,10 +108,35 @@ async def export_invoices_csv(
             ]
         )
     # A byte-order mark so a spreadsheet reads the accents as UTF-8.
-    return _download("\ufeff" + out.getvalue(), "text/csv; charset=utf-8", "invoices.csv")
+    return "\ufeff" + out.getvalue()
 
 
-@router.get("/export.json", response_class=Response)
+def _as_json(rows: Sequence[Row]) -> str:
+    items = []
+    for invoice, supplier_name, tax_id, category_name in rows:
+        item = InvoiceRead.model_validate(invoice).model_dump(
+            mode="json", exclude={"extracted", "review_reasons"}
+        )
+        item.update(supplier=supplier_name, supplier_tax_id=tax_id, category=category_name)
+        items.append(item)
+    return json.dumps(items, ensure_ascii=False, indent=2)
+
+
+@router.get("/export.csv", response_class=Response, dependencies=[OneExport])
+async def export_invoices_csv(
+    db: DbSession,
+    user_id: CurrentUserId,
+    filters: Filters,
+    sort: Sort = SortField.ISSUE_DATE,
+    order: Order = SortOrder.DESC,
+):
+    """The matching invoices as a CSV file (at most 10 000 rows), for a spreadsheet."""
+    rows = await invoice_queries.export_rows(db, user_id, filters, sort, order)
+    content = await asyncio.to_thread(_as_csv, rows)
+    return _download(content, "text/csv; charset=utf-8", "invoices.csv")
+
+
+@router.get("/export.json", response_class=Response, dependencies=[OneExport])
 async def export_invoices_json(
     db: DbSession,
     user_id: CurrentUserId,
@@ -121,14 +145,6 @@ async def export_invoices_json(
     order: Order = SortOrder.DESC,
 ):
     """The matching invoices as a JSON file (at most 10 000), amounts as exact strings."""
-    rows = []
-    found = await invoice_queries.export_rows(db, user_id, filters, sort, order)
-    for invoice, supplier_name, tax_id, category_name in found:
-        item = InvoiceRead.model_validate(invoice).model_dump(
-            mode="json", exclude={"extracted", "review_reasons"}
-        )
-        item.update(supplier=supplier_name, supplier_tax_id=tax_id, category=category_name)
-        rows.append(item)
-    return _download(
-        json.dumps(rows, ensure_ascii=False, indent=2), "application/json", "invoices.json"
-    )
+    rows = await invoice_queries.export_rows(db, user_id, filters, sort, order)
+    content = await asyncio.to_thread(_as_json, rows)
+    return _download(content, "application/json", "invoices.json")

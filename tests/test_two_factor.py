@@ -1,11 +1,15 @@
 """Second factor: the RFC 6238 code, recovery codes, replay and the login flow."""
 
 import base64
+import hashlib
+from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from invoice_api.config import settings
 from invoice_api.models import RecoveryCode, User
+from invoice_api.routers import two_factor as two_factor_router
 from invoice_api.services import totp
 from tests.conftest import PASSWORD, create_user
 
@@ -63,7 +67,9 @@ async def enable(client, headers, offset=0):
     secret = secret_of(setup)
     step = totp.current_step() + offset
     response = await client.post(
-        f"{URL}/enable", json={"code": totp.code_at(secret, step)}, headers=headers
+        f"{URL}/enable",
+        json={"password": PASSWORD, "code": totp.code_at(secret, step)},
+        headers=headers,
     )
     assert response.status_code == 200, response.text
     return secret, response.json()["recovery_codes"], step
@@ -112,7 +118,9 @@ async def test_enabling_needs_the_right_code(client, account):
     _, headers = account
     await client.post(f"{URL}/setup", headers=headers)
 
-    wrong = await client.post(f"{URL}/enable", json={"code": "000000"}, headers=headers)
+    wrong = await client.post(
+        f"{URL}/enable", json={"password": PASSWORD, "code": "000000"}, headers=headers
+    )
 
     assert wrong.status_code == 422
     assert (await client.get(URL, headers=headers)).json()["enabled"] is False
@@ -121,7 +129,9 @@ async def test_enabling_needs_the_right_code(client, account):
 async def test_enabling_without_a_setup_is_422(client, account):
     _, headers = account
 
-    response = await client.post(f"{URL}/enable", json={"code": "123456"}, headers=headers)
+    response = await client.post(
+        f"{URL}/enable", json={"password": PASSWORD, "code": "123456"}, headers=headers
+    )
 
     assert response.status_code == 422
 
@@ -253,14 +263,16 @@ async def test_new_recovery_codes_replace_the_old(client, account):
     email, headers = account
     _, old, _ = await enable(client, headers)
 
-    wrong = await client.post(
-        f"{URL}/recovery-codes", json={"password": "nope-nope"}, headers=headers
-    )
-    fresh = await client.post(
-        f"{URL}/recovery-codes", json={"password": PASSWORD}, headers=headers
-    )
+    async def renew(password, code):
+        body = {"password": password, "code": code}
+        return await client.post(f"{URL}/recovery-codes", json=body, headers=headers)
 
-    assert wrong.status_code == 422
+    wrong_password = await renew("nope-nope", old[1])
+    wrong_code = await renew(PASSWORD, "00000-00000")
+    fresh = await renew(PASSWORD, old[1])
+
+    assert wrong_password.status_code == wrong_code.status_code == 422
+    assert wrong_code.json()["code"] == "wrong_code"
     new = fresh.json()["recovery_codes"]
     assert len(new) == 8 and not set(new) & set(old)
     assert (await login(client, email, old[0])).status_code == 401
@@ -277,7 +289,9 @@ async def test_the_endpoints_that_need_it_say_it_is_not_enabled(client, account)
     ).status_code == 409
     assert (
         await client.post(
-            f"{URL}/recovery-codes", json={"password": PASSWORD}, headers=headers
+            f"{URL}/recovery-codes",
+            json={"password": PASSWORD, "code": "123456"},
+            headers=headers,
         )
     ).status_code == 409
 
@@ -306,3 +320,72 @@ async def test_two_factor_is_private_to_each_account(client, account, headers_b)
     await enable(client, headers)
 
     assert (await client.get(URL, headers=headers_b)).json()["enabled"] is False
+
+
+# --- a stolen session is not enough ------------------------------------------------------
+
+
+async def test_enabling_needs_the_password(client, account):
+    """Otherwise a stolen session could turn it on with its own app and lock the owner out."""
+    _, headers = account
+    setup = (await client.post(f"{URL}/setup", headers=headers)).json()
+    code = totp.code_at(secret_of(setup), totp.current_step())
+
+    without = await client.post(f"{URL}/enable", json={"code": code}, headers=headers)
+    wrong = await client.post(
+        f"{URL}/enable", json={"password": "not-it", "code": code}, headers=headers
+    )
+
+    assert without.status_code == wrong.status_code == 422
+    assert wrong.json()["code"] == "wrong_password"
+    assert (await client.get(URL, headers=headers)).json()["enabled"] is False
+
+
+@pytest.mark.parametrize("path", ["/disable", "/recovery-codes"])
+async def test_guessing_codes_with_the_password_is_limited(client, account, monkeypatch, path):
+    monkeypatch.setattr(settings, "PASSWORD_CHECK_MAX_FAILURES", 3)
+    _, headers = account
+    await enable(client, headers)
+
+    statuses = [
+        (
+            await client.post(
+                f"{URL}{path}", json={"password": PASSWORD, "code": code}, headers=headers
+            )
+        ).status_code
+        for code in ("000000", "111111", "222222", "333333")
+    ]
+
+    assert statuses == [422, 422, 422, 429]
+
+
+async def test_a_setup_that_was_already_running_cannot_change_the_secret_once_enabled(
+    client, db, account, monkeypatch
+):
+    """/setup found it off, and it was turned on before the secret was written."""
+    _, headers = account
+    real_lock = two_factor_router.lock_account
+
+    async def turned_on_meanwhile(db, user_id, token_version):
+        await db.execute(
+            update(User).values(totp_enabled_at=datetime.now(UTC)),
+            execution_options={"synchronize_session": False},
+        )
+        await real_lock(db, user_id, token_version)
+
+    monkeypatch.setattr(two_factor_router, "lock_account", turned_on_meanwhile)
+
+    assert (await client.post(f"{URL}/setup", headers=headers)).status_code == 409
+    assert await db.scalar(select(User.totp_salt)) is None
+
+
+async def test_recovery_codes_stored_the_old_way_still_work(client, db, account):
+    email, headers = account
+    _, codes, _ = await enable(client, headers)
+    old = hashlib.sha256(codes[0].replace("-", "").encode()).hexdigest()
+    row = (await db.scalars(select(RecoveryCode).order_by(RecoveryCode.id))).first()
+    assert row.code_hash != old  # new ones need the server's secret
+    row.code_hash = old
+    await db.commit()
+
+    assert (await login(client, email, codes[0])).status_code == 200

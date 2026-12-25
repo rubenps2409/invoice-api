@@ -2,11 +2,11 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
-from invoice_api.models import LlmCall
+from invoice_api.models import LlmCall, User
 from invoice_api.models.llm_call import LLM_CALL_COST_SCALE, LLM_CALL_DETAIL_MAX_LENGTH
 from invoice_api.services.extraction import Attempt
 
@@ -59,13 +59,18 @@ async def record_attempts(
     The commit is deliberate: the tokens were spent whether or not the rest of
     the request succeeds, so this log must survive a later rollback or error.
     """
+    # Held until the commit. If the account was deleted while the model worked, the cost
+    # still counts for the budget of the whole service, without a user.
+    owner_id = await db.scalar(
+        select(User.id).where(User.id == user_id).with_for_update(read=True, key_share=True)
+    )
     calls = []
     for attempt in attempts:
         used_model = attempt.model or model
         input_price, output_price = _prices_of(used_model)
         calls.append(
             LlmCall(
-                user_id=user_id,
+                user_id=owner_id,
                 purpose=purpose,
                 model=used_model,
                 outcome=attempt.outcome,

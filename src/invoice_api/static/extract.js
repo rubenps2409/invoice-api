@@ -1,5 +1,5 @@
 import { h, clear, focusHeading } from "./dom.js";
-import { request, explain } from "./api.js";
+import { request, explain, session } from "./api.js";
 import { text } from "./strings.js";
 import { money, isoDate, isZero, negate, fileSize } from "./format.js";
 import { store } from "./store.js";
@@ -237,8 +237,10 @@ export function extractView(ctx) {
   const loadNames = () => store.load().catch(() => {});
 
   function extractFiles(files) {
+    const mine = session.number;
     return many(files.length, async (results) => {
       for (const file of files) {
+        if (session.number !== mine) break; // signed out: the rest must not go to the next session
         try {
           const { invoice, replay } = await requestExtraction("/invoices/extract-file", { file });
           if (!store.suppliers.has(invoice.supplier_id)) await loadNames();

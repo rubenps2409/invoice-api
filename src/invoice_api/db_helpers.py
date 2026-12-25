@@ -1,12 +1,25 @@
 from collections.abc import Mapping
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from fastapi import status
 from psycopg.errors import ForeignKeyViolation, UniqueViolation
+from sqlalchemy import Row, Select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.errors import ApiError, Problem
+
+_ROWS_PER_PART = 500
+
+
+async def read_in_parts(db: AsyncSession, stmt: Select) -> list[Row[Any]]:
+    """Every row of a long list. Turning rows into objects is work for the event loop, so it
+    is done in parts, and the requests of the others get their turn in between."""
+    result = await db.stream(stmt.execution_options(yield_per=_ROWS_PER_PART))
+    rows: list[Row[Any]] = []
+    async for part in result.partitions():
+        rows.extend(part)
+    return rows
 
 
 def _raise_conflict(problem: Problem) -> NoReturn:

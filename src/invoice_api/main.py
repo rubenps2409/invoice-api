@@ -53,6 +53,11 @@ UPLOAD_PATHS = (
     f"{LEGACY_API_PREFIX}/invoices/extract-file",
 )
 UPLOAD_OVERHEAD_BYTES = 64 * 1024
+# The JSON that anybody can send without an account: an address, a password or a code.
+# With the general limit, a body of tens of thousands of wrong fields would keep the server
+# busy listing its errors.
+_PUBLIC_FORMS = ("register", "forgot-password", "reset-password", "verify-email")
+_PUBLIC_FORM_BYTES = 8 * 1024
 # Where the browser reports what the page's Content-Security-Policy blocked.
 CSP_REPORT_PATH = f"{API_PREFIX}{csp_report.PATH}"
 
@@ -214,16 +219,21 @@ async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
     )
 
 
+# Field errors shown for one request. A body can be made to have tens of thousands.
+_MAX_FIELD_ERRORS = 20
+
+
 async def invalid_request(request: Request, exc: RequestValidationError) -> Response:
+    found = exc.errors()[:_MAX_FIELD_ERRORS]
     if not _wants_problem(request):
         return JSONResponse(
             {
-                "detail": jsonable_encoder(exc.errors()),
+                "detail": jsonable_encoder(found),
                 "code": ErrorCode.VALIDATION_ERROR,
             },
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         )
-    errors = jsonable_encoder(exc.errors(), exclude={"input", "ctx"})
+    errors = jsonable_encoder(found, exclude={"input", "ctx"})
     return _problem(
         request,
         status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -283,6 +293,11 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
         limits={
             **dict.fromkeys(UPLOAD_PATHS, settings.MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD_BYTES),
             CSP_REPORT_PATH: csp_report.MAX_BYTES,
+            **{
+                f"{prefix}/auth/{name}": _PUBLIC_FORM_BYTES
+                for prefix in (API_PREFIX, LEGACY_API_PREFIX)
+                for name in _PUBLIC_FORMS
+            },
         },
     )
     app.add_middleware(RequestLogMiddleware)

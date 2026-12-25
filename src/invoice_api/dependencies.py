@@ -1,7 +1,9 @@
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import BackgroundTasks, Depends, Path, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
@@ -11,6 +13,8 @@ from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauth
 from invoice_api.models import ApiKeyScope, User
 from invoice_api.security import decode_access_token
 from invoice_api.services.api_keys import authenticate as authenticate_key
+from invoice_api.services.concurrency import Slots, TooManyInFlight
+from invoice_api.services.devices import client_place
 from invoice_api.services.rate_limit import RateLimitExceeded
 from invoice_api.services.request_limiter import limiter
 from invoice_api.services.webhooks import Notifier, Sender, get_sender
@@ -19,7 +23,10 @@ _MAX_PAGE_SIZE = 100
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/v1/auth/login")
 
-DbSession = Annotated[AsyncSession, Depends(get_db)]
+# "function": the session is closed before the answer is sent. With the default it would keep
+# its connection until the client has read the answer and the background tasks (webhooks,
+# emails) have ended, and a few slow ones would leave nobody else a connection.
+DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 AccessToken = Annotated[str, Depends(oauth2_scheme)]
 
@@ -34,6 +41,12 @@ _TOO_MANY_EXTRACTIONS = Problem(
 )
 
 
+def too_many_extractions(retry_after_seconds: int) -> ApiError:
+    return retry_later(
+        status.HTTP_429_TOO_MANY_REQUESTS, _TOO_MANY_EXTRACTIONS, retry_after_seconds
+    )
+
+
 def _hit_or_429(key: str, limit: int, problem: Problem) -> None:
     try:
         limiter.hit(key, limit)
@@ -43,8 +56,13 @@ def _hit_or_429(key: str, limit: int, problem: Problem) -> None:
         ) from exc
 
 
-def _hit_user_limit(user: User) -> None:
-    _hit_or_429(f"user:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER, _TOO_MANY_REQUESTS)
+def _hit_user_limit(user: User, *, by_key: bool = False) -> None:
+    """Keys are counted apart from sessions: whoever holds a leaked key could otherwise use
+    up the requests that its owner needs to sign in and revoke it."""
+    source = "keys" if by_key else "user"
+    _hit_or_429(
+        f"{source}:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER, _TOO_MANY_REQUESTS
+    )
 
 
 async def get_current_user(token: AccessToken, db: DbSession, request: Request) -> User:
@@ -60,7 +78,7 @@ async def get_current_user(token: AccessToken, db: DbSession, request: Request) 
             status.HTTP_403_FORBIDDEN,
             Problem(ErrorCode.READ_ONLY_KEY, "This API key is read-only"),
         )
-    _hit_user_limit(user)
+    _hit_user_limit(user, by_key=True)
     return user
 
 
@@ -77,6 +95,20 @@ async def _session_user(token: str, db: AsyncSession) -> User:
         raise unauthorized(_BAD_CREDENTIALS)
     _hit_user_limit(user)
     return user
+
+
+async def lock_account(db: AsyncSession, user_id: int, token_version: int) -> None:
+    """Hold the account's row until the transaction ends, or answer 401 if the session that
+    asked (`token_version`) was ended meanwhile.
+
+    For what changes how the account can be reached. Without it, a request that was already
+    running when the owner reset the password could still set another one, or leave a key or
+    a webhook behind. It also makes counting and adding (keys, webhooks) one step."""
+    current = await db.scalar(
+        select(User.token_version).where(User.id == user_id).with_for_update(key_share=True)
+    )
+    if current != token_version:
+        raise unauthorized(_BAD_CREDENTIALS)
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
@@ -123,11 +155,30 @@ async def get_current_user_id(user: CurrentUser) -> int:
 CurrentUserId = Annotated[int, Depends(get_current_user_id)]
 
 
+_exports = Slots(running=1)
+_EXPORT_RETRY_AFTER_SECONDS = 5
+
+
+async def one_export_at_a_time(user_id: CurrentUserId) -> AsyncGenerator[None]:
+    """A download reads everything the user has: one at a time each."""
+    try:
+        async with _exports.slot(user_id):
+            yield
+    except TooManyInFlight as exc:
+        raise retry_later(
+            status.HTTP_429_TOO_MANY_REQUESTS, _TOO_MANY_REQUESTS, _EXPORT_RETRY_AFTER_SECONDS
+        ) from exc
+
+
+# "function", like the session it needs: over when the file is built, not when it is sent.
+OneExport = Depends(one_export_at_a_time, scope="function")
+
+
 async def get_client_ip(request: Request) -> str:
-    """The IP the server sees. Behind a proxy that is the proxy's, unless uvicorn
-    runs with --proxy-headers and --forwarded-allow-ips set to the proxy: never
-    read X-Forwarded-For here, any client could forge it."""
-    return request.client.host if request.client else "unknown"
+    """The IP the server sees, as `client_place` groups them. Behind a proxy that is the
+    proxy's, unless uvicorn runs with --proxy-headers and --forwarded-allow-ips set to
+    the proxy: never read X-Forwarded-For here, any client could forge it."""
+    return client_place(request.client.host) if request.client else "unknown"
 
 
 ClientIp = Annotated[str, Depends(get_client_ip)]
