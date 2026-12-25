@@ -257,3 +257,19 @@ async def test_the_trash_list_is_capped(client, db, headers_a, supplier, monkeyp
     listed = await trash(client, headers_a)
 
     assert [item["number"] for item in listed] == ["CAP-2", "CAP-1"]  # the newest first
+
+
+async def test_an_expired_item_cannot_be_restored_even_if_nobody_listed_the_trash(
+    client, db, headers_a, supplier, make_invoice
+):
+    created = await make_invoice(headers_a, supplier["id"])
+    await client.delete(f"{URL}/{created['id']}", headers=headers_a)
+    item = (await db.scalars(select(InvoiceTrash))).one()
+    await db.execute(
+        update(InvoiceTrash).values(deleted_at=datetime.now(UTC) - timedelta(days=40))
+    )
+    await db.commit()
+
+    restored = await client.post(f"{URL}/trash/{item.id}/restore", headers=headers_a)
+
+    assert restored.status_code == 404

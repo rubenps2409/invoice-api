@@ -377,3 +377,12 @@ def test_the_currency_must_not_contradict_the_text(text, currency, flagged):
 
 def test_a_scan_has_no_text_to_contradict():
     assert ReviewReason.CURRENCY_MISMATCH not in reasons(text=None)
+
+
+def test_a_brazilian_real_is_not_taken_for_a_dollar_mismatch():
+    assert ReviewReason.CURRENCY_MISMATCH not in reasons(
+        extracted(currency="BRL"), text=TEXT + " R$ 121,00"
+    )
+    assert ReviewReason.CURRENCY_MISMATCH in reasons(
+        extracted(currency="USD"), text=TEXT + " R$ 121,00"
+    )

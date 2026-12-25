@@ -222,3 +222,28 @@ async def test_the_csv_has_the_new_columns(client, headers_a, supplier, make_inv
     header, row = response.text.lstrip("\ufeff").splitlines()[:2]
     assert header.endswith("due_date,paid_at,tags")
     assert "2026-04-14" in row
+
+
+async def test_a_due_date_is_not_a_model_correction_and_does_not_confirm(
+    client, headers_a, supplier, db
+):
+    from sqlalchemy import select
+
+    from invoice_api.main import app
+    from invoice_api.models import InvoiceCorrection
+    from invoice_api.services.extraction import get_extractor
+    from tests.test_extract_endpoint import FakeExtractor, succeed
+
+    app.dependency_overrides[get_extractor] = lambda: FakeExtractor(succeed())
+    created = (
+        await client.post(
+            f"{URL}/extract", json={"text": "invoice 1 total 121,00 EUR"}, headers=headers_a
+        )
+    ).json()
+    await client.post(f"{URL}/{created['id']}/review", headers=headers_a)  # no-op if unflagged
+
+    await client.patch(
+        f"{URL}/{created['id']}", json={"due_date": "2027-01-31"}, headers=headers_a
+    )
+
+    assert (await db.scalars(select(InvoiceCorrection))).all() == []

@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Annotated, Any
 
@@ -49,6 +50,8 @@ from invoice_api.services.pdf_text import (
 )
 from invoice_api.services.usage_limits import UsageLimitExceeded, UsageScope, check_budget
 from invoice_api.services.webhooks import CREATED, Notifier
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -239,6 +242,18 @@ async def extract_batch(
             results.append(
                 BatchItemResult(
                     index=index, status_code=exc.status_code, detail=str(exc.detail)
+                )
+            )
+            continue
+        except Exception:
+            # Whatever else went wrong with one text must not lose what the others made.
+            logger.exception("batch extraction: item %s failed", index)
+            await db.rollback()
+            results.append(
+                BatchItemResult(
+                    index=index,
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="Something went wrong with this text",
                 )
             )
             continue

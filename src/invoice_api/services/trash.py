@@ -89,8 +89,9 @@ async def restore(db: AsyncSession, user_id: int, item: InvoiceTrash) -> Invoice
     """Put a trashed invoice back as a new row. Raises SupplierGone if its supplier is gone.
 
     A category that was deleted meanwhile is dropped (the invoice is restored without one).
-    A number that was taken meanwhile makes the commit fail with the usual unique error,
-    which the caller turns into the usual 409."""
+    The change history and the recorded corrections belong to the old row and are not
+    restored. A number that was taken meanwhile makes the commit fail with the usual unique
+    error, which the caller turns into the usual 409."""
     data = _from_json(item.payload)
     supplier = await db.scalar(
         select(Supplier.id).where(

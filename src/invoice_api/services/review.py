@@ -54,13 +54,22 @@ _CODES = (
 _CODE_PATTERN = re.compile(rf"(?<![A-Za-z])({'|'.join(_CODES)})(?![A-Za-z])")
 
 
+def _has_symbol(text: str, symbol: str) -> bool:
+    """A bare sign: not the tail of R$, NT$, US$ and the like."""
+    return re.search(rf"(?<![A-Za-z]){re.escape(symbol)}", text) is not None
+
+
 def currency_contradicts(text: str, currency: str) -> bool:
     """True if the text names currencies and the returned one is not among them. A text
     that names none says nothing: it is not a contradiction."""
     codes = set(_CODE_PATTERN.findall(text))
+    if not codes and re.search(r"R\$", text):
+        codes = {"BRL"}
     if codes:
         return currency not in codes
-    named = set().union(*(c for symbol, c in _SYMBOL_CURRENCIES.items() if symbol in text))
+    named = set().union(
+        *(c for symbol, c in _SYMBOL_CURRENCIES.items() if _has_symbol(text, symbol))
+    )
     return bool(named) and currency not in named
 
 

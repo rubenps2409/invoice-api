@@ -113,6 +113,8 @@ _SORT_COLUMNS = {
     "number": Invoice.number,
 }
 _SEARCH_MAX_LENGTH = 100
+# Fields the model never extracts: changing them says nothing about its accuracy.
+_NOT_EXTRACTED = frozenset({"status", "paid_at", "tags", "due_date"})
 # Lists that are not paged (trash, tags) stop here, whatever the user has accumulated.
 _LIST_MAX_ROWS = 500
 
@@ -325,6 +327,7 @@ def _trashed(item: InvoiceTrash) -> TrashedInvoice:
 
 
 async def _get_owned_trash(db: DbSession, trash_id: int, user_id: int) -> InvoiceTrash:
+    await purge_expired(db, user_id)  # what expired is gone, listed or not
     item = await db.scalar(
         select(InvoiceTrash).where(
             InvoiceTrash.id == trash_id, InvoiceTrash.user_id == user_id
@@ -649,7 +652,7 @@ async def update_invoice(
         corrected = [
             field
             for field, value in changes.items()
-            if field not in ("status", "paid_at", "tags") and getattr(invoice, field) != value
+            if field not in _NOT_EXTRACTED and getattr(invoice, field) != value
         ]
         db.add_all(InvoiceCorrection(invoice_id=invoice.id, field=f) for f in corrected)
         if corrected and invoice.needs_review:
@@ -723,7 +726,14 @@ async def delete_invoice(
     invoice_id: IdPath, db: DbSession, user_id: CurrentUserId, notify: NotifierDep
 ):
     """Moves the invoice to the trash, where it can be restored for a while."""
-    invoice = await _get_owned_invoice(db, invoice_id, user_id)
+    # Locked: two simultaneous deletes must not both move the row to the trash.
+    invoice = await db.scalar(
+        select(Invoice)
+        .where(Invoice.id == invoice_id, Invoice.user_id == user_id)
+        .with_for_update()
+    )
+    if invoice is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invoice not found")
     await move_to_trash(db, invoice)
     await db.commit()
     await notify.invoice(DELETED, user_id, invoice)

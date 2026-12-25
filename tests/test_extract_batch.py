@@ -154,3 +154,18 @@ async def test_every_text_of_a_batch_counts_against_the_minute_limit(
 
     assert [r["status_code"] for r in results] == [201, 201, 201, 429, 429]
     assert "Too many extractions" in results[3]["detail"]
+
+
+async def test_an_unexpected_failure_in_one_text_does_not_lose_the_others(
+    client, headers_a, use_sequence
+):
+    use_sequence(
+        succeed(invoice_number="Z-1"),
+        RuntimeError("boom"),
+        succeed(invoice_number="Z-3"),
+    )
+
+    results = (await post(client, headers_a, "a", "b", "c")).json()["results"]
+
+    assert [r["status_code"] for r in results] == [201, 500, 201]
+    assert "boom" not in str(results)
