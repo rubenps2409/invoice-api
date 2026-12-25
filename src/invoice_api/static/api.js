@@ -8,7 +8,7 @@ const TOKEN_KEY = "invoice-api.token";
 const SLOW_AFTER_MS = 2500;
 const TIMEOUT_MS = 120_000;
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(status, detail, retryAfter = null, code = null) {
     super(detail);
     this.status = status;
@@ -71,16 +71,43 @@ function describe(body, status) {
   return status >= 500 ? text.errors.generic : `HTTP ${status}`;
 }
 
-export async function request(method, path, { json, form, file, query, auth = true, withTotal = false, withMeta = false } = {}) {
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch {
+    return null; // no body (204), or not JSON
+  }
+}
+
+// One call to the API: the response if it went well, or else an ApiError.
+async function send(method, path, { query, headers = {}, body, auth = true, signal } = {}) {
   const url = new URL(`/api/v1${path}`, window.location.origin);
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
   }
+  const token = auth ? session.token : null;
+  if (token) headers.Authorization = `Bearer ${token}`;
 
+  let response;
+  try {
+    response = await fetch(url, { method, headers, body, signal });
+  } catch {
+    throw new ApiError(0, navigator.onLine === false ? text.errors.offline : text.errors.network);
+  }
+  if (response.ok) return response;
+
+  const payload = await readJson(response);
+  if (response.status === 401 && token) {
+    session.clear();
+    onUnauthorized();
+  }
+  const seconds = Number(response.headers.get("Retry-After"));
+  const retryAfter = Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+  throw new ApiError(response.status, describe(payload, response.status), retryAfter, payload?.code);
+}
+
+export async function request(method, path, { json, form, file, query, auth = true, withTotal = false, withMeta = false } = {}) {
   const headers = { Accept: "application/json" };
-  const token = session.token;
-  if (auth && token) headers.Authorization = `Bearer ${token}`;
-
   let body;
   if (json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -103,31 +130,8 @@ export async function request(method, path, { json, form, file, query, auth = tr
   }, SLOW_AFTER_MS);
 
   try {
-    let response;
-    try {
-      response = await fetch(url, { method, headers, body, signal: controller.signal });
-    } catch {
-      throw new ApiError(0, navigator.onLine === false ? text.errors.offline : text.errors.network);
-    }
-
-    const retryHeader = Number(response.headers.get("Retry-After"));
-    const retryAfter = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : null;
-    let payload = null;
-    if (response.status !== 204) {
-      try {
-        payload = await response.json();
-      } catch {
-        payload = null;
-      }
-    }
-
-    if (!response.ok) {
-      if (response.status === 401 && auth && token) {
-        session.clear();
-        onUnauthorized();
-      }
-      throw new ApiError(response.status, describe(payload, response.status), retryAfter, payload?.code);
-    }
+    const response = await send(method, path, { query, headers, body, auth, signal: controller.signal });
+    const payload = await readJson(response);
     if (withMeta) return { data: payload, status: response.status };
     if (withTotal) {
       // A list endpoint tells how many items match, whatever the page.
@@ -148,31 +152,7 @@ export async function request(method, path, { json, form, file, query, auth = tr
 // Fetches a file with the session's token and hands it to the browser as a download. A plain
 // link cannot do it: the token travels in a header, not in the address.
 export async function download(path, { query, filename }) {
-  const url = new URL(`/api/v1${path}`, window.location.origin);
-  for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, value);
-  }
-  const headers = {};
-  if (session.token) headers.Authorization = `Bearer ${session.token}`;
-  let response;
-  try {
-    response = await fetch(url, { headers });
-  } catch {
-    throw new ApiError(0, text.errors.network);
-  }
-  if (!response.ok) {
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch {
-      payload = null;
-    }
-    if (response.status === 401 && session.token) {
-      session.clear();
-      onUnauthorized();
-    }
-    throw new ApiError(response.status, describe(payload, response.status), null, payload?.code);
-  }
+  const response = await send("GET", path, { query });
   const blob = await response.blob();
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);

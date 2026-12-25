@@ -5,6 +5,7 @@ import { h } from "./dom.js";
 import { text } from "./strings.js";
 import { openDialog } from "./dialog.js";
 import { readPref, writePref } from "./prefs.js";
+import { check } from "./ui.js";
 
 const enabled = () => readPref("shortcuts") !== false;
 
@@ -31,7 +32,7 @@ export function openShortcutsHelp(tabs) {
         line("?", text.shortcuts.help),
         line("Esc", text.shortcuts.close),
       ),
-      h("div", { class: "check" }, toggle, h("label", { for: "shortcuts-on" }, text.shortcuts.enable)),
+      check(toggle, text.shortcuts.enable),
     ],
   });
 }
@@ -45,8 +46,14 @@ export function installShortcuts({ tabs, go, active }) {
     if (tab) {
       go(tab);
     } else if (event.key === "/") {
-      if (!document.getElementById("f-q")) go("invoices");
-      document.getElementById("f-q")?.focus();
+      const focusSearch = () => document.getElementById("f-q")?.focus();
+      if (document.getElementById("f-q")) {
+        focusSearch();
+      } else {
+        // The tab is drawn when the address changes, by a listener that is older than this one.
+        window.addEventListener("hashchange", focusSearch, { once: true });
+        go("invoices");
+      }
     } else if (event.key === "?") {
       openShortcutsHelp(tabs);
     } else {

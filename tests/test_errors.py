@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import invoice_api
+from invoice_api.config import settings
 from invoice_api.errors import ErrorCode
 from invoice_api.main import _STATIC_DIR
 from tests.conftest import PASSWORD, create_user
@@ -101,11 +102,24 @@ async def test_a_problem_document_carries_the_code_too(client):
     assert response.headers["www-authenticate"] == "Bearer"
 
 
+async def test_a_missing_model_key_is_an_error_like_the_others(client, headers_a, monkeypatch):
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", None)
+    request = {"json": {"text": "An invoice"}, "headers": dict(headers_a)}
+
+    plain = await client.post("/api/v1/invoices/extract", **request)
+    request["headers"]["Accept"] = "application/problem+json"
+    problem = await client.post("/api/v1/invoices/extract", **request)
+
+    assert plain.status_code == problem.status_code == 503
+    assert plain.json()["code"] == problem.json()["code"] == "extraction_not_configured"
+    assert problem.headers["content-type"] == "application/problem+json"
+
+
 def test_no_route_raises_an_error_without_a_code():
     offenders = [
         path.name
         for path in SOURCE.rglob("*.py")
-        if path.name not in {"errors.py", "main.py"}
+        if path.name != "errors.py"
         and re.search(r"\bHTTPException\(", path.read_text(encoding="utf-8"))
     ]
 

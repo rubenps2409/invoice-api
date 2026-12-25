@@ -4,11 +4,12 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
 from invoice_api.models import Category, Invoice, InvoiceStatus, InvoiceTrash, Supplier
+from invoice_api.ownership import find_owned
 
 # What is kept of an invoice. Corrections are not: they belong to the live row.
 _FIELDS = (
@@ -93,20 +94,11 @@ async def restore(db: AsyncSession, user_id: int, item: InvoiceTrash) -> Invoice
     restored. A number that was taken meanwhile makes the commit fail with the usual unique
     error, which the caller turns into the usual 409."""
     data = _from_json(item.payload)
-    supplier = await db.scalar(
-        select(Supplier.id).where(
-            Supplier.id == data["supplier_id"], Supplier.user_id == user_id
-        )
-    )
-    if supplier is None:
+    if await find_owned(db, Supplier, data["supplier_id"], user_id) is None:
         raise SupplierGone
-    if data["category_id"] is not None and (
-        await db.scalar(
-            select(Category.id).where(
-                Category.id == data["category_id"], Category.user_id == user_id
-            )
-        )
-        is None
+    category_id = data["category_id"]
+    if category_id is not None and (
+        await find_owned(db, Category, category_id, user_id) is None
     ):
         data["category_id"] = None
     invoice = Invoice(user_id=user_id, **data)

@@ -706,12 +706,6 @@ textarea {
   white-space: nowrap;
 }
 
-.more {
-  display: flex;
-  justify-content: center;
-  margin-top: 1rem;
-}
-
 .empty {
   padding: 2.5rem 1rem;
   text-align: center;
@@ -766,7 +760,7 @@ textarea {
   color: var(--ink);
 }
 
-.chip-btn.danger {
+.chip-btn.armed {
   background: var(--danger-bg);
   color: var(--danger);
 }
@@ -869,6 +863,7 @@ textarea {
 
 .link {
   font: inherit;
+  text-align: left;
   background: none;
   border: 0;
   padding: 0.4rem 0;
@@ -891,11 +886,6 @@ textarea {
 }
 
 .privacy,
-.fine {
-  font-size: 0.82rem;
-  color: var(--muted);
-}
-
 /* --- review ---------------------------------------------------------------------------- */
 
 .badges {
@@ -919,14 +909,8 @@ textarea {
   margin: 1rem 0;
 }
 
-.review-box h3,
 .review-box p {
   margin: 0 0 0.4rem;
-}
-
-.review-box ul {
-  margin: 0.3rem 0 0.7rem 1.2rem;
-  padding: 0;
 }
 
 tr.flagged td:first-child {
@@ -941,6 +925,10 @@ tr.flagged td:first-child {
   gap: 0.75rem;
   align-items: flex-end;
   margin: 1rem 0;
+}
+
+.filters > .check {
+  min-height: 2.75rem;
 }
 
 .filters .grow {
@@ -1065,16 +1053,12 @@ tr.flagged td:first-child {
   flex-direction: column;
 }
 
-.danger-text {
-  color: var(--danger);
-}
-
+.danger-text,
 .danger-title {
   color: var(--danger);
 }
 
-.btn.armed,
-.danger-text.armed {
+.btn.armed {
   background: var(--danger);
   color: var(--on-accent);
   border-color: var(--danger);
@@ -1199,7 +1183,7 @@ tr.flagged td:first-child {
 /* Security section: secrets and keys are shown to be copied. */
 .secret {
   padding: 0.6rem 0.75rem;
-  border: 1px dashed var(--line, currentColor);
+  border: 1px dashed var(--line);
   border-radius: 6px;
   overflow-wrap: anywhere;
   user-select: all;
@@ -1218,11 +1202,12 @@ tr.flagged td:first-child {
 }
 
 .tag {
+  white-space: nowrap;
   padding: 0 0.4rem;
   border: 1px solid var(--line);
   border-radius: 999px;
   font-size: 0.75rem;
-  color: var(--muted, inherit);
+  color: var(--muted);
 }
 
 .badge.overdue {
@@ -1448,7 +1433,6 @@ kbd {
   .card,
   .table-wrap {
     border: 0;
-    box-shadow: none;
     overflow: visible;
   }
 

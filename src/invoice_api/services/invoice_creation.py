@@ -7,7 +7,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from invoice_api.constants import INVOICE_DUPLICATE_DETAIL
 from invoice_api.models import Category, Invoice, InvoiceStatus, Supplier
 from invoice_api.models.invoice import INVOICE_NUMBER_UNIQUE
 from invoice_api.models.supplier import SUPPLIER_NAME_MAX_LENGTH
@@ -175,6 +174,6 @@ async def create_invoice_from_extraction(
             isinstance(cause, UniqueViolation)
             and cause.diag.constraint_name == INVOICE_NUMBER_UNIQUE
         ):
-            raise DuplicateInvoiceError(INVOICE_DUPLICATE_DETAIL) from exc
+            raise DuplicateInvoiceError from exc
         raise
     return invoice

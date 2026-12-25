@@ -51,7 +51,7 @@ def check_merged(invoice: Invoice, changes: dict[str, Any]) -> None:
     try:
         check_due_date(
             changes.get("issue_date", invoice.issue_date),
-            changes["due_date"] if "due_date" in changes else invoice.due_date,
+            changes.get("due_date", invoice.due_date),
         )
     except ValueError as exc:
         raise InvalidDueDate(str(exc)) from exc
@@ -109,4 +109,4 @@ def _history_text(value: object) -> str | None:
         return None
     if isinstance(value, list):
         return ", ".join(value) or None
-    return value.value if isinstance(value, InvoiceStatus) else str(value)
+    return str(value)

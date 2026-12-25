@@ -75,7 +75,9 @@ def one_slot():
     return limit
 
 
-async def test_a_request_past_the_limit_gets_503_and_retry_after(client, headers_a, one_slot):
+async def test_a_request_past_the_limit_gets_503_and_retry_after(
+    client, headers_a, one_slot, caplog
+):
     extractor = GatedExtractor(succeed())
     app.dependency_overrides[get_extractor] = lambda: extractor
     first = asyncio.create_task(client.post(URL, json={"text": TEXT}, headers=headers_a))
@@ -91,6 +93,8 @@ async def test_a_request_past_the_limit_gets_503_and_retry_after(client, headers
         "detail": "Invoice extraction is temporarily unavailable",
         "code": "extraction_unavailable",
     }
+    # The caller is not told why; whoever runs the service is.
+    assert "extraction refused: too many model calls in flight" in caplog.messages
     assert (await first).status_code == 201
 
 

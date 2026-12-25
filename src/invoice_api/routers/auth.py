@@ -7,10 +7,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
-from invoice_api.constants import BEARER_SCHEME
 from invoice_api.db_helpers import commit_or_conflict
 from invoice_api.dependencies import ClientIp, DbSession, SessionUser
-from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later
+from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauthorized
 from invoice_api.models import ApiKey, AuditEventType, TokenPurpose, User
 from invoice_api.schemas.token import Token
 from invoice_api.schemas.user import (
@@ -175,13 +174,7 @@ async def _lockout_notice(
     database does the same work whether the account exists or not, so the time the answer
     takes does not tell, and the email goes out after it."""
     try:
-        await check(
-            db,
-            RateLimitAction.LOGIN_FAILED,
-            failures.key_hash,
-            limit=failures.count,
-            window=failures.window,
-        )
+        await check(db, RateLimitAction.LOGIN_FAILED, failures)
         return None
     except RateLimitExceeded:
         pass
@@ -245,33 +238,19 @@ async def login(
             has_account=user is not None,
             password_known=False,
         )
-        raise ApiError(
-            status.HTTP_401_UNAUTHORIZED,
-            _INVALID_CREDENTIALS,
-            headers={"WWW-Authenticate": BEARER_SCHEME},
-            background=notice,
-        )
+        raise unauthorized(_INVALID_CREDENTIALS, notice)
     if user.totp_enabled_at is not None:
         # The password was right: asking for the code is not a failed attempt.
         if not otp:
             await release(db, ids)
             await db.commit()
-            raise ApiError(
-                status.HTTP_401_UNAUTHORIZED,
-                _SECOND_FACTOR_REQUIRED,
-                headers={"WWW-Authenticate": BEARER_SCHEME},
-            )
+            raise unauthorized(_SECOND_FACTOR_REQUIRED)
         if not await two_factor.check_second_factor(db, user, otp):
             await db.rollback()
             notice = await _lockout_notice(
                 db, mailer, email, failures, has_account=True, password_known=True
             )
-            raise ApiError(
-                status.HTTP_401_UNAUTHORIZED,
-                _INVALID_SECOND_FACTOR,
-                headers={"WWW-Authenticate": BEARER_SCHEME},
-                background=notice,
-            )
+            raise unauthorized(_INVALID_SECOND_FACTOR, notice)
     token = _token_for(user)
     email = user.email
     new_place = settings.NEW_SIGN_IN_EMAIL and await devices.register_sign_in(db, user.id, ip)

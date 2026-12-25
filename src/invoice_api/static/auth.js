@@ -21,7 +21,7 @@ export function authView({ message, onSignedIn, onForgot, languageSwitch }) {
   let mode = "signin";
 
   const error = alertBox();
-  const info = h("p", { class: "info", role: "status", hidden: !message }, message ?? "");
+  const info = infoBox(message);
   const email = h("input", {
     id: "email",
     type: "email",

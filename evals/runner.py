@@ -17,12 +17,12 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, get_args
 
 from evals import history
 from evals.cases import CASES, EvalCase
 from evals.scoring import CaseScore, Summary, score_case, summarize
-from invoice_api.config import settings
+from invoice_api.config import Effort, OutputMode, settings
 from invoice_api.services.extraction import Attempt, ExtractionError, ExtractionResult
 from invoice_api.services.llm_usage import estimate_cost_usd
 
@@ -332,7 +332,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=("json", "tool"),
+        choices=get_args(OutputMode),
         default=None,
         help="how the model answers (default: LLM_OUTPUT_MODE); a non-default run is saved "
         "beside latest.json, never over it, so the two can be compared",
@@ -345,7 +345,7 @@ def main(argv: list[str] | None = None) -> None:
         help="its price per million tokens, input and output in USD, such as 2,10",
     )
     parser.add_argument(
-        "--effort", choices=("low", "medium", "high"), default=None, help="default: LLM_EFFORT"
+        "--effort", choices=get_args(Effort), default=None, help="default: LLM_EFFORT"
     )
     parser.add_argument(
         "--only",

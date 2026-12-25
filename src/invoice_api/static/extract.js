@@ -1,10 +1,10 @@
 import { h, clear, focusHeading } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
-import { money, isoDate, isZero, negate, fileSize, integer } from "./format.js";
+import { money, isoDate, isZero, negate, fileSize } from "./format.js";
 import { store } from "./store.js";
 import { features } from "./features.js";
-import { statusBadge, reviewBadge, reasonsText } from "./ui.js";
+import { alertBox, infoBox, show, statusBadge, reviewBadge, reviewBox } from "./ui.js";
 import { SAMPLES } from "./samples.js";
 import { batchForm, resultsList } from "./batch.js";
 
@@ -27,17 +27,6 @@ function slip(invoice, { onAnother, onViewAll, onConfirm }) {
   }
   rows.push(amount(text.fields.total, money(invoice.total_amount, currency), "total"));
 
-  const review = invoice.needs_review
-    ? h(
-        "div",
-        { class: "review-box", role: "note" },
-        h("strong", null, text.review.title),
-        h("p", null, text.review.explain),
-        h("p", { class: "hint" }, reasonsText(invoice.review_reasons)),
-        h("button", { class: "btn small", type: "button", onclick: onConfirm }, text.review.confirm),
-      )
-    : null;
-
   return h(
     "article",
     { class: "slip", "aria-labelledby": "slip-title" },
@@ -56,7 +45,7 @@ function slip(invoice, { onAnother, onViewAll, onConfirm }) {
       fact(text.fields.category, category ?? text.fields.none),
     ),
     h("table", { class: "amounts" }, h("tbody", null, rows)),
-    review,
+    reviewBox(invoice, onConfirm),
     h("p", { class: "checked" }, text.extract.checked),
     h(
       "div",
@@ -107,7 +96,7 @@ export function extractView(ctx) {
     "aria-describedby": "file-lead",
   });
   const fileName = h("span", { class: "file-name" });
-  const fileError = h("p", { class: "alert", role: "alert", hidden: true });
+  const fileError = alertBox();
   const removeFile = h(
     "button",
     { class: "btn ghost", type: "button", hidden: true, onclick: () => pick([]) },
@@ -134,7 +123,7 @@ export function extractView(ctx) {
   }
 
   async function pick(files) {
-    fileError.hidden = true;
+    show(fileError, "");
     chosen = [];
     fileName.textContent = "";
     removeFile.hidden = true;
@@ -150,8 +139,7 @@ export function extractView(ctx) {
       if (problem && files.length > 1) problem = `${file.name}: ${problem}`;
     }
     if (problem) {
-      fileError.textContent = problem;
-      fileError.hidden = false;
+      show(fileError, problem);
       fileInput.value = "";
       return;
     }
@@ -191,12 +179,12 @@ export function extractView(ctx) {
     batch.setBusy(busy);
   }
 
-  function show(...nodes) {
+  function showResult(...nodes) {
     clear(result).append(...nodes);
   }
 
   function working() {
-    show(
+    showResult(
       h(
         "div",
         { class: "working", role: "status" },
@@ -207,7 +195,7 @@ export function extractView(ctx) {
   }
 
   function failure(message) {
-    show(h("p", { class: "alert", role: "alert" }, message));
+    showResult(alertBox(message));
   }
 
   async function run(event) {
@@ -252,8 +240,8 @@ export function extractView(ctx) {
     return many(files.length, async (results) => {
       for (const file of files) {
         try {
-          const { items: invoice, replay } = await requestExtraction("/invoices/extract-file", { file });
-          await loadNames();
+          const { invoice, replay } = await requestExtraction("/invoices/extract-file", { file });
+          if (!store.suppliers.has(invoice.supplier_id)) await loadNames();
           results.success(file.name, invoice, replay);
         } catch (error) {
           results.failure(file.name, error);
@@ -290,10 +278,8 @@ export function extractView(ctx) {
   }
 
   function showSlip(invoice, { replay }) {
-    const notes = [];
-    if (replay) notes.push(h("p", { class: "info", role: "status" }, text.extract.replay));
-    show(
-      ...notes,
+    showResult(
+      ...(replay ? [infoBox(text.extract.replay)] : []),
       slip(invoice, {
         onAnother: () => {
           clear(result);
@@ -313,7 +299,7 @@ export function extractView(ctx) {
     setBusy(true);
     working();
     try {
-      const { items: invoice, replay } = await requestExtraction(path, payload);
+      const { invoice, replay } = await requestExtraction(path, payload);
       await loadNames(); // without them the slip falls back to ids
       ctx.refreshUsage();
       showSlip(invoice, { replay });
@@ -355,8 +341,8 @@ export function extractView(ctx) {
   );
 }
 
-// The server answers 200 (not 201) with this header when the same input was already extracted.
+// The server answers 200 (not 201) when the same input was already extracted.
 async function requestExtraction(path, payload) {
-  const invoice = await request("POST", path, { ...payload, withMeta: true });
-  return { items: invoice.data, replay: invoice.status === 200 };
+  const answer = await request("POST", path, { ...payload, withMeta: true });
+  return { invoice: answer.data, replay: answer.status === 200 };
 }

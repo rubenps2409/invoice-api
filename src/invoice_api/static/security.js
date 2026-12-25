@@ -3,7 +3,7 @@ import { request, explain } from "./api.js";
 import { text } from "./strings.js";
 import { dateTime } from "./format.js";
 import { webhooksSection } from "./webhooks.js";
-import { confirmButton, field, alertBox, infoBox, loading, show } from "./ui.js";
+import { alertBox, confirmButton, field, fillWith, infoBox, loading, named, show } from "./ui.js";
 
 // The second factor: turn it on with an authenticator app, keep the recovery codes, turn it off.
 function twoFactor() {
@@ -53,7 +53,7 @@ function twoFactor() {
           { onsubmit: onConfirm },
           h("p", { class: "hint" }, text.security.setupLead),
           h("p", { class: "mono secret" }, setup.secret),
-          field(text.security.code, code, { id: "tf-code" }),
+          field(text.security.code, code),
           h("button", { class: "btn primary", type: "submit" }, text.security.confirm),
         );
         async function onConfirm(event) {
@@ -108,8 +108,8 @@ function twoFactor() {
       "div",
       null,
       h("p", { class: "info" }, text.security.isOn(status.recovery_codes_left)),
-      field(text.account.currentPassword, password, { id: "tf-password" }),
-      field(text.security.codeOrRecovery, code, { id: "tf-off-code" }),
+      field(text.account.currentPassword, password),
+      field(text.security.codeOrRecovery, code),
       h(
         "div",
         { class: "actions" },
@@ -169,7 +169,7 @@ function apiKeys() {
               " ",
               h("span", { class: "mono" }, `${key.prefix}…`),
               " · ",
-              Object.hasOwn(text.security.scopes, key.scope) ? text.security.scopes[key.scope] : key.scope,
+              named(text.security.scopes, key.scope),
               " · ",
               key.revoked_at
                 ? text.security.revokedOn(dateTime(key.revoked_at))
@@ -228,8 +228,8 @@ function apiKeys() {
     h(
       "form",
       { onsubmit: onCreate },
-      field(text.security.keyName, name, { id: "key-name" }),
-      field(text.security.keyScope, scope, { id: "key-scope" }),
+      field(text.security.keyName, name),
+      field(text.security.keyScope, scope),
       h("button", { class: "btn primary", type: "submit" }, text.security.createKey),
     ),
     created,
@@ -238,34 +238,24 @@ function apiKeys() {
   );
 }
 
+async function recentEvents() {
+  const events = await request("GET", "/users/me/audit");
+  if (events.length === 0) return h("p", { class: "muted" }, text.security.noActivity);
+  return h(
+    "ul",
+    { class: "plain" },
+    events
+      .slice(0, 20)
+      .map((event) =>
+        h("li", null, dateTime(event.created_at), " · ", named(text.security.events, event.event), event.detail ? ` (${event.detail})` : ""),
+      ),
+  );
+}
+
 // What happened to the account that is worth a look.
 function activity() {
-  const body = h("div", null, loading());
-  request("GET", "/users/me/audit")
-    .then((events) => {
-      clear(body);
-      if (events.length === 0) {
-        body.append(h("p", { class: "muted" }, text.security.noActivity));
-        return;
-      }
-      body.append(
-        h(
-          "ul",
-          { class: "plain" },
-          events.slice(0, 20).map((event) =>
-            h(
-              "li",
-              null,
-              dateTime(event.created_at),
-              " · ",
-              Object.hasOwn(text.security.events, event.event) ? text.security.events[event.event] : event.event,
-              event.detail ? ` (${event.detail})` : "",
-            ),
-          ),
-        ),
-      );
-    })
-    .catch((failure) => clear(body).append(h("p", { class: "alert", role: "alert" }, explain(failure))));
+  const body = h("div");
+  fillWith(body, recentEvents);
   return h(
     "section",
     { class: "card block", "aria-labelledby": "activity-title" },

@@ -4,7 +4,7 @@ import { h, clear } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
 import { dateTime } from "./format.js";
-import { confirmButton, field, alertBox, infoBox, loading, show } from "./ui.js";
+import { alertBox, check, confirmButton, field, infoBox, loading, named, show } from "./ui.js";
 
 const EVENTS = ["invoice.created", "invoice.updated", "invoice.deleted"];
 
@@ -24,14 +24,15 @@ export function webhooksSection() {
       await action();
       await refresh();
     } catch (failure) {
+      show(info, "");
       show(error, explain(failure));
     }
   }
 
   async function test(hook, button) {
     button.disabled = true;
-    show(info, text.webhooks.testing);
     await attempt(async () => {
+      show(info, text.webhooks.testing);
       const result = await request("POST", `/webhooks/${hook.id}/test`);
       show(info, result.delivered ? text.webhooks.testOk(result.status_code) : text.webhooks.testFailed(result.status_code ?? "—"));
     });
@@ -49,7 +50,7 @@ export function webhooksSection() {
       "li",
       null,
       h("strong", { class: "mono break" }, hook.url),
-      h("p", { class: "hint" }, hook.events.map((e) => (Object.hasOwn(text.webhooks.events, e) ? text.webhooks.events[e] : e)).join(" · "), " — ", state),
+      h("p", { class: "hint" }, hook.events.map((event) => named(text.webhooks.events, event)).join(" · "), " — ", state),
       h(
         "div",
         { class: "actions" },
@@ -97,12 +98,12 @@ export function webhooksSection() {
     h(
       "form",
       { onsubmit: onCreate },
-      field(text.webhooks.url, url, { id: "wh-url" }),
+      field(text.webhooks.url, url),
       h(
         "fieldset",
         { class: "choices" },
         h("legend", null, text.webhooks.when),
-        boxes.map((box) => h("div", { class: "check" }, box, h("label", { for: box.id }, text.webhooks.events[box.value]))),
+        boxes.map((box) => check(box, text.webhooks.events[box.value])),
       ),
       h("button", { class: "btn primary", type: "submit" }, text.webhooks.add),
     ),

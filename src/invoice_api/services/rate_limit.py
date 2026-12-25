@@ -42,46 +42,6 @@ def hash_key(*parts: str) -> str:
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
-async def check(
-    db: AsyncSession,
-    action: RateLimitAction,
-    key_hash: str,
-    *,
-    limit: int,
-    window: timedelta,
-    now: datetime | None = None,
-) -> None:
-    """Raise RateLimitExceeded if the key already has `limit` events in the window."""
-    now = now or datetime.now(UTC)
-    result = await db.execute(
-        select(func.count(), func.min(RateLimitEvent.created_at)).where(
-            RateLimitEvent.action == action,
-            RateLimitEvent.key_hash == key_hash,
-            RateLimitEvent.created_at > now - window,
-        )
-    )
-    count, oldest = result.one()
-    if count >= limit:
-        # Allowed again when the oldest event of the window falls out of it.
-        wait = math.ceil((oldest + window - now).total_seconds())
-        raise RateLimitExceeded(max(wait, 1))
-
-
-async def record(
-    db: AsyncSession,
-    action: RateLimitAction,
-    *key_hashes: str,
-    now: datetime | None = None,
-) -> None:
-    """Count one event for each key. The caller commits."""
-    now = now or datetime.now(UTC)
-    db.add_all(
-        RateLimitEvent(action=action, key_hash=key_hash, created_at=now)
-        for key_hash in key_hashes
-    )
-    await _prune(db, now)
-
-
 @dataclass(frozen=True)
 class Limit:
     """At most `count` events of one key in `window`."""
@@ -89,6 +49,29 @@ class Limit:
     key_hash: str
     count: int
     window: timedelta
+
+
+async def check(
+    db: AsyncSession,
+    action: RateLimitAction,
+    limit: Limit,
+    *,
+    now: datetime | None = None,
+) -> None:
+    """Raise RateLimitExceeded if the key already has all the events its limit allows."""
+    now = now or datetime.now(UTC)
+    result = await db.execute(
+        select(func.count(), func.min(RateLimitEvent.created_at)).where(
+            RateLimitEvent.action == action,
+            RateLimitEvent.key_hash == limit.key_hash,
+            RateLimitEvent.created_at > now - limit.window,
+        )
+    )
+    count, oldest = result.one()
+    if count >= limit.count:
+        # Allowed again when the oldest event of the window falls out of it.
+        wait = math.ceil((oldest + limit.window - now).total_seconds())
+        raise RateLimitExceeded(max(wait, 1))
 
 
 async def reserve(
@@ -99,7 +82,7 @@ async def reserve(
 ) -> list[int]:
     """Check every limit and count one event for each key, as ONE step.
 
-    `check` followed by `record` leaves a gap in which a burst of concurrent requests
+    Checking first and writing later leaves a gap in which a burst of concurrent requests
     all see an empty count and all go through. Here each key is locked (a transaction
     advisory lock) while it is counted and written, so the Nth request of a burst sees
     the N-1 before it. The caller COMMITS at once, which releases the locks, and gives
@@ -113,9 +96,7 @@ async def reserve(
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"{action}:{key}", 0)))
         )
     for limit in limits:
-        await check(
-            db, action, limit.key_hash, limit=limit.count, window=limit.window, now=now
-        )
+        await check(db, action, limit, now=now)
     events = [
         RateLimitEvent(action=action, key_hash=limit.key_hash, created_at=now)
         for limit in limits

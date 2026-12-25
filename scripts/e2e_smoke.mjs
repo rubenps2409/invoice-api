@@ -189,6 +189,11 @@ try {
   // --- keyboard, theme, languages
   await key("2");
   check("a digit goes to a section", await waitFor(`location.hash === '#invoices'`));
+  await key("3");
+  await waitFor(`location.hash === '#summary'`);
+  await key("/");
+  check("/ goes to the search box from another section", await waitFor(`document.activeElement?.id === 'f-q'`));
+  await ev(`document.activeElement.blur()`);
   await key("?");
   check("? lists the shortcuts", await seen("dialog", "Keyboard shortcuts"));
   await press("✕", "dialog");
@@ -204,6 +209,16 @@ try {
     await pick("language", code);
     check(`the page speaks ${code}`, await waitFor(`document.querySelector('.tabs a')?.textContent === '${word}'`));
   }
+
+  // --- categories: deleting asks twice
+  await post("/categories", { name: "Travel" });
+  await ev(`location.hash = 'categories'`);
+  await waitFor(`document.querySelectorAll('.chip').length === 2`);
+  const chip = `[...document.querySelectorAll('.chip')].find((e) => e.textContent.includes('Travel'))?.querySelector('button')`;
+  await ev(`${chip}.click()`);
+  check("deleting a category asks first", (await ev(`${chip}.getAttribute('aria-label')`)) === "Confirm Travel");
+  await ev(`${chip}.click()`);
+  check("and then deletes it", await waitFor(`document.querySelectorAll('.chip').length === 1`));
 
   // --- a phone: nothing wider than the screen
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });

@@ -1,10 +1,10 @@
-import { h, clear } from "./dom.js";
-import { request, explain } from "./api.js";
+import { h } from "./dom.js";
+import { request } from "./api.js";
 import { text } from "./strings.js";
 import { money } from "./format.js";
 import { store } from "./store.js";
 import { monthChart, monthTable } from "./chart.js";
-import { errorBox, loading } from "./ui.js";
+import { fillWith } from "./ui.js";
 
 // Bars are drawn with the share of the largest value, so what is plotted is only ever a ratio of
 // the amounts the API sent; nothing is added up here.
@@ -67,32 +67,22 @@ function currencyCard(summary) {
 }
 
 export function summaryView() {
-  const from = h("input", { id: "s-from", type: "date", onchange: () => load() });
-  const to = h("input", { id: "s-to", type: "date", onchange: () => load() });
+  // Read at the same time as the summary, which only carries the ids of the categories.
+  const names = store.load().catch(() => {});
+  const from = h("input", { id: "s-from", type: "date", onchange: () => refresh() });
+  const to = h("input", { id: "s-to", type: "date", onchange: () => refresh() });
   const body = h("div", { class: "summary-body", "aria-live": "polite" });
 
   async function load() {
-    clear(body).append(loading(5));
-    try {
-      const summary = await request("GET", "/invoices/summary", {
-        query: { date_from: from.value, date_to: to.value },
-      });
-      clear(body);
-      if (summary.currencies.length === 0) {
-        body.append(h("p", { class: "muted" }, text.summary.empty));
-        return;
-      }
-      if (summary.currencies.length > 1) body.append(h("p", { class: "hint" }, text.summary.currenciesNote));
-      body.append(...summary.currencies.map(currencyCard));
-    } catch (error) {
-      clear(body).append(errorBox(explain(error), load));
-    }
+    const query = { date_from: from.value, date_to: to.value };
+    const [{ currencies }] = await Promise.all([request("GET", "/invoices/summary", { query }), names]);
+    if (currencies.length === 0) return h("p", { class: "muted" }, text.summary.empty);
+    const cards = currencies.map(currencyCard);
+    return currencies.length > 1 ? [h("p", { class: "hint" }, text.summary.currenciesNote), ...cards] : cards;
   }
 
-  store
-    .load()
-    .catch(() => {})
-    .then(load);
+  const refresh = () => fillWith(body, load, 5);
+  refresh();
 
   return h(
     "section",

@@ -1,9 +1,9 @@
-import { h, clear } from "./dom.js";
+import { h } from "./dom.js";
 import { request, explain, download } from "./api.js";
 import { text } from "./strings.js";
 import { dateTime, integer } from "./format.js";
 import { features } from "./features.js";
-import { confirmButton, field, alertBox, infoBox, loading, show } from "./ui.js";
+import { alertBox, confirmButton, field, fillWith, infoBox, named, show } from "./ui.js";
 import { securitySections } from "./security.js";
 
 function profile(ctx) {
@@ -47,44 +47,35 @@ function profile(ctx) {
   );
 }
 
+async function qualityFigures() {
+  const q = await request("GET", "/usage/quality");
+  if (q.extracted_invoices === 0) return h("p", { class: "muted" }, text.account.noExtractions);
+  const stat = (label, value) => h("div", { class: "stat" }, h("dt", null, label), h("dd", { class: "mono" }, value));
+  const stats = h(
+    "dl",
+    { class: "stats" },
+    stat(text.account.extracted, integer(q.extracted_invoices)),
+    stat(text.account.pendingReview, integer(q.pending_review)),
+    stat(text.account.confirmed, integer(q.confirmed_without_changes)),
+    stat(text.account.corrected, integer(q.corrected_invoices)),
+    stat(text.account.latency, q.average_latency_ms === null ? "—" : `${integer(q.average_latency_ms)} ms`),
+  );
+  const fields = Object.entries(q.corrections_by_field);
+  if (fields.length === 0) return stats;
+  return [
+    stats,
+    h("h3", null, text.account.correctedFields),
+    h(
+      "ul",
+      { class: "plain" },
+      fields.map(([name, count]) => h("li", null, named(text.history.fields, name), ": ", integer(count))),
+    ),
+  ];
+}
+
 function quality() {
-  const body = h("div", { class: "quality" }, loading());
-
-  request("GET", "/usage/quality")
-    .then((q) => {
-      clear(body);
-      if (q.extracted_invoices === 0) {
-        body.append(h("p", { class: "muted" }, text.account.noExtractions));
-        return;
-      }
-      const stat = (label, value) => h("div", { class: "stat" }, h("dt", null, label), h("dd", { class: "mono" }, value));
-      body.append(
-        h(
-          "dl",
-          { class: "stats" },
-          stat(text.account.extracted, integer(q.extracted_invoices)),
-          stat(text.account.pendingReview, integer(q.pending_review)),
-          stat(text.account.confirmed, integer(q.confirmed_without_changes)),
-          stat(text.account.corrected, integer(q.corrected_invoices)),
-          stat(text.account.latency, q.average_latency_ms === null ? "—" : `${integer(q.average_latency_ms)} ms`),
-        ),
-      );
-      const fields = Object.entries(q.corrections_by_field);
-      if (fields.length > 0) {
-        body.append(
-          h("h3", null, text.account.correctedFields),
-          h(
-            "ul",
-            { class: "plain" },
-            fields.map(([name, count]) =>
-              h("li", null, Object.hasOwn(text.account.fieldNames, name) ? text.account.fieldNames[name] : name, ": ", integer(count)),
-            ),
-          ),
-        );
-      }
-    })
-    .catch((failure) => clear(body).append(h("p", { class: "alert", role: "alert" }, explain(failure))));
-
+  const body = h("div", { class: "quality" });
+  fillWith(body, qualityFigures);
   return h(
     "section",
     { class: "card block", "aria-labelledby": "quality-title" },
@@ -129,8 +120,8 @@ function passwordForm(ctx) {
     h(
       "form",
       { onsubmit: onSubmit },
-      field(text.account.currentPassword, current, { id: "pw-current" }),
-      field(text.account.newPassword, next, { id: "pw-new", hint: text.auth.passwordHint }),
+      field(text.account.currentPassword, current),
+      field(text.account.newPassword, next, text.auth.passwordHint),
       info,
       error,
       submit,
@@ -186,7 +177,7 @@ function dataSection(ctx) {
     h("div", { class: "actions" }, h("button", { class: "btn ghost", type: "button", onclick: onLogoutAll }, text.account.logoutEverywhere)),
     h("h3", { class: "danger-title" }, text.account.deleteTitle),
     h("p", { class: "hint" }, text.account.deleteLead),
-    field(text.account.currentPassword, password, { id: "del-password" }),
+    field(text.account.currentPassword, password),
     error,
     confirmButton({
       label: text.account.deleteAccount,

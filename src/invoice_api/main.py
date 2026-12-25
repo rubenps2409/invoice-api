@@ -15,8 +15,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from invoice_api.config import Environment, settings
+from invoice_api.constants import BEARER_SCHEME
 from invoice_api.database import engine
-from invoice_api.errors import ApiError, ErrorBody, ErrorCode, code_of
+from invoice_api.errors import ApiError, ErrorBody, ErrorCode, Problem, code_of, unauthorized
 from invoice_api.logging_config import configure_logging
 from invoice_api.middleware import (
     BodySizeLimitMiddleware,
@@ -92,13 +93,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 async def extraction_not_configured(request: Request, exc: ExtractionNotConfigured):
-    return JSONResponse(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content={
-            "detail": "Invoice extraction is not available",
-            "code": ErrorCode.EXTRACTION_NOT_CONFIGURED,
-        },
+    problem = Problem(
+        ErrorCode.EXTRACTION_NOT_CONFIGURED, "Invoice extraction is not available"
     )
+    return await http_error(request, ApiError(status.HTTP_503_SERVICE_UNAVAILABLE, problem))
 
 
 # Swagger UI is loaded from a CDN, so the exact version is pinned and each file is checked
@@ -197,7 +195,7 @@ def _problem(
 async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
     """The API's errors are `{"detail": ..., "code": ...}`; a client that asks for
     `Accept: application/problem+json` gets the same error as RFC 9457 instead."""
-    code = code_of(exc.status_code, exc)
+    code = code_of(exc)
     background = exc.background if isinstance(exc, ApiError) else None
     if not _wants_problem(request):
         return JSONResponse(
@@ -325,15 +323,13 @@ def create_app(environment: Environment, enable_docs: bool | None = None) -> Fas
     async def read_metrics(request: Request) -> Response:
         token = settings.METRICS_TOKEN
         if token is None:
-            raise StarletteHTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
-        given = request.headers.get("authorization", "")
-        expected = f"Bearer {token.get_secret_value()}"
-        if not secrets.compare_digest(given.encode(), expected.encode()):
-            raise StarletteHTTPException(
-                status.HTTP_401_UNAUTHORIZED,
-                "Invalid metrics token",
-                {"WWW-Authenticate": "Bearer"},
+            raise ApiError(
+                status.HTTP_404_NOT_FOUND, Problem(ErrorCode.NOT_FOUND, "Not Found")
             )
+        given = request.headers.get("authorization", "")
+        expected = f"{BEARER_SCHEME} {token.get_secret_value()}"
+        if not secrets.compare_digest(given.encode(), expected.encode()):
+            raise unauthorized(Problem(ErrorCode.NOT_AUTHENTICATED, "Invalid metrics token"))
         return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4")
 
     if settings.SECURITY_CONTACT:

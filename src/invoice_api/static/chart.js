@@ -18,7 +18,7 @@ function nextMonth(yearMonth) {
 }
 
 // A month without invoices is a gap in time, not a missing category: it gets an empty place.
-export function fillMonths(rows, limit = MAX_MONTHS) {
+function fillMonths(rows) {
   if (rows.length === 0) return [];
   const known = new Map(rows.map((row) => [row.month, row]));
   const last = rows[rows.length - 1].month;
@@ -26,11 +26,11 @@ export function fillMonths(rows, limit = MAX_MONTHS) {
   for (let month = rows[0].month, i = 0; month <= last && i < 1200; month = nextMonth(month), i += 1) {
     all.push(known.get(month) ?? { month, count: 0, total_amount: "0" });
   }
-  return all.slice(-limit);
+  return all.slice(-MAX_MONTHS);
 }
 
 // Three or four round numbers that cover the values, always with zero.
-export function ticks(low, high) {
+function ticks(low, high) {
   const span = high - low || 1;
   const power = 10 ** Math.floor(Math.log10(span / 3));
   const step = [1, 2, 2.5, 5, 10].map((n) => n * power).find((n) => span / n <= 4);
@@ -75,9 +75,13 @@ export function monthChart(byMonth, currency) {
       h("strong", null, money(row.total_amount, currency)),
       h("span", null, `${monthLabel(row.month)} · ${text.summary.invoices(row.count)}`),
     );
+    // Above the column, or beside it when it is too tall to leave room.
     const half = tip.offsetWidth / 2;
-    tip.style.left = `${Math.max(half, Math.min(plot.clientWidth - half, center))}px`;
-    tip.style.top = `${Math.max(0, top - tip.offsetHeight - 6)}px`;
+    const above = top - tip.offsetHeight - 6;
+    const aside = above < 0 ? half + MAX_COLUMN / 2 + 8 : 0;
+    const x = center > plot.clientWidth / 2 ? center - aside : center + aside;
+    tip.style.left = `${Math.max(half, Math.min(plot.clientWidth - half, x))}px`;
+    tip.style.top = `${Math.max(0, above)}px`;
   }
 
   function draw() {
@@ -124,7 +128,9 @@ export function monthChart(byMonth, currency) {
     event.preventDefault();
     activate(Math.max(0, Math.min(rows.length - 1, moves[event.key])));
   });
-  new ResizeObserver(draw).observe(plot);
+  // Removing the chart from the page is the last change of size it reports.
+  const observer = new ResizeObserver(() => (plot.isConnected ? draw() : observer.disconnect()));
+  observer.observe(plot);
   return box;
 }
 

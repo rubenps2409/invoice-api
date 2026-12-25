@@ -2,16 +2,13 @@ import { h, clear } from "./dom.js";
 import { request, explain, listAll } from "./api.js";
 import { text } from "./strings.js";
 import { store } from "./store.js";
-
-const CONFIRM_WINDOW_MS = 4000;
+import { alertBox, confirmButton, infoBox, show } from "./ui.js";
 
 export function categoriesView() {
   let items = [];
-  let armed = null; // id of the category whose delete button waits for a second click
-  let armedTimer = null;
 
-  const message = h("p", { class: "info", role: "status", hidden: true });
-  const alert = h("p", { class: "alert", role: "alert", hidden: true });
+  const message = infoBox();
+  const alert = alertBox();
   const list = h("ul", { class: "chips" });
   const input = h("input", {
     id: "category-name",
@@ -23,14 +20,8 @@ export function categoriesView() {
   });
 
   function say(kind, content) {
-    message.hidden = kind !== "info";
-    alert.hidden = kind !== "alert";
-    (kind === "info" ? message : alert).textContent = content ?? "";
-  }
-
-  function disarm() {
-    armed = null;
-    clearTimeout(armedTimer);
+    show(message, kind === "info" ? content : "");
+    show(alert, kind === "alert" ? content : "");
   }
 
   function draw() {
@@ -40,39 +31,23 @@ export function categoriesView() {
       return;
     }
     for (const category of items) {
-      const isArmed = armed === category.id;
       list.append(
         h(
           "li",
           { class: "chip" },
           h("span", null, category.name),
-          h(
-            "button",
-            {
-              class: isArmed ? "chip-btn danger" : "chip-btn",
-              type: "button",
-              "aria-label": `${isArmed ? text.categories.confirm : text.categories.delete} ${category.name}`,
-              onclick: () => (isArmed ? remove(category) : arm(category)),
-            },
-            isArmed ? text.categories.confirm : text.categories.delete,
-          ),
+          confirmButton({
+            label: text.common.delete,
+            subject: category.name,
+            onConfirm: () => remove(category),
+            className: "chip-btn",
+          }),
         ),
       );
     }
   }
 
-  function arm(category) {
-    disarm();
-    armed = category.id;
-    armedTimer = setTimeout(() => {
-      armed = null;
-      draw();
-    }, CONFIRM_WINDOW_MS);
-    draw();
-  }
-
   async function remove(category) {
-    disarm();
     try {
       await request("DELETE", `/categories/${category.id}`);
       items = items.filter((c) => c.id !== category.id);

@@ -5,9 +5,9 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from invoice_api.config import settings
-from invoice_api.constants import API_KEY_PREFIX, BEARER_SCHEME, POSTGRES_INT_MAX
+from invoice_api.constants import API_KEY_PREFIX, POSTGRES_INT_MAX
 from invoice_api.database import get_db
-from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later
+from invoice_api.errors import ApiError, ErrorCode, Problem, retry_later, unauthorized
 from invoice_api.models import ApiKeyScope, User
 from invoice_api.security import decode_access_token
 from invoice_api.services.api_keys import authenticate as authenticate_key
@@ -27,23 +27,24 @@ AccessToken = Annotated[str, Depends(oauth2_scheme)]
 _READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-def _unauthorized() -> ApiError:
-    return ApiError(
-        status.HTTP_401_UNAUTHORIZED,
-        Problem(ErrorCode.NOT_AUTHENTICATED, "Could not validate credentials"),
-        headers={"WWW-Authenticate": BEARER_SCHEME},
-    )
+_BAD_CREDENTIALS = Problem(ErrorCode.NOT_AUTHENTICATED, "Could not validate credentials")
+_TOO_MANY_REQUESTS = Problem(ErrorCode.TOO_MANY_REQUESTS, "Too many requests, slow down")
+_TOO_MANY_EXTRACTIONS = Problem(
+    ErrorCode.TOO_MANY_EXTRACTIONS, "Too many extractions in a minute, wait a moment"
+)
+
+
+def _hit_or_429(key: str, limit: int, problem: Problem) -> None:
+    try:
+        limiter.hit(key, limit)
+    except RateLimitExceeded as exc:
+        raise retry_later(
+            status.HTTP_429_TOO_MANY_REQUESTS, problem, exc.retry_after_seconds
+        ) from exc
 
 
 def _hit_user_limit(user: User) -> None:
-    try:
-        limiter.hit(f"user:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER)
-    except RateLimitExceeded as exc:
-        raise retry_later(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            Problem(ErrorCode.TOO_MANY_REQUESTS, "Too many requests, slow down"),
-            exc.retry_after_seconds,
-        ) from exc
+    _hit_or_429(f"user:{user.id}", settings.REQUESTS_PER_MINUTE_PER_USER, _TOO_MANY_REQUESTS)
 
 
 async def get_current_user(token: AccessToken, db: DbSession, request: Request) -> User:
@@ -52,7 +53,7 @@ async def get_current_user(token: AccessToken, db: DbSession, request: Request) 
         return await _session_user(token, db)
     found = await authenticate_key(db, token)
     if found is None:
-        raise _unauthorized()
+        raise unauthorized(_BAD_CREDENTIALS)
     user, key = found
     if key.scope == ApiKeyScope.READ and request.method not in _READ_ONLY_METHODS:
         raise ApiError(
@@ -73,7 +74,7 @@ async def _session_user(token: str, db: AsyncSession) -> User:
     user = await db.get(User, claims.user_id) if claims is not None else None
     # A version that is not the account's current one means the token was revoked.
     if user is None or claims is None or claims.version != user.token_version:
-        raise _unauthorized()
+        raise unauthorized(_BAD_CREDENTIALS)
     _hit_user_limit(user)
     return user
 
@@ -96,17 +97,9 @@ async def get_verified_user(user: CurrentUser) -> User:
 
 def enforce_extraction_hit(user_id: int) -> None:
     """Count one extraction against the per-minute limit, or answer 429."""
-    try:
-        limiter.hit(f"extract:{user_id}", settings.EXTRACTIONS_PER_MINUTE_PER_USER)
-    except RateLimitExceeded as exc:
-        raise retry_later(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            Problem(
-                ErrorCode.TOO_MANY_EXTRACTIONS,
-                "Too many extractions in a minute, wait a moment",
-            ),
-            exc.retry_after_seconds,
-        ) from exc
+    _hit_or_429(
+        f"extract:{user_id}", settings.EXTRACTIONS_PER_MINUTE_PER_USER, _TOO_MANY_EXTRACTIONS
+    )
 
 
 async def enforce_extraction_rate(user: CurrentUser) -> None:

@@ -9,8 +9,9 @@ from typing import Any, NamedTuple
 
 from fastapi import BackgroundTasks, HTTPException, status
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from invoice_api.constants import INVOICE_DUPLICATE_DETAIL
+from invoice_api.constants import BEARER_SCHEME
 
 
 class ErrorCode(StrEnum):
@@ -76,7 +77,10 @@ class Problem(NamedTuple):
 
 
 # Raised from more than one place.
-DUPLICATE_INVOICE = Problem(ErrorCode.DUPLICATE_INVOICE, INVOICE_DUPLICATE_DETAIL)
+DUPLICATE_INVOICE = Problem(
+    ErrorCode.DUPLICATE_INVOICE,
+    "An invoice with this number already exists for this supplier",
+)
 REFERENCE_REMOVED = Problem(
     ErrorCode.REFERENCE_REMOVED, "Supplier or category was removed, retry"
 )
@@ -113,10 +117,20 @@ _FRAMEWORK_CODES = {
 }
 
 
-def code_of(status_code: int, exc: Exception) -> ErrorCode:
+def code_of(exc: StarletteHTTPException) -> ErrorCode:
     if isinstance(exc, ApiError):
         return exc.code
-    return _FRAMEWORK_CODES.get(status_code, ErrorCode.HTTP_ERROR)
+    return _FRAMEWORK_CODES.get(exc.status_code, ErrorCode.HTTP_ERROR)
+
+
+def unauthorized(problem: Problem, background: BackgroundTasks | None = None) -> ApiError:
+    """A 401, with the header that tells the client how to authenticate."""
+    return ApiError(
+        status.HTTP_401_UNAUTHORIZED,
+        problem,
+        headers={"WWW-Authenticate": BEARER_SCHEME},
+        background=background,
+    )
 
 
 def retry_later(status_code: int, problem: Problem, retry_after_seconds: int) -> ApiError:

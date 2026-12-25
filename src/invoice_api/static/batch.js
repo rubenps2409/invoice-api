@@ -9,7 +9,7 @@ import { store } from "./store.js";
 import { reviewBadge } from "./ui.js";
 
 // Invoices are separated by a line that holds only dashes.
-export function splitTexts(value) {
+function splitTexts(value) {
   return value
     .split(/^\s*-{3,}\s*$/m)
     .map((part) => part.trim())

@@ -4,7 +4,7 @@ import { text } from "./strings.js";
 import { money, isoDate, isZero, negate, integer } from "./format.js";
 import { readPref, writePref } from "./prefs.js";
 import { store } from "./store.js";
-import { statusBadge, reviewBadge, alertBox, errorBox, loading, show } from "./ui.js";
+import { alertBox, check, errorBox, loading, reviewBadge, show, statusBadge } from "./ui.js";
 import { openDetail } from "./invoice-detail.js";
 import { openDuplicates, openTrash } from "./invoice-dialogs.js";
 
@@ -14,7 +14,9 @@ const PAGE_SIZES = [25, 50, 100];
 const OPTIONAL_COLUMNS = ["category", "base", "tax", "withholding"];
 
 export function invoicesView(ctx) {
-  const filters = { q: "", status: "", needsReview: false, overdue: false, tag: "", from: "", to: "", min: "", max: "" };
+  // The API returns ids: their names are read at the same time as the first page.
+  const names = store.load().catch(() => {});
+  let filters = {}; // by the name the API gives them
   // On a phone only what fits is shown, until the person chooses.
   const byDefault = window.matchMedia("(max-width: 640px)").matches ? OPTIONAL_COLUMNS : [];
   const hidden = new Set([readPref("hidden-columns") ?? byDefault].flat().filter((c) => OPTIONAL_COLUMNS.includes(c)));
@@ -65,15 +67,8 @@ export function invoicesView(ctx) {
       class: "btn ghost",
       type: "button",
       onclick: () => {
-        search.value = "";
-        status.value = "";
-        review.checked = false;
-        overdue.checked = false;
-        tag.value = "";
-        from.value = "";
-        to.value = "";
-        min.value = "";
-        max.value = "";
+        for (const control of [search, status, tag, from, to, min, max]) control.value = "";
+        for (const box of [review, overdue]) box.checked = false;
         reload();
       },
     },
@@ -83,7 +78,7 @@ export function invoicesView(ctx) {
     const button = h("button", { class: "btn ghost", type: "button", onclick: () => exportAs(file, button) }, label);
     return button;
   };
-  const showDetail = (invoice) => openDetail(invoice, { onSaved: afterChange });
+  const showDetail = (invoice) => openDetail(invoice, { onSaved: fetchPage });
   const actions = [
     h("button", { class: "btn ghost", type: "button", onclick: () => openDuplicates({ onOpen: showDetail }) }, text.duplicates.button),
     h("button", { class: "btn ghost", type: "button", onclick: () => openTrash({ onChange: fetchPage }) }, text.invoices.trash),
@@ -94,35 +89,21 @@ export function invoicesView(ctx) {
   const exportError = alertBox();
 
   function readFilters() {
-    filters.q = search.value.trim();
-    filters.status = status.value;
-    filters.needsReview = review.checked;
-    filters.overdue = overdue.checked;
-    filters.tag = tag.value.trim();
-    filters.from = from.value;
-    filters.to = to.value;
-    filters.min = min.value;
-    filters.max = max.value;
+    filters = {
+      q: search.value.trim(),
+      status: status.value,
+      needs_review: review.checked ? "true" : "",
+      overdue: overdue.checked ? "true" : "",
+      tag: tag.value.trim(),
+      date_from: from.value,
+      date_to: to.value,
+      min_total: min.value,
+      max_total: max.value,
+    };
   }
 
   const anyFilter = () => Object.values(filters).some(Boolean);
-
-  function query(extra = {}) {
-    return {
-      q: filters.q,
-      status: filters.status,
-      needs_review: filters.needsReview ? "true" : "",
-      overdue: filters.overdue ? "true" : "",
-      tag: filters.tag,
-      date_from: filters.from,
-      date_to: filters.to,
-      min_total: filters.min,
-      max_total: filters.max,
-      sort: sorting.sort,
-      order: sorting.order,
-      ...extra,
-    };
-  }
+  const query = (extra) => ({ ...filters, ...sorting, ...extra });
 
   async function exportAs(file, button) {
     show(exportError, "");
@@ -134,11 +115,6 @@ export function invoicesView(ctx) {
     } finally {
       button.disabled = false;
     }
-  }
-
-  async function afterChange() {
-    ctx.refreshUsage();
-    await fetchPage();
   }
 
   function sortHeader(label, key, extraClass = "") {
@@ -288,10 +264,10 @@ export function invoicesView(ctx) {
 
   async function fetchPage() {
     try {
-      const result = await request("GET", "/invoices", {
-        query: query({ skip: page * pageSize, limit: pageSize }),
-        withTotal: true,
-      });
+      const [result] = await Promise.all([
+        request("GET", "/invoices", { query: query({ skip: page * pageSize, limit: pageSize }), withTotal: true }),
+        names,
+      ]);
       items = result.items;
       total = result.total;
       // Deleting the last invoice of the last page leaves it empty: step back.
@@ -345,7 +321,7 @@ export function invoicesView(ctx) {
           draw();
         },
       });
-      return h("div", { class: "check" }, box, h("label", { for: box.id }, text.invoices.columns[name]));
+      return check(box, text.invoices.columns[name]);
     };
     return h(
       "details",
@@ -356,17 +332,13 @@ export function invoicesView(ctx) {
         { class: "filters" },
         h("div", null, h("label", { for: "f-min" }, text.invoices.minTotal), min),
         h("div", null, h("label", { for: "f-max" }, text.invoices.maxTotal), max),
-          h("div", null, h("label", { for: "v-size" }, text.invoices.pageSize), size),
+        h("div", null, h("label", { for: "v-size" }, text.invoices.pageSize), size),
         h("fieldset", { class: "choices" }, h("legend", null, text.invoices.showColumns), OPTIONAL_COLUMNS.map(column)),
       ),
     );
   }
 
-  // Names first (the API returns ids), then the first page.
-  store
-    .load()
-    .catch(() => {})
-    .then(reload);
+  reload();
 
   return h(
     "section",
@@ -386,8 +358,8 @@ export function invoicesView(ctx) {
       h("div", null, h("label", { for: "f-from" }, text.invoices.from), from),
       h("div", null, h("label", { for: "f-to" }, text.invoices.to), to),
       h("div", null, h("label", { for: "f-tag" }, text.invoices.tag), tag),
-      h("div", { class: "check" }, review, h("label", { for: "f-review" }, text.invoices.onlyReview)),
-      h("div", { class: "check" }, overdue, h("label", { for: "f-overdue" }, text.invoices.onlyOverdue)),
+      check(review, text.invoices.onlyReview),
+      check(overdue, text.invoices.onlyOverdue),
       reset,
     ),
     viewOptions(),

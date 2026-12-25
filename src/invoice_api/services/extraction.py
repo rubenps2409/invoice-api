@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import lru_cache
-from typing import Literal
 
 import anthropic
 from anthropic.types import (
@@ -28,7 +27,7 @@ from anthropic.types import (
 )
 from pydantic import ValidationError
 
-from invoice_api.config import settings
+from invoice_api.config import Effort, OutputMode, settings
 from invoice_api.normalization import printed_amounts
 from invoice_api.schemas.extraction import ExtractedInvoice
 from invoice_api.services.review import review_reasons
@@ -252,9 +251,6 @@ def _wrap(text: str, categories: Sequence[str]) -> str:
         f"<invoice>\n{safe_text}\n</invoice>"
     )
 
-
-OutputMode = Literal["json", "tool"]
-Effort = Literal["low", "medium", "high"]
 
 _TOOL_NAME = "record_invoice"
 _NULLABLE_STRING = {"type": ["string", "null"]}

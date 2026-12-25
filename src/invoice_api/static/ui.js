@@ -1,29 +1,35 @@
 // Small pieces that several pages share.
 
-import { h } from "./dom.js";
+import { h, clear } from "./dom.js";
+import { explain } from "./api.js";
 import { text } from "./strings.js";
 
 const CONFIRM_WINDOW_MS = 4000;
 
 // A destructive button asks twice: the first click arms it (and says so), the second one within
 // a few seconds does the work. Without a dialog, so it is as quick as a click and as hard to do by
-// accident as a confirmation box.
-export function confirmButton({ label, confirmLabel, onConfirm, className = "btn ghost small danger-text" }) {
+// accident as a confirmation box. `subject` tells a screen reader what the button is about.
+export function confirmButton({ label, confirmLabel, subject, onConfirm, className = "btn ghost small danger-text" }) {
   let armed = false;
   let timer = null;
-  const button = h("button", { class: className, type: "button" }, label);
+  const button = h("button", { class: className, type: "button" });
+
+  function say(words) {
+    button.textContent = words;
+    if (subject) button.setAttribute("aria-label", `${words} ${subject}`);
+  }
 
   function disarm() {
     armed = false;
     clearTimeout(timer);
-    button.textContent = label;
+    say(label);
     button.classList.remove("armed");
   }
 
   button.addEventListener("click", () => {
     if (!armed) {
       armed = true;
-      button.textContent = confirmLabel ?? text.common.confirm;
+      say(confirmLabel ?? text.common.confirm);
       button.classList.add("armed");
       timer = setTimeout(disarm, CONFIRM_WINDOW_MS);
       return;
@@ -31,8 +37,12 @@ export function confirmButton({ label, confirmLabel, onConfirm, className = "btn
     disarm();
     onConfirm();
   });
+  say(label);
   return button;
 }
+
+// The label for something the API sent, or the thing itself if there is none.
+export const named = (table, key) => (Object.hasOwn(table, key) ? table[key] : key);
 
 export function statusBadge(status) {
   // Only a known status becomes a CSS class or a label from the table.
@@ -47,27 +57,42 @@ export function reviewBadge(invoice) {
 }
 
 export function reasonsText(reasons) {
-  return (reasons ?? [])
-    .map((reason) => (Object.hasOwn(text.review.reasons, reason) ? text.review.reasons[reason] : reason))
-    .join(" · ");
+  return (reasons ?? []).map((reason) => named(text.review.reasons, reason)).join(" · ");
 }
 
-export function field(label, control, { id, hint } = {}) {
+// What to check and the button that says it is right, or nothing if there is nothing to check.
+export function reviewBox(invoice, onConfirm) {
+  if (!invoice.needs_review) return null;
+  return h(
+    "div",
+    { class: "review-box", role: "note" },
+    h("strong", null, text.review.title),
+    h("p", null, text.review.explain),
+    h("p", { class: "hint" }, reasonsText(invoice.review_reasons)),
+    h("button", { class: "btn small", type: "button", onclick: onConfirm }, text.review.confirm),
+  );
+}
+
+export function field(label, control, hint) {
   return h(
     "div",
     { class: "field" },
-    h("label", { for: id }, label),
+    h("label", { for: control.id }, label),
     control,
     hint ? h("p", { class: "hint" }, hint) : null,
   );
 }
 
-export function alertBox() {
-  return h("p", { class: "alert", role: "alert", hidden: true });
+export function check(box, label) {
+  return h("div", { class: "check" }, box, h("label", { for: box.id }, label));
 }
 
-export function infoBox() {
-  return h("p", { class: "info", role: "status", hidden: true });
+export function alertBox(message) {
+  return h("p", { class: "alert", role: "alert", hidden: !message }, message ?? "");
+}
+
+export function infoBox(message) {
+  return h("p", { class: "info", role: "status", hidden: !message }, message ?? "");
 }
 
 // What a list shows while it loads: grey lines for the eye, one word for a screen reader.
@@ -88,6 +113,18 @@ export function errorBox(message, onRetry) {
     h("p", null, message),
     h("button", { class: "btn ghost small", type: "button", onclick: onRetry }, text.common.retry),
   );
+}
+
+// Fills `box` with what `load` resolves to (a node or a list of them): grey lines meanwhile, and
+// the error with a way to try again if it fails.
+export async function fillWith(box, load, lines) {
+  clear(box).append(loading(lines));
+  try {
+    const nodes = [await load()].flat();
+    clear(box).append(...nodes);
+  } catch (failure) {
+    clear(box).append(errorBox(explain(failure), () => fillWith(box, load, lines)));
+  }
 }
 
 export function show(box, message) {

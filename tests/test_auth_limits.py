@@ -8,8 +8,8 @@ from sqlalchemy import func, select
 from invoice_api.config import settings
 from invoice_api.models import RateLimitEvent
 from invoice_api.routers import auth
-from invoice_api.services.rate_limit import RateLimitAction, hash_key, record
-from tests.conftest import PASSWORD, create_user, make_client
+from invoice_api.services.rate_limit import RateLimitAction, hash_key
+from tests.conftest import PASSWORD, add_rate_limit_events, create_user, make_client
 
 LOGIN = "/api/auth/login"
 REGISTER = "/api/auth/register"
@@ -137,7 +137,7 @@ async def test_old_failures_are_forgotten(client, db):
     await create_user(client, "ana@example.com")
     long_ago = datetime.now(UTC) - timedelta(minutes=16)
     for _ in range(3):
-        await record(
+        await add_rate_limit_events(
             db,
             RateLimitAction.LOGIN_FAILED,
             hash_key(TESTCLIENT_IP, "ana@example.com"),
@@ -214,7 +214,9 @@ async def test_another_ip_can_still_register(client):
 async def test_old_registrations_are_forgotten(client, db):
     long_ago = datetime.now(UTC) - timedelta(minutes=61)
     for _ in range(3):
-        await record(db, RateLimitAction.REGISTER, hash_key(TESTCLIENT_IP), now=long_ago)
+        await add_rate_limit_events(
+            db, RateLimitAction.REGISTER, hash_key(TESTCLIENT_IP), now=long_ago
+        )
     await db.commit()
 
     assert (await register(client, "ana@example.com")).status_code == 201

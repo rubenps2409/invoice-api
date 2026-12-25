@@ -213,6 +213,20 @@ async def test_the_export_follows_the_filters(client, headers_a, seeded):
     assert [r["number"] for r in rows] == ["Z_5%"]
 
 
+@pytest.mark.parametrize("order", ["asc", "desc"])
+async def test_the_export_has_the_order_of_the_list_also_between_equal_dates(
+    client, headers_a, make_supplier, make_invoice, order
+):
+    supplier = await make_supplier(headers_a)
+    for number in ("N-1", "N-2", "N-3"):
+        await make_invoice(headers_a, supplier["id"], number=number, issue_date="2026-01-10")
+
+    query = f"?sort=issue_date&order={order}"
+    rows = parse(await client.get(f"/api/invoices/export.csv{query}", headers=headers_a))
+
+    assert [r["number"] for r in rows] == await numbers(client, headers_a, query)
+
+
 async def test_the_export_never_includes_another_users_invoices(
     client, headers_a, headers_b, seeded
 ):

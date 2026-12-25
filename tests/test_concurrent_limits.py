@@ -13,11 +13,12 @@ from invoice_api.services.rate_limit import (
     Limit,
     RateLimitAction,
     RateLimitExceeded,
+    check,
     release,
     reserve,
 )
 from invoice_api.services.request_limiter import SlidingWindowLimiter
-from tests.conftest import create_user, login_headers
+from tests.conftest import add_rate_limit_events, create_user, login_headers
 
 KEY = "k" * 64
 
@@ -49,22 +50,16 @@ async def test_a_burst_cannot_get_past_the_limit(engine):
 
 async def test_check_then_record_would_have_let_the_whole_burst_through(engine):
     """Documents the gap `reserve` closes: counting and writing as two steps."""
-    from invoice_api.services.rate_limit import check, record
+    limit = Limit(KEY, 3, timedelta(minutes=5))
 
     async def two_steps() -> bool:
         async with AsyncSession(engine) as session:
             try:
-                await check(
-                    session,
-                    RateLimitAction.LOGIN_FAILED,
-                    KEY,
-                    limit=3,
-                    window=timedelta(minutes=5),
-                )
+                await check(session, RateLimitAction.LOGIN_FAILED, limit)
             except RateLimitExceeded:
                 return False
             await asyncio.sleep(0.05)  # the password hash, in a real login
-            await record(session, RateLimitAction.LOGIN_FAILED, KEY)
+            await add_rate_limit_events(session, RateLimitAction.LOGIN_FAILED, KEY)
             await session.commit()
             return True
 

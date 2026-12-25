@@ -52,8 +52,8 @@ def _url(database: str):
     return make_url(settings.DATABASE_URL).set(database=database)
 
 
-async def _admin(statement: str) -> None:
-    engine = create_async_engine(_url("postgres"), isolation_level="AUTOCOMMIT")
+async def _admin(statement: str, database: str = "postgres") -> None:
+    engine = create_async_engine(_url(database), isolation_level="AUTOCOMMIT")
     async with engine.connect() as connection:
         await connection.execute(text(statement))
     await engine.dispose()
@@ -103,7 +103,7 @@ async def main(extra_index: str | None) -> None:
                 await connection.execute(
                     text(f"CREATE INDEX candidate ON invoices ({extra_index})")
                 )
-        await _vacuum(engine)
+        await _admin("VACUUM ANALYZE", SCRATCH)
 
         @event.listens_for(engine.sync_engine, "before_cursor_execute")
         def remember(_conn, _cursor, statement, parameters, _context, _many):
@@ -121,12 +121,6 @@ async def main(extra_index: str | None) -> None:
     finally:
         await engine.dispose()
         await _admin(f'DROP DATABASE IF EXISTS "{SCRATCH}" WITH (FORCE)')
-
-
-async def _vacuum(engine) -> None:
-    async with engine.connect() as connection:
-        autocommit = await connection.execution_options(isolation_level="AUTOCOMMIT")
-        await autocommit.execute(text("VACUUM ANALYZE"))
 
 
 async def _explain(db: AsyncSession, name: str, statement: str, parameters) -> None:

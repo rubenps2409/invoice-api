@@ -1,12 +1,12 @@
 // The dialog of one invoice: see it, correct it, confirm it, delete it, and what was changed.
 
-import { h, clear } from "./dom.js";
+import { h } from "./dom.js";
 import { request, explain } from "./api.js";
 import { text } from "./strings.js";
 import { dateTime } from "./format.js";
 import { store } from "./store.js";
 import { openDialog } from "./dialog.js";
-import { reasonsText, confirmButton, field, alertBox, errorBox, loading, show } from "./ui.js";
+import { alertBox, confirmButton, field, fillWith, named, reviewBox, show } from "./ui.js";
 
 const AMOUNT_FIELDS = ["base_amount", "tax_amount", "withholding_amount", "total_amount"];
 
@@ -36,7 +36,7 @@ export function openDetail(invoice, { onSaved }) {
       { id: "d-supplier" },
       [...store.suppliers.values()]
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((s) => h("option", { value: String(s.id), selected: s.id === invoice.supplier_id }, s.name)),
+        .map((s) => h("option", { value: String(s.id) }, s.name)),
     ),
     category_id: h(
       "select",
@@ -44,7 +44,7 @@ export function openDetail(invoice, { onSaved }) {
       h("option", { value: "" }, text.fields.none),
       [...store.categories.values()]
         .sort((a, b) => a.name.localeCompare(b.name))
-        .map((c) => h("option", { value: String(c.id), selected: c.id === invoice.category_id }, c.name)),
+        .map((c) => h("option", { value: String(c.id) }, c.name)),
     ),
     status: h(
       "select",
@@ -137,17 +137,6 @@ export function openDetail(invoice, { onSaved }) {
     }
   }
 
-  const reviewBox = invoice.needs_review
-    ? h(
-        "div",
-        { class: "review-box", role: "note" },
-        h("strong", null, text.review.title),
-        h("p", null, text.review.explain),
-        h("p", { class: "hint" }, reasonsText(invoice.review_reasons)),
-        h("button", { class: "btn small", type: "button", onclick: onConfirm }, text.review.confirm),
-      )
-    : null;
-
   const dialog = openDialog({
     title: text.extract.invoiceNo(invoice.number),
     content: [
@@ -161,22 +150,22 @@ export function openDetail(invoice, { onSaved }) {
           " · ",
           dateTime(invoice.created_at),
         ),
-        reviewBox,
+        reviewBox(invoice, onConfirm),
         h(
           "div",
           { class: "grid-2" },
-          field(text.fields.number, inputs.number, { id: "d-number" }),
-          field(text.fields.issued, inputs.issue_date, { id: "d-date" }),
-          field(text.fields.due, inputs.due_date, { id: "d-due" }),
-          field(text.fields.supplier, inputs.supplier_id, { id: "d-supplier" }),
-          field(text.fields.category, inputs.category_id, { id: "d-category" }),
-          field(text.fields.base, inputs.base_amount, { id: "d-base_amount" }),
-          field(text.fields.tax, inputs.tax_amount, { id: "d-tax_amount" }),
-          field(text.fields.withholding, inputs.withholding_amount, { id: "d-withholding_amount", hint: text.detail.withholdingHint }),
-          field(text.fields.total, inputs.total_amount, { id: "d-total_amount" }),
-          field(text.fields.currency, inputs.currency, { id: "d-currency" }),
-          field(text.fields.status, inputs.status, { id: "d-status" }),
-          field(text.fields.tags, inputs.tags, { id: "d-tags", hint: text.fields.tagsHint }),
+          field(text.fields.number, inputs.number),
+          field(text.fields.issued, inputs.issue_date),
+          field(text.fields.due, inputs.due_date),
+          field(text.fields.supplier, inputs.supplier_id),
+          field(text.fields.category, inputs.category_id),
+          field(text.fields.base, inputs.base_amount),
+          field(text.fields.tax, inputs.tax_amount),
+          field(text.fields.withholding, inputs.withholding_amount, text.detail.withholdingHint),
+          field(text.fields.total, inputs.total_amount),
+          field(text.fields.currency, inputs.currency),
+          field(text.fields.status, inputs.status),
+          field(text.fields.tags, inputs.tags, text.fields.tagsHint),
         ),
         h("p", { class: "hint" }, text.detail.checkHint),
         historySection(invoice),
@@ -202,35 +191,26 @@ function historySection(invoice) {
     if (value === null) return "—";
     if (field === "supplier_id") return store.supplierName(Number(value));
     if (field === "category_id") return store.categoryName(Number(value));
-    if (field === "status" && Object.hasOwn(text.statuses, value)) return text.statuses[value];
-    return value;
+    return field === "status" ? named(text.statuses, value) : value;
   }
 
   async function load() {
-    clear(list).append(loading(2));
-    try {
-      const changes = await request("GET", `/invoices/${invoice.id}/history`);
-      clear(list).append(
-        changes.length === 0
-          ? h("p", { class: "muted" }, text.history.empty)
-          : h(
-              "ul",
-              { class: "plain" },
-              changes.map((change) =>
-                h(
-                  "li",
-                  null,
-                  h("span", { class: "muted" }, dateTime(change.created_at)),
-                  " · ",
-                  Object.hasOwn(text.history.fields, change.field) ? text.history.fields[change.field] : change.field,
-                  change.field === "needs_review" ? null : `: ${shown(change.field, change.old_value)} → ${shown(change.field, change.new_value)}`,
-                ),
-              ),
-            ),
-      );
-    } catch (failure) {
-      clear(list).append(errorBox(explain(failure), load));
-    }
+    const changes = await request("GET", `/invoices/${invoice.id}/history`);
+    if (changes.length === 0) return h("p", { class: "muted" }, text.history.empty);
+    return h(
+      "ul",
+      { class: "plain" },
+      changes.map((change) =>
+        h(
+          "li",
+          null,
+          h("span", { class: "muted" }, dateTime(change.created_at)),
+          " · ",
+          named(text.history.fields, change.field),
+          change.field === "needs_review" ? null : `: ${shown(change.field, change.old_value)} → ${shown(change.field, change.new_value)}`,
+        ),
+      ),
+    );
   }
 
   return h(
@@ -240,7 +220,7 @@ function historySection(invoice) {
       ontoggle: () => {
         if (asked) return;
         asked = true;
-        load();
+        fillWith(list, load, 2);
       },
     },
     h("summary", null, text.history.title),

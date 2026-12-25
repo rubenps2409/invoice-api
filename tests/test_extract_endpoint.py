@@ -574,7 +574,7 @@ async def test_yesterdays_spending_does_not_block_today(
 
 
 async def test_when_the_whole_service_spent_its_budget_nobody_can_extract(
-    client, db, headers_a, headers_b, budgets, use_extractor
+    client, db, headers_a, headers_b, budgets, use_extractor, caplog
 ):
     await add_llm_call(db, await user_id_of(client, headers_b), "0.50")
     extractor = use_extractor(succeed())
@@ -584,6 +584,7 @@ async def test_when_the_whole_service_spent_its_budget_nobody_can_extract(
     assert response.status_code == 503
     assert response.json()["detail"] == "Invoice extraction is temporarily unavailable"
     assert "budget" not in response.text.lower()  # not the user's business
+    assert any("budget of the whole service is spent" in m for m in caplog.messages)
     assert 1 <= int(response.headers["Retry-After"]) <= 24 * 60 * 60
     assert extractor.calls == []
 

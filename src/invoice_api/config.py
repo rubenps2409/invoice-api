@@ -13,6 +13,9 @@ SECRET_KEY_PLACEHOLDER = "generate-one-with-python-secrets-token_hex-32"
 SECRET_KEY_MIN_LENGTH = 32
 METRICS_TOKEN_MIN_LENGTH = 24
 
+OutputMode = Literal["json", "tool"]
+Effort = Literal["low", "medium", "high"]
+
 
 class Environment(StrEnum):
     DEVELOPMENT = "development"
@@ -110,14 +113,14 @@ class Settings(BaseSettings):
     # "json": the model writes the JSON as text (what the eval measured). "tool": it fills
     # a function call whose arguments the API keeps well-formed. Run the eval before
     # changing it.
-    LLM_OUTPUT_MODE: Literal["json", "tool"] = "json"
+    LLM_OUTPUT_MODE: OutputMode = "json"
     # Mark the constant part of the prompt (instructions and examples) cacheable. Measured with
     # the real model: about 82% less billed input per call when calls come within 5 minutes.
     LLM_PROMPT_CACHING: bool = True
 
     # How much the model thinks before it answers. Unset: the model's own default. Run the eval
     # (`--effort`) before changing it.
-    LLM_EFFORT: Literal["low", "medium", "high"] | None = None
+    LLM_EFFORT: Effort | None = None
 
     # Bearer token that opens GET /api/v1/metrics. Unset: the endpoint does not exist (404).
     METRICS_TOKEN: SecretStr | None = None

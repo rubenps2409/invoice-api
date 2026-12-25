@@ -14,7 +14,14 @@ from invoice_api.dependencies import (
     NotifierDep,
     enforce_extraction_hit,
 )
-from invoice_api.errors import ApiError, ErrorCode, Problem, code_of, retry_later
+from invoice_api.errors import (
+    DUPLICATE_INVOICE,
+    ApiError,
+    ErrorCode,
+    Problem,
+    code_of,
+    retry_later,
+)
 from invoice_api.models import Category, Invoice
 from invoice_api.schemas.extraction import (
     BatchExtractionRequest,
@@ -108,6 +115,9 @@ async def _enforce_budget(db: AsyncSession, user_id: int) -> None:
         await check_budget(db, user_id)
     except UsageLimitExceeded as exc:
         if exc.scope == UsageScope.GLOBAL:
+            logger.warning(
+                "extraction refused: the daily budget of the whole service is spent"
+            )
             raise retry_later(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 _TEMPORARILY_UNAVAILABLE,
@@ -142,6 +152,7 @@ async def _extract_and_store(
         async with in_flight.slot():
             result = await call(categories)
     except TooManyInFlight as exc:
+        logger.warning("extraction refused: too many model calls in flight")
         raise retry_later(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             _TEMPORARILY_UNAVAILABLE,
@@ -164,9 +175,7 @@ async def _extract_and_store(
             review_reasons=result.review_reasons,
         )
     except DuplicateInvoiceError as exc:
-        raise ApiError(
-            status.HTTP_409_CONFLICT, Problem(ErrorCode.DUPLICATE_INVOICE, str(exc))
-        ) from exc
+        raise ApiError(status.HTTP_409_CONFLICT, DUPLICATE_INVOICE) from exc
     await notify.invoice(CREATED, user_id, invoice)
     return invoice
 
@@ -250,7 +259,7 @@ async def extract_batch(
                 BatchItemResult(
                     index=index,
                     status_code=exc.status_code,
-                    code=code_of(exc.status_code, exc),
+                    code=code_of(exc),
                     detail=str(exc.detail),
                 )
             )

@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -18,7 +18,8 @@ from invoice_api import security
 from invoice_api.config import settings
 from invoice_api.database import get_db
 from invoice_api.main import app
-from invoice_api.models import Base, LlmCall
+from invoice_api.models import Base, LlmCall, RateLimitEvent
+from invoice_api.services.rate_limit import RateLimitAction
 from invoice_api.services.request_limiter import limiter
 
 # Argon2 at its real cost was most of the suite's running time. The tests use the same
@@ -213,6 +214,15 @@ async def add_llm_call(
         )
     )
     await db.commit()
+
+
+async def add_rate_limit_events(
+    db: AsyncSession, action: RateLimitAction, *key_hashes: str, now: datetime | None = None
+) -> None:
+    """Past events, written without the check that `reserve` makes. The caller commits."""
+    now = now or datetime.now(UTC)
+    db.add_all(RateLimitEvent(action=action, key_hash=k, created_at=now) for k in key_hashes)
+    await db.flush()
 
 
 async def user_id_of(client: AsyncClient, headers: dict[str, str]) -> int:

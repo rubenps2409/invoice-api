@@ -139,6 +139,12 @@ def decode_cursor(cursor: str, sort: SortField, order: SortOrder):
         raise InvalidCursor from None
 
 
+def _ordering(sort: SortField, order: SortOrder):
+    # id as tie-breaker keeps the order deterministic, so pagination is stable.
+    columns = (_COLUMNS[sort], Invoice.id)
+    return [c.asc() if order is SortOrder.ASC else c.desc() for c in columns]
+
+
 @dataclass(frozen=True)
 class Page:
     rows: Sequence[Invoice]
@@ -167,11 +173,8 @@ async def list_page(
         pair, anchor = tuple_(column, Invoice.id), tuple_(value, last_id)
         stmt = stmt.where(pair > anchor if ascending else pair < anchor)
     total = await db.scalar(select(func.count()).select_from(matching.subquery()))
-    # id as tie-breaker keeps the order deterministic, so pagination is stable.
-    ordering = (
-        (column.asc(), Invoice.id.asc()) if ascending else (column.desc(), Invoice.id.desc())
-    )
-    rows = (await db.scalars(stmt.order_by(*ordering).offset(skip).limit(limit))).all()
+    page = stmt.order_by(*_ordering(sort, order)).offset(skip).limit(limit)
+    rows = (await db.scalars(page)).all()
     cursor = encode_cursor(sort, order, rows[-1]) if len(rows) == limit else None
     return Page(rows, total or 0, cursor)
 
@@ -184,7 +187,6 @@ async def export_rows(
     order: SortOrder,
 ) -> Sequence[Row]:
     """(invoice, supplier name, supplier tax id, category name) of the matching invoices."""
-    column = _COLUMNS[sort]
     stmt = (
         filters.apply(
             select(Invoice, Supplier.name, Supplier.tax_id, Category.name)
@@ -192,7 +194,7 @@ async def export_rows(
             .outerjoin(Category, Category.id == Invoice.category_id),
             user_id,
         )
-        .order_by(column.asc() if order is SortOrder.ASC else column.desc(), Invoice.id.desc())
+        .order_by(*_ordering(sort, order))
         .limit(EXPORT_MAX_ROWS)
     )
     return (await db.execute(stmt)).all()
