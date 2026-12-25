@@ -428,3 +428,48 @@ async def test_a_stable_extractor_never_reports_retries():
 
     assert set(report.retry_counts().values()) == {0}
     assert "retry" not in format_repeated(report)
+
+
+# --- cost per invoice and the history ----------------------------------------------------
+
+
+async def test_the_report_shows_the_cost_per_invoice():
+    class Fixed:
+        model = "m"
+
+        async def extract(self, text, categories):
+            attempt = Attempt(AttemptOutcome.OK, input_tokens=1000, output_tokens=100)
+            return ExtractionResult(invoice(), [attempt])
+
+    cases = (CASE, EvalCase(id="c2", description="d", text="t2", expected=CASE.expected))
+    report = await run_eval(Fixed(), cases)
+
+    text = format_report(report)
+
+    assert "Cost per invoice: mean $" in text and "p95 $" in text and "max $" in text
+    assert "Cost per invoice" in format_repeated(await run_eval_repeated(Fixed(), 2, cases))
+
+
+def test_cost_statistics_skip_refusals_and_use_the_nearest_rank():
+    from evals.runner import cost_per_invoice
+
+    def score(case_id, tokens, refusal=False):
+        return score_case(
+            REFUSAL if refusal else CASE,
+            invoice(),
+            attempts=1,
+            input_tokens=tokens,
+            output_tokens=0,
+        )
+
+    scores = [
+        score("a", 1_000_000),
+        score("b", 2_000_000),
+        score("r", 9_000_000, refusal=True),
+    ]
+
+    stats = cost_per_invoice(scores)
+
+    assert stats["mean"] * 4 == stats["max"] * 3  # 1.5 and 2 units: the refusal is left out
+    assert stats["p95"] == stats["max"]  # two values: the 95th percentile is the larger
+    assert cost_per_invoice([]) == {}

@@ -33,9 +33,35 @@ class ReviewReason(StrEnum):
     TAX_NOT_PRINTED = "tax_not_printed"
     WITHHOLDING_NOT_PRINTED = "withholding_not_printed"
     DATE_IMPLAUSIBLE = "date_implausible"
+    # The text names a currency (a code or a symbol) and it is not the one returned.
+    CURRENCY_MISMATCH = "currency_mismatch"
     # Another live invoice of the same supplier has the same total a few days apart.
     # Added when the invoice is stored (it needs the database), not by review_reasons().
     POSSIBLE_DUPLICATE = "possible_duplicate"
+
+
+_SYMBOL_CURRENCIES = {
+    "€": {"EUR"},
+    "£": {"GBP"},
+    "¥": {"JPY", "CNY"},
+    # A bare dollar sign is not enough to tell the dollars apart.
+    "$": {"USD", "CAD", "AUD", "NZD", "MXN", "ARS", "CLP", "COP", "SGD", "HKD"},
+}
+_CODES = (
+    "EUR USD GBP CHF JPY CNY CAD AUD NZD SEK NOK DKK PLN CZK HUF RON BGN MXN BRL ARS CLP "
+    "COP INR TRY ZAR AED SGD HKD"
+).split()
+_CODE_PATTERN = re.compile(rf"(?<![A-Za-z])({'|'.join(_CODES)})(?![A-Za-z])")
+
+
+def currency_contradicts(text: str, currency: str) -> bool:
+    """True if the text names currencies and the returned one is not among them. A text
+    that names none says nothing: it is not a contradiction."""
+    codes = set(_CODE_PATTERN.findall(text))
+    if codes:
+        return currency not in codes
+    named = set().union(*(c for symbol, c in _SYMBOL_CURRENCIES.items() if symbol in text))
+    return bool(named) and currency not in named
 
 
 def _alphanumeric(value: str) -> str:
@@ -62,6 +88,8 @@ def review_reasons(
             reasons.append(ReviewReason.NUMBER_NOT_PRINTED)
         if invoice.supplier_tax_id and _alphanumeric(invoice.supplier_tax_id) not in printed:
             reasons.append(ReviewReason.TAX_ID_NOT_PRINTED)
+        if currency_contradicts(text, invoice.currency):
+            reasons.append(ReviewReason.CURRENCY_MISMATCH)
         figures = printed_amounts(text)
         for reason, amount in (
             (ReviewReason.BASE_NOT_PRINTED, invoice.base_amount),

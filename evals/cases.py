@@ -1032,7 +1032,7 @@ CASES: tuple[EvalCase, ...] = (
         text=(
             "Bottega Digitale S.r.l.\n"
             "Fattura n. 77/2026 del 10/12/2026\n"
-            "Sviluppo sito web vetrina\n"
+            "Consulenza professionale per la strategia aziendale\n"
             "Imponibile: 800,00 EUR\n"
             "IVA 22%: 176,00 EUR\n"
             "Totale documento: 976,00 EUR"

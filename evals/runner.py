@@ -18,6 +18,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
+from evals import history
 from evals.cases import CASES, EvalCase
 from evals.scoring import CaseScore, Summary, score_case, summarize
 from invoice_api.config import settings
@@ -88,6 +89,37 @@ async def run_eval(extractor: Extractor, cases: tuple[EvalCase, ...] = CASES) ->
     )
 
 
+def _case_cost(score: CaseScore) -> Decimal:
+    return estimate_cost_usd(
+        score.input_tokens,
+        score.output_tokens,
+        input_price_per_mtok=settings.LLM_INPUT_PRICE_PER_MTOK,
+        output_price_per_mtok=settings.LLM_OUTPUT_PRICE_PER_MTOK,
+    )
+
+
+def cost_per_invoice(scores: list[CaseScore]) -> dict[str, Decimal]:
+    """Mean, 95th percentile and maximum estimated cost of one extraction (refusal cases
+    are left out: they always spend every attempt)."""
+    costs = sorted(_case_cost(s) for s in scores if not s.expects_refusal)
+    if not costs:
+        return {}
+    p95 = costs[min(len(costs) - 1, -(-95 * len(costs) // 100) - 1)]
+    return {
+        "mean": sum(costs, Decimal(0)) / len(costs),
+        "p95": p95,
+        "max": costs[-1],
+    }
+
+
+def _format_cost_stats(scores: list[CaseScore]) -> str:
+    stats = cost_per_invoice(scores)
+    if not stats:
+        return ""
+    mean_, p95, top = (f"${stats[k]:.5f}" for k in ("mean", "p95", "max"))
+    return f"Cost per invoice: mean {mean_}, p95 {p95}, max {top}"
+
+
 def format_report(report: EvalReport) -> str:
     s = report.summary
     lines = [
@@ -120,6 +152,8 @@ def format_report(report: EvalReport) -> str:
         f"Tokens: {report.input_tokens} in / {report.output_tokens} out   "
         f"Estimated cost: ${report.cost_usd}"
     )
+    if stats := _format_cost_stats(report.scores):
+        lines.append(stats)
     return "\n".join(lines)
 
 
@@ -193,6 +227,9 @@ class RepeatedReport:
                     seen.setdefault(score.case_id, Counter())[(name, expected, got)] += 1
         return seen
 
+    def all_scores(self) -> list[CaseScore]:
+        return [score for report in self.reports for score in report.scores]
+
     def to_dict(self) -> dict:
         return {
             "model": self.model,
@@ -246,7 +283,27 @@ def format_repeated(report: RepeatedReport) -> str:
         f"Tokens: {report.input_tokens} in / {report.output_tokens} out   "
         f"Estimated cost: ${report.cost_usd}"
     )
+    if stats := _format_cost_stats(report.all_scores()):
+        lines.append(stats)
     return "\n".join(lines)
+
+
+def history_entry(report: EvalReport | RepeatedReport, mode: str) -> history.Entry:
+    reports = report.reports if isinstance(report, RepeatedReport) else [report]
+    passes: dict[str, int] = {}
+    for one in reports:
+        for score in one.scores:
+            passes[score.case_id] = passes.get(score.case_id, 0) + score.correct
+    return history.Entry(
+        run_at=reports[0].run_at,
+        model=report.model,
+        mode=mode,
+        runs=len(reports),
+        invoice_accuracy=round(mean([r.summary.invoice_accuracy for r in reports]), 4),
+        field_accuracy=round(mean([r.summary.overall_field_accuracy for r in reports]), 4),
+        cost_usd=str(sum((r.cost_usd for r in reports), Decimal(0))),
+        cases={case_id: round(count / len(reports), 4) for case_id, count in passes.items()},
+    )
 
 
 def save_report(report: EvalReport | RepeatedReport, path: Path = RESULTS_FILE) -> Path:
@@ -297,10 +354,12 @@ async def _run(runs: int, mode: str | None = None) -> None:
             report = await run_eval(extractor)
             print(format_report(report))
             print(f"\nSaved to {save_report(report, results)}")
+            history.append(history_entry(report, mode or settings.LLM_OUTPUT_MODE))
         else:
             repeated = await run_eval_repeated(extractor, runs)
             print(format_repeated(repeated))
             print(f"\nSaved to {save_report(repeated, results)}")
+            history.append(history_entry(repeated, mode or settings.LLM_OUTPUT_MODE))
     finally:
         await close_client()
 

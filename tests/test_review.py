@@ -344,3 +344,36 @@ async def test_quality_never_shows_another_users_figures(
 
 async def test_quality_needs_a_session(client):
     assert (await client.get("/api/usage/quality")).status_code == 401
+
+
+# --- currency ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "currency", "flagged"),
+    [
+        (TEXT, "EUR", False),  # the text names no currency: nothing to contradict
+        (TEXT + " EUR", "EUR", False),
+        (TEXT + " EUR", "USD", True),
+        (TEXT + " €", "EUR", False),
+        (TEXT + " €", "USD", True),
+        (TEXT + " £", "GBP", False),
+        (TEXT + " $", "USD", False),
+        (TEXT + " $", "CAD", False),  # a dollar sign does not say which dollar
+        (TEXT + " $", "EUR", True),
+        (TEXT + " USD $", "CAD", True),  # the code wins over the sign
+        (TEXT + " Total 10 USD, 9 EUR", "EUR", False),
+        (TEXT + " CHF", "CHF", False),
+        (TEXT + " EURO", "USD", False),  # a word that merely contains a code is not a code
+        (TEXT + " ¥", "JPY", False),
+        (TEXT + " ¥", "CNY", False),
+    ],
+)
+def test_the_currency_must_not_contradict_the_text(text, currency, flagged):
+    found = reasons(extracted(currency=currency), text=text)
+
+    assert (ReviewReason.CURRENCY_MISMATCH in found) is flagged
+
+
+def test_a_scan_has_no_text_to_contradict():
+    assert ReviewReason.CURRENCY_MISMATCH not in reasons(text=None)
