@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- build: uv installs the locked dependencies and the package into a venv ----
-FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS build
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS build
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /usr/local/bin/uv
 
@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # ---- runtime: Python and the venv, nothing else ----
-FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f AS runtime
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS runtime
 
 # No uv, no compilers, no tests: only what runs the API and its migrations.
 RUN useradd --system --create-home --uid 10001 app
